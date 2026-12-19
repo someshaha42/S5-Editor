@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -180,11 +181,19 @@ fun CanvasPreviewSection(
                 modifier = canvasModifier
                     .shadow(10.dp, RoundedCornerShape(4.dp))
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFF0A0A0C))
+                    .background(palette.canvasCheckerDark)
+                    .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                     .onSizeChanged { canvasIntSize = it }
                     .testTag("canvas_preview_frame"),
                 contentAlignment = Alignment.Center
             ) {
+                // Dark checkerboard (Black + Dark Grey/Charcoal) marking the true canvas area
+                DarkCheckerboardBackground(
+                    darkColor = palette.canvasCheckerDark,
+                    lightColor = palette.canvasCheckerLight,
+                    modifier = Modifier.fillMaxSize()
+                )
+
                 val canvasSize = SelectionService.Size2D(
                     canvasIntSize.width.toFloat(),
                     canvasIntSize.height.toFloat()
@@ -194,18 +203,20 @@ fun CanvasPreviewSection(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.canvasCheckerDark.copy(alpha = 0.65f))
                             .clickable(onClick = onOpenMedia)
-                            .padding(20.dp)
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = "Add media",
-                            tint = Color.White.copy(alpha = 0.4f),
+                            tint = Color.White.copy(alpha = 0.72f),
                             modifier = Modifier.size(44.dp)
                         )
                         Text(
                             text = "Tap Media to add clip",
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = Color.White.copy(alpha = 0.85f),
                             fontFamily = InterFont,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(top = 8.dp)
@@ -697,6 +708,36 @@ private fun LayerObjectNode(
                     .fillMaxSize()
                     .border(2.5.dp, Color.White, RoundedCornerShape(4.dp))
             )
+        }
+    }
+}
+
+@Composable
+private fun DarkCheckerboardBackground(
+    darkColor: Color,
+    lightColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val tileSizeDp = 12.dp
+    Canvas(modifier = modifier) {
+        drawRect(color = darkColor)
+        val tilePx = tileSizeDp.toPx()
+        if (tilePx <= 0f) return@Canvas
+        val cols = kotlin.math.ceil(size.width / tilePx).toInt()
+        val rows = kotlin.math.ceil(size.height / tilePx).toInt()
+        val tileSize = Size(tilePx, tilePx)
+        for (row in 0 until rows) {
+            val startCol = if (row % 2 == 0) 0 else 1
+            val y = row * tilePx
+            var col = startCol
+            while (col < cols) {
+                drawRect(
+                    color = lightColor,
+                    topLeft = Offset(col * tilePx, y),
+                    size = tileSize
+                )
+                col += 2
+            }
         }
     }
 }
