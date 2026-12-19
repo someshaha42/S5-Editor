@@ -330,12 +330,6 @@ fun EditorScreen(
                             viewModel.updateGestureTransformLive(id, transform, source)
                         },
                         onEndGesture = { viewModel.endGestureSession() },
-                        onDeleteLayer = { viewModel.deleteSelectedLayer() },
-                        onEditLayer = { layer ->
-                            if (layer.type == LayerType.TEXT) viewModel.openOptionPanel(OptionPanelType.TEXT)
-                            else viewModel.openOptionPanel(OptionPanelType.OPACITY)
-                        },
-                        onFlipLayer = { viewModel.flipLayerHorizontal(it) },
                         onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                         onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                         modifier = Modifier

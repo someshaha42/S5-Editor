@@ -85,15 +85,6 @@ object SelectionService {
         val baselineP2Y: Float = metrics.centroidY + (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f)
     )
 
-    /**
-     * Immutable snapshot for baseline-relative corner resize handle dragging.
-     */
-    data class CornerResizeBaseline(
-        val objectId: String,
-        val baselineTransform: TransformState,
-        val baselineDistance: Float
-    )
-
     data class LayerHitTarget(
         val id: String,
         val trackIndex: Int,
@@ -259,54 +250,23 @@ object SelectionService {
     }
 
     /**
-     * Computes the 4 exact geometric corners of the selection boundary in Canvas coordinates.
-     *
-     * Mirror flips (`flipX` / `flipY`) apply ONLY to the visual content inside the object —
-     * NEVER to the selection corners or control icons. Keeping flips excluded here guarantees
-     * Top-Left stays Top-Left (Close), Top-Right stays Top-Right (Edit), Bottom-Left stays
-     * Bottom-Left (Flip), and Bottom-Right stays Bottom-Right (Zoom/Resize).
-     *
-     * [screenGapPx] expands the corners outward along the un-flipped rotated unit axes in Canvas
-     * pixels so the Selection Outline keeps a crisp, constant visual gap at any zoom/angle.
+     * Computes the exact 4 geometric corners of the object bounds in Canvas coordinates.
      */
     fun objectCornersInCanvas(
         canvasSize: Size2D,
         baseSize: Size2D,
-        transform: TransformState,
-        screenGapPx: Float = 0f
+        transform: TransformState
     ): ObjectCorners {
         val safe = sanitizeTransform(transform).copy(flipX = false, flipY = false)
         val halfW = baseSize.width * 0.5f
         val halfH = baseSize.height * 0.5f
 
-        val rawTL = objectLocalToCanvas(Point2D(-halfW, -halfH), canvasSize, safe)
-        val rawTR = objectLocalToCanvas(Point2D(halfW, -halfH), canvasSize, safe)
-        val rawBR = objectLocalToCanvas(Point2D(halfW, halfH), canvasSize, safe)
-        val rawBL = objectLocalToCanvas(Point2D(-halfW, halfH), canvasSize, safe)
+        val topLeft = objectLocalToCanvas(Point2D(-halfW, -halfH), canvasSize, safe)
+        val topRight = objectLocalToCanvas(Point2D(halfW, -halfH), canvasSize, safe)
+        val bottomRight = objectLocalToCanvas(Point2D(halfW, halfH), canvasSize, safe)
+        val bottomLeft = objectLocalToCanvas(Point2D(-halfW, halfH), canvasSize, safe)
 
-        if (screenGapPx == 0f) {
-            return ObjectCorners(rawTL, rawTR, rawBR, rawBL)
-        }
-
-        // Unit vectors along the un-flipped rotated top edge and left edge
-        val rightDx = rawTR.x - rawTL.x
-        val rightDy = rawTR.y - rawTL.y
-        val rightLen = hypot(rightDx, rightDy).coerceAtLeast(1e-4f)
-        val uRightX = (rightDx / rightLen) * screenGapPx
-        val uRightY = (rightDy / rightLen) * screenGapPx
-
-        val downDx = rawBL.x - rawTL.x
-        val downDy = rawBL.y - rawTL.y
-        val downLen = hypot(downDx, downDy).coerceAtLeast(1e-4f)
-        val uDownX = (downDx / downLen) * screenGapPx
-        val uDownY = (downDy / downLen) * screenGapPx
-
-        return ObjectCorners(
-            topLeft = Point2D(rawTL.x - uRightX - uDownX, rawTL.y - uRightY - uDownY),
-            topRight = Point2D(rawTR.x + uRightX - uDownX, rawTR.y + uRightY - uDownY),
-            bottomRight = Point2D(rawBR.x + uRightX + uDownX, rawBR.y + uRightY + uDownY),
-            bottomLeft = Point2D(rawBL.x - uRightX + uDownX, rawBL.y - uRightY + uDownY)
-        )
+        return ObjectCorners(topLeft, topRight, bottomRight, bottomLeft)
     }
 
     /**
@@ -317,7 +277,7 @@ object SelectionService {
         baseSize: Size2D,
         transform: TransformState
     ): AxisAlignedBounds {
-        val corners = objectCornersInCanvas(canvasSize, baseSize, transform, screenGapPx = 0f)
+        val corners = objectCornersInCanvas(canvasSize, baseSize, transform)
         val xs = floatArrayOf(corners.topLeft.x, corners.topRight.x, corners.bottomRight.x, corners.bottomLeft.x)
         val ys = floatArrayOf(corners.topLeft.y, corners.topRight.y, corners.bottomRight.y, corners.bottomLeft.y)
         return AxisAlignedBounds(
@@ -444,72 +404,6 @@ object SelectionService {
             currP2Y = latest.centroidY + halfDy,
             canvasSize = canvasSize,
             baseSize = baseSize
-        )
-    }
-
-    /**
-     * Baseline-relative uniform scaling for the bottom-right Zoom/Resize corner icon.
-     * STRICTLY modifies scaleX and scaleY ONLY from the immutable [baseline].
-     * Position, rotation, and flip flags remain strictly locked with zero boundary shift,
-     * zero oscillation, and zero drift.
-     */
-    fun computeCornerResizeTransform(
-        baseline: CornerResizeBaseline,
-        currentDistance: Float,
-        canvasSize: Size2D,
-        baseSize: Size2D
-    ): TransformState {
-        val baseDist = baseline.baselineDistance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
-        val safeCurrDist = if (currentDistance.isFinite()) currentDistance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX) else baseDist
-        val ratio = (safeCurrDist / baseDist).coerceIn(0.05f, 20f)
-        val baseT = sanitizeTransform(baseline.baselineTransform)
-        return sanitizeTransform(
-            baseT.copy(
-                positionX = baseT.positionX,
-                positionY = baseT.positionY,
-                scaleX = (baseT.scaleX * ratio).coerceIn(MIN_SCALE, MAX_SCALE),
-                scaleY = (baseT.scaleY * ratio).coerceIn(MIN_SCALE, MAX_SCALE),
-                rotationDeg = baseT.rotationDeg,
-                flipX = baseT.flipX,
-                flipY = baseT.flipY
-            )
-        )
-    }
-
-    /**
-     * Clamps a corner icon center strictly inside the visible bounds with minimal margin
-     * so corner controls stay attached cleanly to the Selection Boundary without getting clipped.
-     */
-    fun clampCornerBadgeCenter(
-        corner: Point2D,
-        canvasSize: Size2D,
-        edgeMarginPx: Float
-    ): Point2D {
-        return clampCornerBadgeCenterInBounds(
-            corner = corner,
-            minX = edgeMarginPx,
-            minY = edgeMarginPx,
-            maxX = (canvasSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx),
-            maxY = (canvasSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
-        )
-    }
-
-    /**
-     * Clamps a corner icon center within explicit Canvas-relative viewport bounds.
-     * Leaves the corner completely untouched whenever it lies inside the visible viewport.
-     */
-    fun clampCornerBadgeCenterInBounds(
-        corner: Point2D,
-        minX: Float,
-        minY: Float,
-        maxX: Float,
-        maxY: Float
-    ): Point2D {
-        val safeMaxX = maxX.coerceAtLeast(minX)
-        val safeMaxY = maxY.coerceAtLeast(minY)
-        return Point2D(
-            x = corner.x.coerceIn(minX, safeMaxX),
-            y = corner.y.coerceIn(minY, safeMaxY)
         )
     }
 }

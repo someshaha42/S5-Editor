@@ -58,6 +58,7 @@
     <string name="cd_close">Close</string>
     <string name="cd_confirm">Confirm</string>
     <string name="cd_edit_layer">Edit layer</string>
+    <string name="cd_duplicate_layer">Duplicate selected layer</string>
     <string name="cd_flip_layer">Flip layer horizontally</string>
     <string name="cd_resize_layer">Resize layer</string>
 </resources>

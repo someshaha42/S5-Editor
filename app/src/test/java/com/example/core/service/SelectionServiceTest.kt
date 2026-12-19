@@ -118,21 +118,25 @@ class SelectionServiceTest {
     }
 
     @Test
-    fun selectionGap_remainsConstantInScreenSpaceRegardlessOfScale() {
-        val gap = 10f
-        val smallT = TransformState(scaleX = 0.5f, scaleY = 0.5f, rotationDeg = 30f)
-        val largeT = TransformState(scaleX = 3.0f, scaleY = 3.0f, rotationDeg = 30f)
+    fun selectionBoundary_matchesExactObjectCornersWithZeroGap() {
+        val transform = TransformState(
+            positionX = 14f,
+            positionY = -22f,
+            scaleX = 1.6f,
+            scaleY = 0.9f,
+            rotationDeg = 33f
+        )
+        val corners = SelectionService.objectCornersInCanvas(canvas, objSize, transform)
 
-        val smallRaw = SelectionService.objectCornersInCanvas(canvas, objSize, smallT, 0f)
-        val smallGap = SelectionService.objectCornersInCanvas(canvas, objSize, smallT, gap)
-        val largeRaw = SelectionService.objectCornersInCanvas(canvas, objSize, largeT, 0f)
-        val largeGap = SelectionService.objectCornersInCanvas(canvas, objSize, largeT, gap)
+        val expectedTL = SelectionService.objectLocalToCanvas(SelectionService.Point2D(-100f, -100f), canvas, transform)
+        val expectedTR = SelectionService.objectLocalToCanvas(SelectionService.Point2D(100f, -100f), canvas, transform)
+        val expectedBR = SelectionService.objectLocalToCanvas(SelectionService.Point2D(100f, 100f), canvas, transform)
+        val expectedBL = SelectionService.objectLocalToCanvas(SelectionService.Point2D(-100f, 100f), canvas, transform)
 
-        val smallDist = kotlin.math.hypot(smallGap.topLeft.x - smallRaw.topLeft.x, smallGap.topLeft.y - smallRaw.topLeft.y)
-        val largeDist = kotlin.math.hypot(largeGap.topLeft.x - largeRaw.topLeft.x, largeGap.topLeft.y - largeRaw.topLeft.y)
-
-        assertEquals(kotlin.math.hypot(gap, gap), smallDist, 0.05f)
-        assertEquals(kotlin.math.hypot(gap, gap), largeDist, 0.05f)
+        assertEquals(expectedTL, corners.topLeft)
+        assertEquals(expectedTR, corners.topRight)
+        assertEquals(expectedBR, corners.bottomRight)
+        assertEquals(expectedBL, corners.bottomLeft)
     }
 
     @Test
@@ -245,73 +249,9 @@ class SelectionServiceTest {
         val flippedY = unflipped.copy(flipY = true)
         val flippedBoth = unflipped.copy(flipX = true, flipY = true)
 
-        val expected = SelectionService.objectCornersInCanvas(canvas, objSize, unflipped, screenGapPx = 8f)
-        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedX, screenGapPx = 8f))
-        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedY, screenGapPx = 8f))
-        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedBoth, screenGapPx = 8f))
-    }
-
-    @Test
-    fun cornerResizeHandle_scalesSmoothlyFromExactCurrentScaleWithZeroPositionOrRotationDrift() {
-        val startTransform = TransformState(
-            positionX = 185f,
-            positionY = -240f,
-            scaleX = 1.8f,
-            scaleY = 1.8f,
-            rotationDeg = 35f,
-            flipX = true
-        )
-        val baseline = SelectionService.CornerResizeBaseline(
-            objectId = "obj",
-            baselineTransform = startTransform,
-            baselineDistance = 120f
-        )
-
-        // At gesture start (no movement): exact current scale, zero shrink/enlarge jump
-        val initial = SelectionService.computeCornerResizeTransform(baseline, 120f, canvas, objSize)
-        assertEquals(1.8f, initial.scaleX, 0.0001f)
-        assertEquals(1.8f, initial.scaleY, 0.0001f)
-        assertEquals(185f, initial.positionX, 0f)
-        assertEquals(-240f, initial.positionY, 0f)
-        assertEquals(35f, initial.rotationDeg, 0f)
-        assertTrue(initial.flipX)
-
-        // Re-evaluating the same distance produces identical result (no oscillation/accumulation)
-        val enlarged = SelectionService.computeCornerResizeTransform(baseline, 180f, canvas, objSize)
-        val enlargedAgain = SelectionService.computeCornerResizeTransform(baseline, 180f, canvas, objSize)
-        assertEquals(2.7f, enlarged.scaleX, 0.001f)
-        assertEquals(2.7f, enlarged.scaleY, 0.001f)
-        assertEquals(enlarged, enlargedAgain)
-        assertEquals(185f, enlarged.positionX, 0f)
-        assertEquals(-240f, enlarged.positionY, 0f)
-        assertEquals(35f, enlarged.rotationDeg, 0f)
-        assertTrue(enlarged.flipX)
-
-        // Smooth proportional shrink
-        val shrunk = SelectionService.computeCornerResizeTransform(baseline, 60f, canvas, objSize)
-        assertEquals(0.9f, shrunk.scaleX, 0.001f)
-        assertEquals(0.9f, shrunk.scaleY, 0.001f)
-        assertEquals(185f, shrunk.positionX, 0f)
-        assertEquals(-240f, shrunk.positionY, 0f)
-    }
-
-    @Test
-    fun clampCornerBadgeCenter_preservesInteriorCornersAndClampsEdges() {
-        val interior = SelectionService.Point2D(120f, 240f)
-        assertEquals(interior, SelectionService.clampCornerBadgeCenter(interior, canvas, 18f))
-
-        val outside = SelectionService.Point2D(-12f, 650f)
-        val clamped = SelectionService.clampCornerBadgeCenter(outside, canvas, 18f)
-        assertEquals(18f, clamped.x, 0f)
-        assertEquals(582f, clamped.y, 0f)
-
-        // With outer backdrop padding, corner at (-8, 120) stays un-clamped right on its outline vertex
-        val inBackdrop = SelectionService.Point2D(-8f, 120f)
-        assertEquals(inBackdrop, SelectionService.clampCornerBadgeCenterInBounds(inBackdrop, -40f, 15f, 440f, 585f))
-
-        val pastOuterBackdrop = SelectionService.Point2D(-90f, 620f)
-        val outerClamped = SelectionService.clampCornerBadgeCenterInBounds(pastOuterBackdrop, -40f, 15f, 440f, 585f)
-        assertEquals(-40f, outerClamped.x, 0f)
-        assertEquals(585f, outerClamped.y, 0f)
+        val expected = SelectionService.objectCornersInCanvas(canvas, objSize, unflipped)
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedX))
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedY))
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedBoth))
     }
 }

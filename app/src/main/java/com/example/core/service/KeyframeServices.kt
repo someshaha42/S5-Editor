@@ -40,14 +40,6 @@ class TransformStateService {
 }
 
 /**
- * Tracks object selection outline geometry and visible gap rules (NO corner points).
- */
-object SelectionAreaService {
-    const val VISIBLE_GAP_DP = 14f
-    const val CONTROL_BADGE_DP = 32f
-}
-
-/**
  * Strictly handles ONE-FINGER Position-Only gestures.
  * Never mutates scale or rotation.
  */

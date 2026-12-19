@@ -443,16 +443,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun duplicateSelectedLayer() {
-        val layer = _uiState.value.selectedLayer ?: return
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        val layer = state.selectedLayer ?: return
+        val newId = UUID.randomUUID().toString()
+        val liveTransform = transformStateService.get(layer.id, layer.baseTransform)
         val copy = layer.copy(
-            id = UUID.randomUUID().toString(),
+            id = newId,
             name = "${layer.name} copy",
+            baseTransform = liveTransform,
             isBaseLayer = false,
-            startTimeUs = layer.startTimeUs + 500_000L,
-            trackIndex = (_uiState.value.activeProject?.layers?.maxOfOrNull { it.trackIndex } ?: 0) + 1
+            trackIndex = (project.layers.maxOfOrNull { it.trackIndex } ?: 0) + 1
         )
-        updateActiveProject(pushUndo = true) { it.copy(layers = it.layers + copy) }
-        selectLayer(copy.id)
+        val clonedTrack = project.keyframeTracks[layer.id]?.let { originalTrack ->
+            originalTrack.copy(
+                objectId = newId,
+                keyframes = originalTrack.keyframes.map { kf ->
+                    kf.copy(id = UUID.randomUUID().toString(), objectId = newId)
+                }
+            )
+        }
+        transformStateService.set(newId, liveTransform)
+        updateActiveProject(pushUndo = true) { p ->
+            val updatedTracks = if (clonedTrack != null) p.keyframeTracks + (newId to clonedTrack) else p.keyframeTracks
+            p.copy(
+                layers = p.layers + copy,
+                keyframeTracks = updatedTracks
+            )
+        }
+        selectLayer(newId)
     }
 
     fun toggleLayerLock(layerId: String) {
@@ -627,18 +646,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 TransformSource.TWO_FINGER_PINCH_ROTATE
             )
         }
-    }
-
-    fun onCornerResize(objectId: String, scaleFactor: Float) {
-        val state = _uiState.value
-        val layer = state.activeProject?.layers?.firstOrNull { it.id == objectId } ?: return
-        if (layer.isLocked) return
-        val current = transformStateService.get(objectId, layer.baseTransform)
-        val next = current.copy(
-            scaleX = (current.scaleX * scaleFactor).coerceIn(0.2f, 5f),
-            scaleY = (current.scaleY * scaleFactor).coerceIn(0.2f, 5f)
-        )
-        applyTransformAndAutoKeyframe(objectId, next, TransformSource.CORNER_RESIZE)
     }
 
     fun flipLayerHorizontal(objectId: String) {

@@ -83,7 +83,6 @@ enum class ChangedProperty {
 enum class TransformSource {
     ONE_FINGER_DRAG,
     TWO_FINGER_PINCH_ROTATE,
-    CORNER_RESIZE,
     OPACITY_PANEL,
     FLIP_CONTROL,
     PLAYBACK_EVAL,
