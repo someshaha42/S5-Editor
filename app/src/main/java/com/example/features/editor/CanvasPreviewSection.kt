@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -32,18 +34,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -106,12 +116,14 @@ fun CanvasPreviewSection(
     isFullscreen: Boolean,
     activeOptionPanel: OptionPanelType?,
     canvasBackground: CanvasBackgroundSettings,
+    isEyedropperActive: Boolean,
     draftFilter: FilterSettings,
     transformStateService: TransformStateService,
     onSelectLayer: (String?) -> Unit,
     onBeginGesture: (String?, TransformSource) -> Unit,
     onUpdateGestureTransform: (String, TransformState, TransformSource) -> Unit,
     onEndGesture: () -> Unit,
+    onEyedropperColorPicked: (Long) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenMedia: () -> Unit,
     modifier: Modifier = Modifier
@@ -129,6 +141,19 @@ fun CanvasPreviewSection(
 
     var canvasIntSize by remember { mutableStateOf(IntSize.Zero) }
     val measuredTextSizes = remember { mutableStateMapOf<String, IntSize>() }
+    val canvasCaptureLayer = rememberGraphicsLayer()
+    var sampledPixelMap by remember { mutableStateOf<PixelMap?>(null) }
+
+    LaunchedEffect(isEyedropperActive, canvasIntSize) {
+        if (isEyedropperActive && canvasIntSize.width > 0 && canvasIntSize.height > 0) {
+            withFrameNanos { }
+            sampledPixelMap = runCatching {
+                canvasCaptureLayer.toImageBitmap().toPixelMap()
+            }.getOrNull()
+        } else {
+            sampledPixelMap = null
+        }
+    }
 
     // Keep latest references inside the long-lived Canvas gesture coroutine
     val latestVisibleLayers by rememberUpdatedState(visibleLayers)
@@ -190,71 +215,81 @@ fun CanvasPreviewSection(
                     .testTag("canvas_preview_frame"),
                 contentAlignment = Alignment.Center
             ) {
-                // Active Canvas Background (Checkerboard default, Solid Color, Blur, or Image)
-                val referenceLayer = remember(visibleLayers, project.layers) {
-                    findCanvasReferenceLayer(visibleLayers) ?: findCanvasReferenceLayer(project.layers)
-                }
-                CanvasBackgroundSurface(
-                    background = canvasBackground,
-                    referenceLayer = referenceLayer,
-                    tileSizeDp = 12.dp,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                val canvasSize = SelectionService.Size2D(
-                    canvasIntSize.width.toFloat(),
-                    canvasIntSize.height.toFloat()
-                )
-
-                if (visibleLayers.isEmpty()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.canvasCheckerDark.copy(alpha = 0.65f))
-                            .clickable(onClick = onOpenMedia)
-                            .padding(horizontal = 20.dp, vertical = 16.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "Add media",
-                            tint = Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Text(
-                            text = "Tap Media to add clip",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontFamily = InterFont,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                } else {
-                    // 1. SINGLE-INSTANCE OBJECT RENDERING LAYER
-                    // Stable keys prevent Compose slot reuse/ghosting during gestures or selection changes.
-                    visibleLayers.forEach { layer ->
-                        key(layer.id) {
-                            val isSelected = layer.id == selectedLayerId
-                            val effectiveFilter = if (isSelected && activeOptionPanel == OptionPanelType.FILTER) {
-                                draftFilter
-                            } else {
-                                layer.filter
+                // Captured content box (background + visible layers ONLY — excludes reticle & outline)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            canvasCaptureLayer.record {
+                                this@drawWithContent.drawContent()
                             }
+                            drawLayer(canvasCaptureLayer)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Active Canvas Background (Checkerboard default, Solid Color, Blur, or Image)
+                    val referenceLayer = remember(visibleLayers, project.layers) {
+                        findCanvasReferenceLayer(visibleLayers) ?: findCanvasReferenceLayer(project.layers)
+                    }
+                    CanvasBackgroundSurface(
+                        background = canvasBackground,
+                        referenceLayer = referenceLayer,
+                        tileSizeDp = 12.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-                            LayerObjectNode(
-                                layer = layer,
-                                liveTransformsState = liveTransformsState,
-                                filter = effectiveFilter,
-                                isCropMode = isSelected && activeOptionPanel == OptionPanelType.CROP,
-                                onTextMeasured = { size ->
-                                    if (size.width > 0 && size.height > 0 && measuredTextSizes[layer.id] != size) {
-                                        measuredTextSizes[layer.id] = size
-                                    }
-                                }
+                    if (visibleLayers.isEmpty()) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.canvasCheckerDark.copy(alpha = 0.65f))
+                                .clickable(onClick = onOpenMedia)
+                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "Add media",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "Tap Media to add clip",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontFamily = InterFont,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 8.dp)
                             )
                         }
-                    }
+                    } else {
+                        // 1. SINGLE-INSTANCE OBJECT RENDERING LAYER
+                        // Stable keys prevent Compose slot reuse/ghosting during gestures or selection changes.
+                        visibleLayers.forEach { layer ->
+                            key(layer.id) {
+                                val isSelected = layer.id == selectedLayerId
+                                val effectiveFilter = if (isSelected && activeOptionPanel == OptionPanelType.FILTER) {
+                                    draftFilter
+                                } else {
+                                    layer.filter
+                                }
 
+                                LayerObjectNode(
+                                    layer = layer,
+                                    liveTransformsState = liveTransformsState,
+                                    filter = effectiveFilter,
+                                    isCropMode = isSelected && activeOptionPanel == OptionPanelType.CROP,
+                                    onTextMeasured = { size ->
+                                        if (size.width > 0 && size.height > 0 && measuredTextSizes[layer.id] != size) {
+                                            measuredTextSizes[layer.id] = size
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (visibleLayers.isNotEmpty() && !isEyedropperActive) {
                     // 2. FIXED CANVAS-SPACE GESTURE INPUT LAYER
                     // Completely outside every layer's graphicsLayer — zero coordinate feedback loop!
                     Box(
@@ -567,10 +602,10 @@ fun CanvasPreviewSection(
                 }
             }
 
-            // 3. BASIC MINIMAL SELECTION BOUNDARY
+            // 3. BASIC MINIMAL SELECTION BOUNDARY (hidden temporarily during eyedropper color picking)
             val canvasSize = SelectionService.Size2D(canvasWidthPx, canvasHeightPx)
             val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
-            if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && canvasSize.isValid) {
+            if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && !isEyedropperActive && canvasSize.isValid) {
                 val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
                 Box(modifier = canvasModifier) {
                     SelectionOverlay(
@@ -579,6 +614,19 @@ fun CanvasPreviewSection(
                         baseSize = selectedBaseSize,
                         liveTransformsState = liveTransformsState,
                         fallbackTransform = selectedLayer.baseTransform
+                    )
+                }
+            }
+
+            // 4. FLOATING DRAGGABLE EYEDROPPER CIRCLE (centered by default, auto-picks on release)
+            if (isEyedropperActive && canvasSize.isValid) {
+                Box(modifier = canvasModifier) {
+                    CanvasEyedropperOverlay(
+                        pixelMap = sampledPixelMap,
+                        initialColor = Color(canvasBackground.colorArgb),
+                        onColorPicked = { picked ->
+                            onEyedropperColorPicked(picked.toArgb().toLong() and 0xFFFFFFFFL)
+                        }
                     )
                 }
             }
@@ -599,6 +647,126 @@ fun CanvasPreviewSection(
                 modifier = Modifier.size(30.dp)
             )
         }
+    }
+}
+
+/**
+ * Floating draggable circular color-picker reticle rendered directly over the live Canvas.
+ * Spawns centered, previews the exact pixel color underneath while dragging, and
+ * automatically selects that color the instant the user lifts their finger.
+ */
+@Composable
+private fun CanvasEyedropperOverlay(
+    pixelMap: PixelMap?,
+    initialColor: Color,
+    onColorPicked: (Color) -> Unit
+) {
+    val latestPixelMap by rememberUpdatedState(pixelMap)
+    val latestOnColorPicked by rememberUpdatedState(onColorPicked)
+    var reticlePos by remember { mutableStateOf<Offset?>(null) }
+    var sampledColor by remember { mutableStateOf(initialColor) }
+
+    fun sampleAt(pos: Offset, width: Float, height: Float): Color {
+        val map = latestPixelMap ?: return sampledColor
+        if (map.width <= 0 || map.height <= 0 || width <= 0f || height <= 0f) return sampledColor
+        val px = ((pos.x / width) * map.width).toInt().coerceIn(0, map.width - 1)
+        val py = ((pos.y / height) * map.height).toInt().coerceIn(0, map.height - 1)
+        return map[px, py]
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                if (reticlePos == null && size.width > 0 && size.height > 0) {
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    reticlePos = center
+                    sampledColor = sampleAt(center, size.width.toFloat(), size.height.toFloat())
+                }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val w = size.width.toFloat()
+                    val h = size.height.toFloat()
+                    if (w <= 0f || h <= 0f) return@awaitEachGesture
+
+                    val downPos = Offset(down.position.x.coerceIn(0f, w), down.position.y.coerceIn(0f, h))
+                    reticlePos = downPos
+                    sampledColor = sampleAt(downPos, w, h)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            // Released finger -> automatically select the color underneath!
+                            latestOnColorPicked(sampledColor)
+                            break
+                        }
+                        change.consume()
+                        val nextPos = Offset(
+                            change.position.x.coerceIn(0f, w),
+                            change.position.y.coerceIn(0f, h)
+                        )
+                        reticlePos = nextPos
+                        sampledColor = sampleAt(nextPos, w, h)
+                    }
+                }
+            }
+            .testTag("canvas_eyedropper_reticle")
+    ) {
+        val center = reticlePos ?: Offset(size.width * 0.5f, size.height * 0.5f)
+        val activeColor = latestPixelMap?.let { map ->
+            if (map.width > 0 && map.height > 0 && size.width > 0f && size.height > 0f) {
+                val px = ((center.x / size.width) * map.width).toInt().coerceIn(0, map.width - 1)
+                val py = ((center.y / size.height) * map.height).toInt().coerceIn(0, map.height - 1)
+                map[px, py]
+            } else sampledColor
+        } ?: sampledColor
+
+        val ringRadius = 25.dp.toPx()
+        val ringStroke = 8.dp.toPx()
+
+        // Soft outer shadow ring for contrast on any scene
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.45f),
+            radius = ringRadius + ringStroke * 0.5f + 2.dp.toPx(),
+            center = center,
+            style = Stroke(width = 3.dp.toPx())
+        )
+        // Main color preview ring showing live sampled pixel color
+        drawCircle(
+            color = activeColor,
+            radius = ringRadius,
+            center = center,
+            style = Stroke(width = ringStroke)
+        )
+        // Crisp white outer border
+        drawCircle(
+            color = Color.White,
+            radius = ringRadius + ringStroke * 0.5f,
+            center = center,
+            style = Stroke(width = 2.dp.toPx())
+        )
+        // Subtle dark inner border defining the transparent sampling window
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.65f),
+            radius = ringRadius - ringStroke * 0.5f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        // Exact center crosshair dot
+        drawCircle(
+            color = Color.Black.copy(alpha = 0.75f),
+            radius = 3.dp.toPx(),
+            center = center
+        )
+        drawCircle(
+            color = Color.White,
+            radius = 2.dp.toPx(),
+            center = center
+        )
     }
 }
 

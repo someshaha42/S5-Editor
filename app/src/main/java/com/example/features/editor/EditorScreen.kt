@@ -370,6 +370,7 @@ fun EditorScreen(
                         isFullscreen = state.isFullscreenPreview,
                         activeOptionPanel = state.activeOptionPanel,
                         canvasBackground = activeCanvasBackground,
+                        isEyedropperActive = state.isEyedropperActive,
                         draftFilter = state.draftFilter,
                         transformStateService = viewModel.transformStateService,
                         onSelectLayer = { viewModel.selectLayer(it) },
@@ -378,6 +379,7 @@ fun EditorScreen(
                             viewModel.updateGestureTransformLive(id, transform, source)
                         },
                         onEndGesture = { viewModel.endGestureSession() },
+                        onEyedropperColorPicked = { colorArgb -> viewModel.onEyedropperColorPicked(colorArgb) },
                         onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                         onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                         modifier = Modifier
@@ -410,6 +412,7 @@ fun EditorScreen(
                                 onUpdateVolume = { viewModel.updateDraftVolume(it) },
                                 onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
                                 onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                                onToggleEyedropper = { viewModel.toggleEyedropper() },
                                 onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
                                 onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },
                                 onExtractAudio = { viewModel.extractAudioFromSelectedVideo() },

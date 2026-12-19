@@ -113,6 +113,7 @@ fun OptionPanelSection(
     onUpdateVolume: (Float) -> Unit,
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
+    onToggleEyedropper: () -> Unit,
     onAddMediaUri: (Uri?, Boolean, String, Boolean) -> Unit,
     onAddAudio: (String, String?) -> Unit,
     onExtractAudio: () -> Unit,
@@ -219,6 +220,8 @@ fun OptionPanelSection(
                 OptionPanelType.CANVAS_BACKGROUND -> CanvasBackgroundPanelBody(
                     background = state.draftCanvasBackground,
                     referenceLayer = findCanvasReferenceLayer(state.activeProject?.layers.orEmpty()),
+                    isEyedropperActive = state.isEyedropperActive,
+                    onToggleEyedropper = onToggleEyedropper,
                     onUpdate = onUpdateCanvasBackground
                 )
             }

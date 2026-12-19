@@ -106,6 +106,7 @@ data class S5UiState(
     val draftKeepPitch: Boolean = true,
     val draftPitch: Float = 0f,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
+    val isEyedropperActive: Boolean = false,
     val graphEditor: GraphEditorState = GraphEditorState(),
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
     val draftEraserMask: EraserMaskData = EraserMaskData(),
@@ -873,7 +874,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSpeed = layer?.speedMultiplier ?: 1f,
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
                 draftPitch = layer?.audio?.pitchSemitones ?: 0f,
-                draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings()
+                draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
+                isEyedropperActive = false
             )
         }
     }
@@ -911,7 +913,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDraftCanvasBackground(background: CanvasBackgroundSettings) {
-        _uiState.update { it.copy(draftCanvasBackground = background) }
+        _uiState.update { it.copy(draftCanvasBackground = background, isEyedropperActive = false) }
+    }
+
+    fun toggleEyedropper() {
+        _uiState.update {
+            if (it.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
+                it.copy(isEyedropperActive = !it.isEyedropperActive)
+            } else {
+                it
+            }
+        }
+    }
+
+    fun onEyedropperColorPicked(colorArgb: Long) {
+        _uiState.update {
+            it.copy(
+                draftCanvasBackground = it.draftCanvasBackground.copy(
+                    mode = com.example.core.model.CanvasBackgroundMode.SOLID_COLOR,
+                    colorArgb = colorArgb
+                ),
+                isEyedropperActive = false
+            )
+        }
     }
 
     fun closeOptionPanel(applyChanges: Boolean) {
@@ -994,7 +1018,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.NORMAL,
-                activeOptionPanel = null
+                activeOptionPanel = null,
+                isEyedropperActive = false
             )
         }
     }

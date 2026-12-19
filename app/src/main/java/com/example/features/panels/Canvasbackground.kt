@@ -1,7 +1,5 @@
 package com.example.features.panels
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,15 +10,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +36,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,11 +49,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +67,6 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Red
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 val CanvasBackgroundBlurSteps: List<Dp> = listOf(6.dp, 12.dp, 20.dp, 30.dp, 44.dp)
@@ -227,11 +216,12 @@ fun findCanvasReferenceLayer(layers: List<EditorLayer>): EditorLayer? {
 fun CanvasBackgroundPanelBody(
     background: CanvasBackgroundSettings,
     referenceLayer: EditorLayer?,
+    isEyedropperActive: Boolean,
+    onToggleEyedropper: () -> Unit,
     onUpdate: (CanvasBackgroundSettings) -> Unit
 ) {
     val palette = LocalS5Palette.current
     var showColorWheelDialog by remember { mutableStateOf(false) }
-    var showEyedropperDialog by remember { mutableStateOf(false) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -402,20 +392,24 @@ fun CanvasBackgroundPanelBody(
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Eyedropper / Pen Drop button (samples real pixel color from image)
+                // Eyedropper / Pen Drop button (toggles floating draggable color-picker circle on live Canvas)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(palette.cardElevated)
-                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
-                        .clickable { showEyedropperDialog = true }
+                        .background(if (isEyedropperActive) palette.cardSurface else palette.cardElevated)
+                        .border(
+                            width = if (isEyedropperActive) 2.5.dp else 1.dp,
+                            color = if (isEyedropperActive) Color.White else palette.borderSubtle,
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                        .clickable(onClick = onToggleEyedropper)
                         .testTag("canvas_bg_eyedropper"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Colorize,
-                        contentDescription = "Pick color from image",
+                        contentDescription = "Pick color directly from canvas",
                         tint = palette.textPrimary,
                         modifier = Modifier.size(22.dp)
                     )
@@ -524,23 +518,6 @@ fun CanvasBackgroundPanelBody(
             }
         )
     }
-
-    if (showEyedropperDialog) {
-        ImageEyedropperDialog(
-            sourceUri = blurSourceUri,
-            fallbackColor = Color(background.colorArgb),
-            onDismiss = { showEyedropperDialog = false },
-            onPickColor = { picked ->
-                showEyedropperDialog = false
-                onUpdate(
-                    background.copy(
-                        mode = CanvasBackgroundMode.SOLID_COLOR,
-                        colorArgb = picked.toArgb().toLong() and 0xFFFFFFFFL
-                    )
-                )
-            }
-        )
-    }
 }
 
 @Composable
@@ -628,124 +605,6 @@ private fun CustomColorPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSelectColor(previewColor) }) {
-                Text("Apply", color = S5Red, fontWeight = FontWeight.Bold)
-            }
-        }
-    )
-}
-
-@Composable
-private fun ImageEyedropperDialog(
-    sourceUri: String?,
-    fallbackColor: Color,
-    onDismiss: () -> Unit,
-    onPickColor: (Color) -> Unit
-) {
-    val context = LocalContext.current
-    val palette = LocalS5Palette.current
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var sampledColor by remember { mutableStateOf(fallbackColor) }
-
-    LaunchedEffect(sourceUri) {
-        bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                if (!sourceUri.isNullOrBlank()) {
-                    context.contentResolver.openInputStream(Uri.parse(sourceUri))?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                } else {
-                    BitmapFactory.decodeResource(context.resources, R.drawable.img_demo_scene)
-                }
-            }.getOrNull()
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.cardElevated,
-        title = {
-            Text(
-                text = "Pick Color from Image",
-                color = palette.textPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val bmp = bitmap
-                if (bmp != null) {
-                    val imgBitmap = remember(bmp) { bmp.asImageBitmap() }
-                    val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.6f, 1.8f)
-                    Image(
-                        bitmap = imgBitmap,
-                        contentDescription = "Tap to sample color",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(ratio)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
-                            .pointerInput(bmp) {
-                                detectTapGestures { offset ->
-                                    val px = ((offset.x / size.width.coerceAtLeast(1)) * bmp.width)
-                                        .toInt()
-                                        .coerceIn(0, bmp.width - 1)
-                                    val py = ((offset.y / size.height.coerceAtLeast(1)) * bmp.height)
-                                        .toInt()
-                                        .coerceIn(0, bmp.height - 1)
-                                    sampledColor = Color(bmp.getPixel(px, py))
-                                }
-                            }
-                            .pointerInput(bmp) {
-                                detectDragGestures { change, _ ->
-                                    change.consume()
-                                    val px = ((change.position.x / size.width.coerceAtLeast(1)) * bmp.width)
-                                        .toInt()
-                                        .coerceIn(0, bmp.width - 1)
-                                    val py = ((change.position.y / size.height.coerceAtLeast(1)) * bmp.height)
-                                        .toInt()
-                                        .coerceIn(0, bmp.height - 1)
-                                    sampledColor = Color(bmp.getPixel(px, py))
-                                }
-                            }
-                    )
-                } else {
-                    Text(
-                        text = "Loading image…",
-                        color = palette.textSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(sampledColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                    Text(
-                        text = "#%06X".format(sampledColor.toArgb() and 0xFFFFFF),
-                        color = palette.textPrimary,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = palette.textSecondary)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onPickColor(sampledColor) }) {
                 Text("Apply", color = S5Red, fontWeight = FontWeight.Bold)
             }
         }
