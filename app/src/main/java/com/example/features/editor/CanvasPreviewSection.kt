@@ -255,8 +255,10 @@ fun CanvasPreviewSection(
                             .fillMaxSize()
                             .pointerInput(Unit) {
                                 awaitEachGesture {
-                                    var activeBaseline: SelectionService.TwoFingerBaseline? = null
+                                    var activeSingleBaseline: SelectionService.SingleFingerBaseline? = null
+                                    var activeTwoBaseline: SelectionService.TwoFingerBaseline? = null
                                     var activePointerPair: Pair<PointerId, PointerId>? = null
+                                    var activeTargetId: String? = null
                                     var gestureSessionOpen = false
                                     var singlePointerId: PointerId? = null
                                     var singleDownPos: Offset? = null
@@ -305,16 +307,47 @@ fun CanvasPreviewSection(
 
                                             when {
                                                 count == 1 -> {
-                                                    if (gestureSessionOpen) {
-                                                        // Transitioned down from 2 -> 1: finalize current baseline cleanly
-                                                        latestOnEndGesture()
-                                                        gestureSessionOpen = false
-                                                    }
-                                                    activeBaseline = null
+                                                    // Clear two-finger baseline cleanly without resetting live transform
+                                                    activeTwoBaseline = null
                                                     activePointerPair = null
 
                                                     val p = pressed[0]
-                                                    if (!enteredMultiTouch) {
+                                                    p.consume()
+
+                                                    // If already in a gesture (e.g. transitioned 2 -> 1), re-anchor seamlessly!
+                                                    if (gestureSessionOpen && activeTargetId != null) {
+                                                        val targetLayer = latestVisibleLayers.firstOrNull {
+                                                            it.id == activeTargetId && !it.isLocked
+                                                        }
+                                                        if (targetLayer != null) {
+                                                            val sBase = activeSingleBaseline
+                                                            if (sBase == null || sBase.pointerId != p.id.value) {
+                                                                val snapshotTransform = SelectionService.sanitizeTransform(
+                                                                    transformStateService.get(targetLayer.id, targetLayer.baseTransform)
+                                                                )
+                                                                activeSingleBaseline = SelectionService.SingleFingerBaseline(
+                                                                    objectId = targetLayer.id,
+                                                                    pointerId = p.id.value,
+                                                                    baselineTransform = snapshotTransform,
+                                                                    startFingerX = p.position.x,
+                                                                    startFingerY = p.position.y
+                                                                )
+                                                            } else {
+                                                                val nextTransform = SelectionService.computeSingleFingerTransform(
+                                                                    baseline = sBase,
+                                                                    currentFingerX = p.position.x,
+                                                                    currentFingerY = p.position.y,
+                                                                    canvasSize = cSize,
+                                                                    baseSize = resolveBaseSize(targetLayer, cSize)
+                                                                )
+                                                                latestOnUpdateTransform(
+                                                                    targetLayer.id,
+                                                                    nextTransform,
+                                                                    TransformSource.ONE_FINGER_DRAG
+                                                                )
+                                                            }
+                                                        }
+                                                    } else if (!enteredMultiTouch) {
                                                         if (singlePointerId == null) {
                                                             singlePointerId = p.id
                                                             singleDownPos = p.position
@@ -325,27 +358,76 @@ fun CanvasPreviewSection(
                                                                 val movedDist = hypot(p.position.x - down.x, p.position.y - down.y)
                                                                 if (movedDist > touchSlop) {
                                                                     singleSlopExceeded = true
+                                                                    // Hit-test at initial down position so natural 1-finger drag grabs exact object under finger
+                                                                    val layers = latestVisibleLayers
+                                                                    val hitTargets = layers.filterNot { it.isLocked }.map { l ->
+                                                                        SelectionService.LayerHitTarget(
+                                                                            id = l.id,
+                                                                            trackIndex = l.trackIndex,
+                                                                            baseSize = resolveBaseSize(l, cSize),
+                                                                            transform = transformStateService.get(l.id, l.baseTransform),
+                                                                            isLocked = false
+                                                                        )
+                                                                    }
+                                                                    val hitId = SelectionService.findTopHitLayerId(
+                                                                        canvasPoint = SelectionService.Point2D(down.x, down.y),
+                                                                        canvasSize = cSize,
+                                                                        targets = hitTargets,
+                                                                        extraHitPaddingPx = with(density) { 10.dp.toPx() }
+                                                                    )
+                                                                    val targetLayer = layers.firstOrNull { it.id == hitId && !it.isLocked }
+                                                                        ?: layers.firstOrNull { it.id == latestSelectedLayerId && !it.isLocked }
+
+                                                                    if (targetLayer != null) {
+                                                                        if (latestSelectedLayerId != targetLayer.id) {
+                                                                            latestOnSelectLayer(targetLayer.id)
+                                                                        }
+                                                                        val snapshotTransform = SelectionService.sanitizeTransform(
+                                                                            transformStateService.get(targetLayer.id, targetLayer.baseTransform)
+                                                                        )
+                                                                        activeTargetId = targetLayer.id
+                                                                        gestureSessionOpen = true
+                                                                        latestOnBeginGesture(
+                                                                            targetLayer.id,
+                                                                            TransformSource.ONE_FINGER_DRAG
+                                                                        )
+                                                                        val baseline = SelectionService.SingleFingerBaseline(
+                                                                            objectId = targetLayer.id,
+                                                                            pointerId = p.id.value,
+                                                                            baselineTransform = snapshotTransform,
+                                                                            startFingerX = down.x,
+                                                                            startFingerY = down.y
+                                                                        )
+                                                                        activeSingleBaseline = baseline
+                                                                        val nextTransform = SelectionService.computeSingleFingerTransform(
+                                                                            baseline = baseline,
+                                                                            currentFingerX = p.position.x,
+                                                                            currentFingerY = p.position.y,
+                                                                            canvasSize = cSize,
+                                                                            baseSize = resolveBaseSize(targetLayer, cSize)
+                                                                        )
+                                                                        latestOnUpdateTransform(
+                                                                            targetLayer.id,
+                                                                            nextTransform,
+                                                                            TransformSource.ONE_FINGER_DRAG
+                                                                        )
+                                                                    }
                                                                 }
                                                             }
                                                         } else {
                                                             singleSlopExceeded = true
                                                         }
                                                     }
-                                                    // Single-finger tap is consumed here so backdrop tap doesn't conflict
-                                                    p.consume()
                                                 }
 
                                                 count == 2 -> {
                                                     enteredMultiTouch = true
                                                     singleSlopExceeded = true
+                                                    activeSingleBaseline = null
+
                                                     val p0 = pressed[0]
                                                     val p1 = pressed[1]
                                                     val pair = p0.id to p1.id
-                                                    val metrics = SelectionService.computeTwoFingerMetrics(
-                                                        p0.position.x, p0.position.y,
-                                                        p1.position.x, p1.position.y
-                                                    )
-
                                                     // Consume both pointers immediately so parent containers never steal touch
                                                     p0.consume()
                                                     p1.consume()
@@ -353,12 +435,18 @@ fun CanvasPreviewSection(
                                                     val samePair = activePointerPair == pair ||
                                                         (activePointerPair?.first == pair.second && activePointerPair?.second == pair.first)
 
-                                                    val currentBaseline = activeBaseline
+                                                    val currentBaseline = activeTwoBaseline
                                                     if (currentBaseline == null || !samePair) {
-                                                        // Resolve target: prefer currently selected unlocked visible layer,
-                                                        // otherwise hit-test at the two-finger centroid.
+                                                        // Keep the active dragged object on 1 -> 2 transitions;
+                                                        // otherwise prefer selected unlocked layer or hit-test under fingers.
                                                         val layers = latestVisibleLayers
+                                                        val metrics = SelectionService.computeTwoFingerMetrics(
+                                                            p0.position.x, p0.position.y,
+                                                            p1.position.x, p1.position.y
+                                                        )
                                                         val targetLayer = layers.firstOrNull {
+                                                            it.id == activeTargetId && !it.isLocked
+                                                        } ?: layers.firstOrNull {
                                                             it.id == latestSelectedLayerId && !it.isLocked
                                                         } ?: run {
                                                             val hitTargets = layers.filterNot { it.isLocked }.map { l ->
@@ -370,18 +458,24 @@ fun CanvasPreviewSection(
                                                                     isLocked = false
                                                                 )
                                                             }
-                                                            val hitId = SelectionService.findTopHitLayerId(
+                                                            val hitAtP0 = SelectionService.findTopHitLayerId(
+                                                                canvasPoint = SelectionService.Point2D(p0.position.x, p0.position.y),
+                                                                canvasSize = cSize,
+                                                                targets = hitTargets,
+                                                                extraHitPaddingPx = with(density) { 18.dp.toPx() }
+                                                            )
+                                                            val hitAtCentroid = SelectionService.findTopHitLayerId(
                                                                 canvasPoint = SelectionService.Point2D(metrics.centroidX, metrics.centroidY),
                                                                 canvasSize = cSize,
                                                                 targets = hitTargets,
                                                                 extraHitPaddingPx = with(density) { 18.dp.toPx() }
                                                             )
+                                                            val hitId = hitAtP0 ?: hitAtCentroid
                                                             layers.firstOrNull { it.id == hitId }
                                                                 ?: layers.lastOrNull { !it.isLocked }
                                                         }
 
                                                         if (targetLayer != null) {
-                                                            // Preserve continuity if re-anchoring mid-gesture
                                                             if (latestSelectedLayerId != targetLayer.id) {
                                                                 latestOnSelectLayer(targetLayer.id)
                                                             }
@@ -395,32 +489,36 @@ fun CanvasPreviewSection(
                                                                 )
                                                                 gestureSessionOpen = true
                                                             }
+                                                            activeTargetId = targetLayer.id
                                                             activePointerPair = pair
-                                                            activeBaseline = SelectionService.TwoFingerBaseline(
+                                                            activeTwoBaseline = SelectionService.TwoFingerBaseline(
                                                                 objectId = targetLayer.id,
                                                                 pointerId1 = p0.id.value,
                                                                 pointerId2 = p1.id.value,
                                                                 baselineTransform = snapshotTransform,
-                                                                metrics = metrics
+                                                                metrics = metrics,
+                                                                baselineP1X = p0.position.x,
+                                                                baselineP1Y = p0.position.y,
+                                                                baselineP2X = p1.position.x,
+                                                                baselineP2Y = p1.position.y
                                                             )
                                                         } else {
                                                             activePointerPair = null
-                                                            activeBaseline = null
+                                                            activeTwoBaseline = null
                                                         }
                                                     } else {
-                                                        // Align pointer order with baseline IDs so swapped list order never flips angle 180°
+                                                        // Match pointers strictly by ID so swapped list order never flips angle or anchor
                                                         val orderedFirst = pressed.firstOrNull { it.id.value == currentBaseline.pointerId1 } ?: p0
                                                         val orderedSecond = pressed.firstOrNull { it.id.value == currentBaseline.pointerId2 } ?: p1
-                                                        val alignedMetrics = SelectionService.computeTwoFingerMetrics(
-                                                            orderedFirst.position.x, orderedFirst.position.y,
-                                                            orderedSecond.position.x, orderedSecond.position.y
-                                                        )
                                                         val targetLayer = latestVisibleLayers.firstOrNull { it.id == currentBaseline.objectId }
                                                         if (targetLayer != null && !targetLayer.isLocked) {
                                                             val baseSize = resolveBaseSize(targetLayer, cSize)
-                                                            val nextTransform = SelectionService.computeBaselineTransform(
+                                                            val nextTransform = SelectionService.computeTwoFingerAnchoredTransform(
                                                                 baseline = currentBaseline,
-                                                                latest = alignedMetrics,
+                                                                currP1X = orderedFirst.position.x,
+                                                                currP1Y = orderedFirst.position.y,
+                                                                currP2X = orderedSecond.position.x,
+                                                                currP2Y = orderedSecond.position.y,
                                                                 canvasSize = cSize,
                                                                 baseSize = baseSize
                                                             )
@@ -434,9 +532,10 @@ fun CanvasPreviewSection(
                                                 }
 
                                                 else -> {
-                                                    // 3+ fingers: preserve current live transform without jumping or resetting;
-                                                    // clear baseline so returning to 2 fingers cleanly re-anchors.
-                                                    activeBaseline = null
+                                                    // 3+ fingers: preserve live transform without jumping or resetting;
+                                                    // clear baselines so returning to 2 or 1 finger cleanly re-anchors.
+                                                    activeSingleBaseline = null
+                                                    activeTwoBaseline = null
                                                     activePointerPair = null
                                                     pressed.forEach { it.consume() }
                                                 }
@@ -446,8 +545,10 @@ fun CanvasPreviewSection(
                                         if (gestureSessionOpen) {
                                             latestOnEndGesture()
                                         }
-                                        activeBaseline = null
+                                        activeSingleBaseline = null
+                                        activeTwoBaseline = null
                                         activePointerPair = null
+                                        activeTargetId = null
                                         singlePointerId = null
                                         singleDownPos = null
                                     }

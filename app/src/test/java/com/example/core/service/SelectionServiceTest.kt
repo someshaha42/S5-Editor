@@ -21,7 +21,7 @@ class SelectionServiceTest {
     }
 
     @Test
-    fun twoFingerBaseline_movesObjectWithoutDriftOrAccumulation() {
+    fun twoFingerParallelMove_doesNotTranslatePosition() {
         val baseT = TransformState(positionX = 10f, positionY = -20f, scaleX = 1f, scaleY = 1f, rotationDeg = 0f)
         val baseMetrics = SelectionService.computeTwoFingerMetrics(100f, 200f, 200f, 200f)
         val baseline = SelectionService.TwoFingerBaseline("a", 1L, 2L, baseT, baseMetrics)
@@ -30,16 +30,16 @@ class SelectionServiceTest {
         val result1 = SelectionService.computeBaselineTransform(baseline, moved, canvas, objSize)
         val result2 = SelectionService.computeBaselineTransform(baseline, moved, canvas, objSize)
 
-        assertEquals(50f, result1.positionX, 0.01f)
-        assertEquals(30f, result1.positionY, 0.01f)
+        // Strict position lock: centroid translation MUST be ignored!
+        assertEquals(10f, result1.positionX, 0f)
+        assertEquals(-20f, result1.positionY, 0f)
         assertEquals(1f, result1.scaleX, 0.001f)
         assertEquals(0f, result1.rotationDeg, 0.01f)
-        // Evaluating the same frame again from baseline yields identical output (zero accumulation)
         assertEquals(result1, result2)
     }
 
     @Test
-    fun twoFingerPinch_zoomsAroundStableCenter() {
+    fun twoFingerPinch_zoomsOnlyWithStrictPositionLock() {
         val baseT = TransformState(positionX = 25f, positionY = -15f, scaleX = 1f, scaleY = 1f, rotationDeg = 0f)
         val baseMetrics = SelectionService.computeTwoFingerMetrics(150f, 300f, 250f, 300f)
         val baseline = SelectionService.TwoFingerBaseline("a", 1L, 2L, baseT, baseMetrics)
@@ -49,8 +49,9 @@ class SelectionServiceTest {
 
         assertEquals(2f, result.scaleX, 0.01f)
         assertEquals(2f, result.scaleY, 0.01f)
-        assertEquals(25f, result.positionX, 0.01f)
-        assertEquals(-15f, result.positionY, 0.01f)
+        assertEquals(25f, result.positionX, 0f)
+        assertEquals(-15f, result.positionY, 0f)
+        assertEquals(0f, result.rotationDeg, 0.01f)
     }
 
     @Test
@@ -151,5 +152,89 @@ class SelectionServiceTest {
         assertEquals(SelectionService.MAX_SCALE, safe.scaleY, 0f)
         assertEquals(0f, safe.rotationDeg, 0f)
         assertEquals(0f, safe.opacity, 0f)
+    }
+
+    @Test
+    fun singleFingerDrag_movesObjectSynchronouslyFromBaseline() {
+        val baseT = TransformState(positionX = 12f, positionY = -8f, scaleX = 1.5f, scaleY = 1.5f, rotationDeg = 22f)
+        val baseline = SelectionService.SingleFingerBaseline("obj", 7L, baseT, 180f, 260f)
+
+        val moved = SelectionService.computeSingleFingerTransform(baseline, 230f, 300f, canvas, objSize)
+        assertEquals(62f, moved.positionX, 0.01f)
+        assertEquals(32f, moved.positionY, 0.01f)
+        assertEquals(1.5f, moved.scaleX, 0.001f)
+        assertEquals(22f, moved.rotationDeg, 0.01f)
+    }
+
+    @Test
+    fun twoFingerRotation_rotatesOnlyWithStrictPositionLock() {
+        val baseT = TransformState(positionX = 33f, positionY = -17f, scaleX = 1f, scaleY = 1f, rotationDeg = 0f)
+        val p1 = SelectionService.Point2D(150f, 250f)
+        val p2Start = SelectionService.Point2D(250f, 250f)
+        val p2End = SelectionService.Point2D(150f, 350f) // Orbit 90 deg around p1
+
+        val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, p2Start.x, p2Start.y)
+        val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, p2Start.x, p2Start.y)
+
+        val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1.x, p1.y, p2End.x, p2End.y, canvas, objSize)
+
+        assertEquals(90f, result.rotationDeg, 0.05f)
+        assertEquals(1f, result.scaleX, 0.01f)
+        assertEquals(33f, result.positionX, 0f)
+        assertEquals(-17f, result.positionY, 0f)
+    }
+
+    @Test
+    fun twoFingerZoom_scalesOnlyWithStrictPositionLock() {
+        val baseT = TransformState(positionX = 10f, positionY = 20f, scaleX = 1f, scaleY = 1f, rotationDeg = 15f)
+        val p1 = SelectionService.Point2D(140f, 240f)
+        val p2Start = SelectionService.Point2D(220f, 240f)
+        val p2ZoomIn = SelectionService.Point2D(300f, 240f) // Distance doubled -> 2x zoom
+
+        val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, p2Start.x, p2Start.y)
+        val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, p2Start.x, p2Start.y)
+
+        val zoomedIn = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1.x, p1.y, p2ZoomIn.x, p2ZoomIn.y, canvas, objSize)
+
+        assertEquals(2f, zoomedIn.scaleX, 0.01f)
+        assertEquals(15f, zoomedIn.rotationDeg, 0.05f)
+        assertEquals(10f, zoomedIn.positionX, 0f)
+        assertEquals(20f, zoomedIn.positionY, 0f)
+    }
+
+    @Test
+    fun simultaneousZoomAndRotation_keepsPositionStrictlyLockedEvenWhenFingersTranslate() {
+        val baseT = TransformState(positionX = 42f, positionY = -28f, scaleX = 1f, scaleY = 1f, rotationDeg = 0f)
+        val p1Start = SelectionService.Point2D(160f, 260f)
+        val p2Start = SelectionService.Point2D(260f, 260f)
+        val p1End = SelectionService.Point2D(190f, 240f)
+        val p2End = SelectionService.Point2D(190f, 440f) // Shifted + rotated 90 deg + zoomed 2x
+
+        val metrics = SelectionService.computeTwoFingerMetrics(p1Start.x, p1Start.y, p2Start.x, p2Start.y)
+        val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1Start.x, p1Start.y, p2Start.x, p2Start.y)
+
+        val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1End.x, p1End.y, p2End.x, p2End.y, canvas, objSize)
+
+        assertEquals(2f, result.scaleX, 0.01f)
+        assertEquals(90f, result.rotationDeg, 0.05f)
+        assertEquals(42f, result.positionX, 0f)
+        assertEquals(-28f, result.positionY, 0f)
+    }
+
+    @Test
+    fun clampedMaxScale_preservesExactPosition() {
+        val baseT = TransformState(positionX = -15f, positionY = 55f, scaleX = 4f, scaleY = 4f, rotationDeg = 0f)
+        val p1Start = SelectionService.Point2D(150f, 300f)
+        val p2Fixed = SelectionService.Point2D(250f, 300f)
+        val p1Far = SelectionService.Point2D(50f, 300f)
+
+        val metrics = SelectionService.computeTwoFingerMetrics(p1Start.x, p1Start.y, p2Fixed.x, p2Fixed.y)
+        val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1Start.x, p1Start.y, p2Fixed.x, p2Fixed.y)
+
+        val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1Far.x, p1Far.y, p2Fixed.x, p2Fixed.y, canvas, objSize)
+
+        assertEquals(SelectionService.MAX_SCALE, result.scaleX, 0.001f)
+        assertEquals(-15f, result.positionX, 0f)
+        assertEquals(55f, result.positionY, 0f)
     }
 }

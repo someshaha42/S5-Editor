@@ -57,16 +57,32 @@ object SelectionService {
     )
 
     /**
+     * Immutable snapshot taken when a single-finger drag begins (or cleanly re-anchored on 2 -> 1 transition).
+     */
+    data class SingleFingerBaseline(
+        val objectId: String,
+        val pointerId: Long,
+        val baselineTransform: TransformState,
+        val startFingerX: Float,
+        val startFingerY: Float
+    )
+
+    /**
      * Immutable snapshot taken once at the moment a two-finger gesture begins
      * (or cleanly re-anchored if pointer IDs / pointer count change).
-     * Every frame computes the final TransformState directly from this baseline.
+     * Stores exact baseline positions of both fingers plus metrics so the
+     * 2-point similarity transform keeps any stationary finger locked as a true anchor/pivot.
      */
     data class TwoFingerBaseline(
         val objectId: String,
         val pointerId1: Long,
         val pointerId2: Long,
         val baselineTransform: TransformState,
-        val metrics: TwoFingerMetrics
+        val metrics: TwoFingerMetrics,
+        val baselineP1X: Float = metrics.centroidX - (cos(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
+        val baselineP1Y: Float = metrics.centroidY - (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
+        val baselineP2X: Float = metrics.centroidX + (cos(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
+        val baselineP2Y: Float = metrics.centroidY + (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f)
     )
 
     /**
@@ -344,13 +360,67 @@ object SelectionService {
     }
 
     /**
-     * Computes the final TransformState for the current frame strictly from the immutable
-     * gesture [baseline] — NEVER accumulates frame-to-frame deltas.
+     * Single-finger direct manipulation: 1:1 synchronized movement from immutable baseline
+     * with smooth AABB boundary protection. Never alters scale or rotation.
+     */
+    fun computeSingleFingerTransform(
+        baseline: SingleFingerBaseline,
+        currentFingerX: Float,
+        currentFingerY: Float,
+        canvasSize: Size2D,
+        baseSize: Size2D
+    ): TransformState {
+        val baseT = sanitizeTransform(baseline.baselineTransform)
+        val dx = if (currentFingerX.isFinite()) currentFingerX - baseline.startFingerX else 0f
+        val dy = if (currentFingerY.isFinite()) currentFingerY - baseline.startFingerY else 0f
+        val next = baseT.copy(
+            positionX = baseT.positionX + dx,
+            positionY = baseT.positionY + dy
+        )
+        return clampPositionToCanvas(next, canvasSize, baseSize)
+    }
+
+    /**
+     * Strictly TWO-FINGER Zoom + Rotation ONLY — ZERO Position Translation!
      *
-     * Simultaneously supports:
-     * - Two-Finger Position (centroid pan)
-     * - Two-Finger Pinch (uniform zoom around object center)
-     * - Two-Finger Twist (rotation around object center)
+     * Computes scale (from inter-finger distance ratio) and rotation (from Finger 1 -> Finger 2
+     * angular difference) directly from the immutable [baseline].
+     * Centroid translation is completely disabled: [positionX] and [positionY] remain strictly
+     * locked to [baseline.baselineTransform] with zero drift, jump, or unwanted movement.
+     */
+    fun computeTwoFingerAnchoredTransform(
+        baseline: TwoFingerBaseline,
+        currP1X: Float,
+        currP1Y: Float,
+        currP2X: Float,
+        currP2Y: Float,
+        canvasSize: Size2D,
+        baseSize: Size2D
+    ): TransformState {
+        val latest = computeTwoFingerMetrics(currP1X, currP1Y, currP2X, currP2Y)
+        val baseDist = baseline.metrics.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
+        val latestDist = latest.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
+        val rawZoom = (latestDist / baseDist).coerceIn(0.05f, 20f)
+        val angleDeltaDeg = unwrapAngleDeltaDeg(baseline.metrics.angleDeg, latest.angleDeg)
+
+        val baseT = sanitizeTransform(baseline.baselineTransform)
+        val nextScaleX = (baseT.scaleX * rawZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+        val nextScaleY = (baseT.scaleY * rawZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+
+        // STRICT POSITION LOCK: Two-finger gestures MUST NEVER translate positionX or positionY!
+        return sanitizeTransform(
+            baseT.copy(
+                positionX = baseT.positionX,
+                positionY = baseT.positionY,
+                scaleX = nextScaleX,
+                scaleY = nextScaleY,
+                rotationDeg = baseT.rotationDeg + angleDeltaDeg
+            )
+        )
+    }
+
+    /**
+     * Convenience wrapper computing the exact 2-point similarity transform from [TwoFingerMetrics].
      */
     fun computeBaselineTransform(
         baseline: TwoFingerBaseline,
@@ -358,22 +428,18 @@ object SelectionService {
         canvasSize: Size2D,
         baseSize: Size2D
     ): TransformState {
-        val baseDist = baseline.metrics.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
-        val latestDist = latest.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
-        val zoomFactor = (latestDist / baseDist).coerceIn(0.05f, 20f)
-        val angleDelta = unwrapAngleDeltaDeg(baseline.metrics.angleDeg, latest.angleDeg)
-        val panX = latest.centroidX - baseline.metrics.centroidX
-        val panY = latest.centroidY - baseline.metrics.centroidY
-
-        val baseT = sanitizeTransform(baseline.baselineTransform)
-        val next = baseT.copy(
-            positionX = baseT.positionX + panX,
-            positionY = baseT.positionY + panY,
-            scaleX = (baseT.scaleX * zoomFactor).coerceIn(MIN_SCALE, MAX_SCALE),
-            scaleY = (baseT.scaleY * zoomFactor).coerceIn(MIN_SCALE, MAX_SCALE),
-            rotationDeg = baseT.rotationDeg + angleDelta
+        val rad = Math.toRadians(latest.angleDeg.toDouble())
+        val halfDx = cos(rad).toFloat() * latest.distance * 0.5f
+        val halfDy = sin(rad).toFloat() * latest.distance * 0.5f
+        return computeTwoFingerAnchoredTransform(
+            baseline = baseline,
+            currP1X = latest.centroidX - halfDx,
+            currP1Y = latest.centroidY - halfDy,
+            currP2X = latest.centroidX + halfDx,
+            currP2Y = latest.centroidY + halfDy,
+            canvasSize = canvasSize,
+            baseSize = baseSize
         )
-        return clampPositionToCanvas(next, canvasSize, baseSize)
     }
 
     /**
