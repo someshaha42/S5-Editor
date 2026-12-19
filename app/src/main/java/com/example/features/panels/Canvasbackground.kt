@@ -135,9 +135,22 @@ fun CanvasBackgroundSurface(
     background: CanvasBackgroundSettings,
     referenceLayer: EditorLayer?,
     tileSizeDp: Dp = 12.dp,
+    isExporting: Boolean = false,
+    exportFormat: String? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
+    if (isExporting && background.mode == CanvasBackgroundMode.CHECKERBOARD && exportFormat != null) {
+        when (background.resolveForExport(exportFormat)) {
+            com.example.core.model.CanvasExportBackground.TRANSPARENT -> {
+                Box(modifier = modifier.background(Color.Transparent))
+            }
+            else -> {
+                Box(modifier = modifier.background(Color.Black))
+            }
+        }
+        return
+    }
     when (background.mode) {
         CanvasBackgroundMode.CHECKERBOARD -> {
             DarkCheckerboardBackground(

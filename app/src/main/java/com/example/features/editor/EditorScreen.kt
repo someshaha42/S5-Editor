@@ -79,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.model.CanvasBackgroundMode
+import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.EditorMode
 import com.example.core.model.ExportResolution
 import com.example.core.model.LayerType
@@ -164,8 +166,13 @@ fun EditorScreen(
                     Spacer(Modifier.height(12.dp))
                     Text("Export History (${state.exportHistory.size})", color = palette.textMuted, fontSize = 12.sp)
                     state.exportHistory.take(5).forEach { entry ->
+                        val suffix = if (entry.format.contains("Audio", ignoreCase = true)) {
+                            entry.format
+                        } else {
+                            "${entry.format} · ${entry.backgroundMode} BG"
+                        }
                         Text(
-                            text = "${entry.projectName} · ${entry.resolution} @ ${entry.fps}fps",
+                            text = "${entry.projectName} · ${entry.resolution} @ ${entry.fps}fps · $suffix",
                             color = palette.textSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 2.dp)
@@ -386,6 +393,8 @@ fun EditorScreen(
                         onEyedropperColorPicked = { colorArgb -> viewModel.onEyedropperColorPicked(colorArgb) },
                         onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                         onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
+                        isExporting = state.isExporting,
+                        activeExportFormat = state.activeExportFormat,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(canvasWeight)
@@ -663,6 +672,7 @@ fun EditorScreen(
             if (state.showExportSheet) {
                 ExportPopupOverlay(
                     selectedResolution = state.exportResolution,
+                    canvasBackground = project.canvasBackground,
                     onSelectResolution = { viewModel.setExportResolution(it) },
                     isExporting = state.isExporting,
                     progress = state.exportProgress,
@@ -720,6 +730,7 @@ private fun BottomToolItem(
 @Composable
 private fun ExportPopupOverlay(
     selectedResolution: ExportResolution,
+    canvasBackground: CanvasBackgroundSettings,
     onSelectResolution: (ExportResolution) -> Unit,
     isExporting: Boolean,
     progress: Float,
@@ -857,6 +868,23 @@ private fun ExportPopupOverlay(
                 message?.let {
                     Text(it, color = S5Green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
+            }
+
+            if (canvasBackground.mode == CanvasBackgroundMode.CHECKERBOARD && exportMode != "Audio MP3") {
+                val bgNote = if (exportMode == "Frame PNG") {
+                    "Checkerboard exports as Transparent (Alpha) in PNG"
+                } else {
+                    "Checkerboard exports as Black background in MP4"
+                }
+                Text(
+                    text = bgNote,
+                    color = palette.textSecondary,
+                    fontFamily = InterFont,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .testTag("export_bg_note")
+                )
             }
 
             Button(

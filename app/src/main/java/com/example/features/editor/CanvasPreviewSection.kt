@@ -76,6 +76,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
+import com.example.core.model.CanvasExportBackground
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.FilterSettings
@@ -129,6 +130,8 @@ fun CanvasPreviewSection(
     onEyedropperColorPicked: (Long) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenMedia: () -> Unit,
+    isExporting: Boolean = false,
+    activeExportFormat: String? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -207,12 +210,16 @@ fun CanvasPreviewSection(
             val canvasWidthPx = canvasIntSize.width.toFloat()
             val canvasHeightPx = canvasIntSize.height.toFloat()
 
+            val isTransparentExportPreview = isExporting &&
+                activeExportFormat != null &&
+                canvasBackground.resolveForExport(activeExportFormat) == CanvasExportBackground.TRANSPARENT
+
             // Aspect-ratio locked preview frame (fixed, un-transformed Canvas coordinate root)
             Box(
                 modifier = canvasModifier
                     .shadow(10.dp, RoundedCornerShape(4.dp))
                     .clip(RoundedCornerShape(4.dp))
-                    .background(palette.canvasCheckerDark)
+                    .background(if (isTransparentExportPreview) Color.Transparent else palette.canvasCheckerDark)
                     .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                     .onSizeChanged { canvasIntSize = it }
                     .testTag("canvas_preview_frame"),
@@ -238,6 +245,8 @@ fun CanvasPreviewSection(
                         background = canvasBackground,
                         referenceLayer = referenceLayer,
                         tileSizeDp = 12.dp,
+                        isExporting = isExporting,
+                        exportFormat = activeExportFormat,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -290,6 +299,8 @@ fun CanvasPreviewSection(
                                         background = effectiveLayerBg,
                                         referenceLayer = layer,
                                         tileSizeDp = 12.dp,
+                                        isExporting = isExporting,
+                                        exportFormat = activeExportFormat,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }

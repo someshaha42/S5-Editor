@@ -398,12 +398,41 @@ enum class CanvasBackgroundMode {
 }
 
 @Serializable
+enum class CanvasExportBackground {
+    TRANSPARENT,
+    SOLID_BLACK,
+    SOLID_COLOR,
+    BLUR,
+    IMAGE
+}
+
+@Serializable
 data class CanvasBackgroundSettings(
     val mode: CanvasBackgroundMode = CanvasBackgroundMode.CHECKERBOARD,
     val colorArgb: Long = 0xFF000000,
     val blurLevel: Int = 2,
     val imageUri: String? = null
-)
+) {
+    /**
+     * Checkerboard is strictly a preview-only transparency indicator.
+     * - PNG / alpha-capable exports resolve CHECKERBOARD to true [CanvasExportBackground.TRANSPARENT].
+     * - MP4 / Video exports resolve CHECKERBOARD to [CanvasExportBackground.SOLID_BLACK].
+     */
+    fun resolveForExport(format: String): CanvasExportBackground {
+        return when (mode) {
+            CanvasBackgroundMode.CHECKERBOARD -> {
+                if (format.contains("PNG", ignoreCase = true)) {
+                    CanvasExportBackground.TRANSPARENT
+                } else {
+                    CanvasExportBackground.SOLID_BLACK
+                }
+            }
+            CanvasBackgroundMode.SOLID_COLOR -> CanvasExportBackground.SOLID_COLOR
+            CanvasBackgroundMode.BLUR -> CanvasExportBackground.BLUR
+            CanvasBackgroundMode.IMAGE -> CanvasExportBackground.IMAGE
+        }
+    }
+}
 
 @Serializable
 data class EditorProject(
@@ -430,7 +459,8 @@ data class ExportHistoryEntry(
     val fps: Int,
     val format: String,
     val exportedAtMillis: Long,
-    val sizeMb: Float
+    val sizeMb: Float,
+    val backgroundMode: String = "Default"
 )
 
 @Serializable

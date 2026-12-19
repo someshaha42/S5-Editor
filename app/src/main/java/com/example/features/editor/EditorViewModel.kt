@@ -11,6 +11,7 @@ import com.example.core.model.BezierCurveData
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
+import com.example.core.model.CanvasExportBackground
 import com.example.core.model.ChangedProperty
 import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
@@ -90,6 +91,7 @@ data class S5UiState(
     val showExportSheet: Boolean = false,
     val exportResolution: ExportResolution = ExportResolution.RES_1080P,
     val isExporting: Boolean = false,
+    val activeExportFormat: String? = null,
     val exportProgress: Float = 0f,
     val exportMessage: String? = null,
     val showAudioQuickPopup: Boolean = false,
@@ -1413,8 +1415,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun runExport(resolution: String, fps: Int, format: String, estimatedMb: Float) {
         val project = _uiState.value.activeProject ?: return
+        val isAudioOnly = format.contains("Audio", ignoreCase = true)
+        val resolvedExportBg = project.canvasBackground.resolveForExport(format)
+        val bgLabel = if (isAudioOnly) {
+            "Audio"
+        } else {
+            when (resolvedExportBg) {
+                CanvasExportBackground.TRANSPARENT -> "Transparent"
+                CanvasExportBackground.SOLID_BLACK -> "Black"
+                CanvasExportBackground.SOLID_COLOR -> "Solid Color"
+                CanvasExportBackground.BLUR -> "Blur"
+                CanvasExportBackground.IMAGE -> "Image"
+            }
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true, exportProgress = 0f, exportMessage = "Rendering ${project.name}...") }
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    activeExportFormat = format,
+                    exportProgress = 0f,
+                    exportMessage = if (isAudioOnly) {
+                        "Rendering ${project.name} ($format)..."
+                    } else {
+                        "Rendering ${project.name} ($bgLabel BG)..."
+                    }
+                )
+            }
             for (step in 1..20) {
                 delay(70L)
                 _uiState.update { it.copy(exportProgress = step / 20f) }
@@ -1426,16 +1452,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 fps = fps,
                 format = format,
                 exportedAtMillis = System.currentTimeMillis(),
-                sizeMb = estimatedMb
+                sizeMb = estimatedMb,
+                backgroundMode = bgLabel
             )
             val nextExports = listOf(entry) + _uiState.value.exportHistory
             repository.saveExports(nextExports)
+            val doneMessage = if (isAudioOnly) {
+                "Saved $format"
+            } else {
+                when (resolvedExportBg) {
+                    CanvasExportBackground.TRANSPARENT -> "Saved $format ($resolution · Transparent BG)"
+                    CanvasExportBackground.SOLID_BLACK -> "Saved $format ($resolution @ ${fps}fps · Black BG)"
+                    else -> "Saved $format ($resolution @ ${fps}fps)"
+                }
+            }
             _uiState.update {
                 it.copy(
                     isExporting = false,
+                    activeExportFormat = null,
                     exportProgress = 1f,
                     exportHistory = nextExports,
-                    exportMessage = "Saved $format ($resolution @ ${fps}fps)"
+                    exportMessage = doneMessage
                 )
             }
             showToast("Export complete!")
