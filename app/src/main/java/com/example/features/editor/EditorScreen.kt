@@ -325,9 +325,10 @@ fun EditorScreen(
                         draftFilter = state.draftFilter,
                         transformStateService = viewModel.transformStateService,
                         onSelectLayer = { viewModel.selectLayer(it) },
-                        onBeginGesture = { viewModel.beginGestureSession() },
-                        onOneFingerDrag = { id, dx, dy -> viewModel.onOneFingerPositionDrag(id, dx, dy) },
-                        onTwoFingerZoomRotate = { id, b, l -> viewModel.onTwoFingerZoomRotate(id, b, l) },
+                        onBeginGesture = { id, source -> viewModel.beginGestureSession(id, source) },
+                        onUpdateGestureTransform = { id, transform, source ->
+                            viewModel.updateGestureTransformLive(id, transform, source)
+                        },
                         onEndGesture = { viewModel.endGestureSession() },
                         onDeleteLayer = { viewModel.deleteSelectedLayer() },
                         onEditLayer = { layer ->
@@ -335,7 +336,6 @@ fun EditorScreen(
                             else viewModel.openOptionPanel(OptionPanelType.OPACITY)
                         },
                         onFlipLayer = { viewModel.flipLayerHorizontal(it) },
-                        onCornerResize = { id, factor -> viewModel.onCornerResize(id, factor) },
                         onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                         onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                         modifier = Modifier

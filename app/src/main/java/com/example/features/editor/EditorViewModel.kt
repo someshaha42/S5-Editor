@@ -43,6 +43,7 @@ import com.example.core.service.KeyframeInterpolationService
 import com.example.core.service.KeyframeSelectionService
 import com.example.core.service.KeyframeTimelineService
 import com.example.core.service.OneFingerPositionService
+import com.example.core.service.SelectionService
 import com.example.core.service.SpeedGraphCalculationService
 import com.example.core.service.TimelineTrackingService
 import com.example.core.service.TransformStateService
@@ -126,6 +127,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private var playbackJob: Job? = null
     private var snapshotBeforeGesture: EditorProject? = null
+    private var activeGestureObjectId: String? = null
+    private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
+    private var activeGestureDirty: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -531,15 +535,60 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Gesture & Automatic Keyframe System ----
 
-    fun beginGestureSession() {
+    fun beginGestureSession(
+        objectId: String? = _uiState.value.selectedLayerId,
+        source: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
+    ) {
         snapshotBeforeGesture = _uiState.value.activeProject
+        activeGestureObjectId = objectId
+        activeGestureSource = source
+        activeGestureDirty = false
+    }
+
+    /**
+     * Updates ONLY the live TransformState during active touch frames.
+     * Avoids mutating EditorProject / recomposing the entire Editor tree per pointer frame,
+     * eliminating duplicate/ghost rendering and frame-to-frame recomposition races.
+     */
+    fun updateGestureTransformLive(
+        objectId: String,
+        transform: TransformState,
+        source: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
+    ) {
+        val layer = _uiState.value.activeProject?.layers?.firstOrNull { it.id == objectId } ?: return
+        if (layer.isLocked) return
+        val sanitized = SelectionService.sanitizeTransform(transform)
+        if (activeGestureObjectId == null) {
+            beginGestureSession(objectId, source)
+        }
+        activeGestureObjectId = objectId
+        activeGestureSource = source
+        activeGestureDirty = true
+        transformStateService.set(objectId, sanitized)
     }
 
     fun endGestureSession() {
-        snapshotBeforeGesture?.let { historyService.pushSnapshot(it) }
+        val objectId = activeGestureObjectId
+        val wasDirty = activeGestureDirty
+        val source = activeGestureSource
+        val beforeSnapshot = snapshotBeforeGesture
+
         snapshotBeforeGesture = null
-        refreshHistoryFlags()
-        persistProjects()
+        activeGestureObjectId = null
+        activeGestureDirty = false
+
+        if (wasDirty && objectId != null) {
+            val layer = _uiState.value.activeProject?.layers?.firstOrNull { it.id == objectId }
+            if (layer != null) {
+                val finalTransform = SelectionService.sanitizeTransform(
+                    transformStateService.get(objectId, layer.baseTransform)
+                )
+                applyTransformAndAutoKeyframe(objectId, finalTransform, source)
+            }
+            beforeSnapshot?.let { historyService.pushSnapshot(it) }
+            refreshHistoryFlags()
+            persistProjects()
+        }
     }
 
     /**
