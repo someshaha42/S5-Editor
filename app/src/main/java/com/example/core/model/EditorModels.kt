@@ -22,6 +22,14 @@ enum class AspectRatioPreset(val label: String, val ratio: Float) {
 }
 
 @Serializable
+enum class ExportResolution(val label: String, val bitrateScale: Float) {
+    RES_720P("720p", 0.55f),
+    RES_1080P("1080p", 1.0f),
+    RES_1440P("1440p", 1.4f),
+    RES_2160P("2160p", 1.8f)
+}
+
+@Serializable
 enum class LayerType {
     VIDEO, PHOTO, TEXT, PNG, VECTOR, AUDIO
 }

@@ -17,6 +17,7 @@ import com.example.core.model.EditorProject
 import com.example.core.model.EditorSettings
 import com.example.core.model.EraserMaskData
 import com.example.core.model.ExportHistoryEntry
+import com.example.core.model.ExportResolution
 import com.example.core.model.FilterSettings
 import com.example.core.model.GraphEditorState
 import com.example.core.model.InterpolationMode
@@ -83,6 +84,7 @@ data class S5UiState(
     val isSelectionModeHome: Boolean = false,
     val selectedHomeProjectIds: Set<String> = emptySet(),
     val showExportSheet: Boolean = false,
+    val exportResolution: ExportResolution = ExportResolution.RES_1080P,
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,
     val exportMessage: String? = null,
@@ -320,17 +322,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Layers & Timeline ----
 
-    fun selectLayer(layerId: String?) {
+    fun setExportResolution(resolution: ExportResolution) {
+        _uiState.update { it.copy(exportResolution = resolution) }
+    }
+
+    fun selectLayer(layerId: String?, toggleIfSame: Boolean = false) {
+        val currentSelected = _uiState.value.selectedLayerId
+        val nextId = if (toggleIfSame && layerId != null && layerId == currentSelected) {
+            null
+        } else {
+            layerId
+        }
         val project = _uiState.value.activeProject
-        val activeKf = if (project != null && layerId != null) {
+        val activeKf = if (project != null && nextId != null) {
             KeyframeSelectionService.selectActiveAt(
-                project.keyframeTracks[layerId],
+                project.keyframeTracks[nextId],
                 _uiState.value.playback.currentTimeUs
             )
         } else null
         _uiState.update {
             it.copy(
-                selectedLayerId = layerId,
+                selectedLayerId = nextId,
                 activeKeyframeId = activeKf?.id,
                 showAudioQuickPopup = false
             )

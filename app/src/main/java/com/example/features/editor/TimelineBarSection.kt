@@ -1,13 +1,18 @@
 package com.example.features.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
@@ -39,10 +42,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,25 +68,28 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.LayerType
-import com.example.core.model.formatShortTimeUs
 import com.example.core.model.formatTimeUs
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Red
 import com.example.ui.theme.S5Teal
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Multi-layer fixed-scale scrollable Timeline matching IMG_20261219_160726.jpg:
- * - Track height stays strictly fixed when Splitter moves (dragging up reveals more tracks).
- * - Red time ruler with current playhead red pill ("00:00.000"), intermediate time, ending pill.
- * - Left Thumbnail Card (black square with white pencil icon) = Starting Point 00:00.000 anchor.
- * - Vertical red playhead line spanning through all tracks.
+ * Natural Multi-Layer Timeline with Fixed Center Playhead:
+ * - Red Vertical Playhead stays strictly FIXED at the horizontal center of the Timeline Workspace,
+ *   starting right below the Play Button and extending to the bottom of the Timeline (above Bottom Toolbar).
+ * - Timeline content scrolls smoothly UNDER the fixed playhead via native horizontalScroll.
+ * - Dragging a layer consumes its own drag gesture and moves ONLY that layer (never scrolls timeline).
+ * - Tapping a layer selects it; tapping the already-selected layer deselects it without moving timeline/playhead.
+ * - Pinch-to-zoom scales timeline content while keeping the current playhead time anchored at center.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,9 +98,12 @@ fun TimelineBarSection(
     selectedLayerId: String?,
     currentTimeUs: Long,
     pxPerSec: Float,
+    isPlaying: Boolean,
     showAudioQuickPopup: Boolean,
     onScrubTo: (Long) -> Unit,
-    onSelectLayer: (String) -> Unit,
+    onZoomTimeline: (Float) -> Unit,
+    onToggleSelectLayer: (String) -> Unit,
+    onDeselectAll: () -> Unit,
     onMoveLayerStart: (String, Long) -> Unit,
     onTrimLayerEdge: (String, Boolean, Long) -> Unit,
     onThumbnailClick: () -> Unit,
@@ -112,150 +124,199 @@ fun TimelineBarSection(
     val density = LocalDensity.current
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
+
     val endingUs = project.endingPointUs.coerceAtLeast(4_500_000L)
     val durationSec = endingUs / 1_000_000f
-    val totalTrackWidthDp: Dp = (durationSec * pxPerSec + 180f).dp
-    val originOffsetDp = 128.dp // Space for Thumbnail anchor card
-    val playheadOffsetDp = originOffsetDp + ((currentTimeUs / 1_000_000f) * pxPerSec).dp
+    val pxPerSecPx = with(density) { pxPerSec.dp.toPx() }.coerceAtLeast(1f)
+
+    // Keep latest callbacks/values inside snapshotFlow without restarting scroll state
+    val latestEndingUs by rememberUpdatedState(endingUs)
+    val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestOnScrubTo by rememberUpdatedState(onScrubTo)
+    val latestCurrentTimeUs by rememberUpdatedState(currentTimeUs)
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    // Scroll -> Playhead time (only when user naturally scrolls/flings the timeline)
+    LaunchedEffect(hScroll) {
+        snapshotFlow { hScroll.value }
+            .distinctUntilChanged()
+            .collect { scrollPx ->
+                if (!isProgrammaticScroll && !latestIsPlaying && hScroll.isScrollInProgress) {
+                    val timeUs = ((scrollPx / latestPxPerSecPx) * 1_000_000f)
+                        .toLong()
+                        .coerceIn(0L, latestEndingUs)
+                    latestOnScrubTo(timeUs)
+                }
+            }
+    }
+
+    // Playback / Zoom / Project switch / External time jump -> Scroll position (never runs on layer selection/deselection!)
+    LaunchedEffect(project.id, currentTimeUs, pxPerSecPx, hScroll.maxValue, isPlaying) {
+        if (!hScroll.isScrollInProgress) {
+            val targetPx = ((latestCurrentTimeUs / 1_000_000f) * pxPerSecPx)
+                .roundToInt()
+                .coerceIn(0, hScroll.maxValue.coerceAtLeast(0))
+            if (abs(hScroll.value - targetPx) > 1) {
+                isProgrammaticScroll = true
+                hScroll.scrollTo(targetPx)
+                isProgrammaticScroll = false
+            }
+        }
+    }
 
     // Top layer in Timeline = Front in Canvas
     val orderedLayers = remember(project.layers) {
         project.layers.sortedByDescending { it.trackIndex }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .background(palette.backgroundBrush)
-    ) {
-        // Time Ruler Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Spacer(Modifier.width(72.dp))
-            // Current playhead red glossy pill
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.redGlossyBrush)
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                    .pointerInput(endingUs, pxPerSec) {
-                        detectHorizontalDragGestures { change, dragAmount ->
-                            change.consume()
-                            val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                            onScrubTo((currentTimeUs + deltaUs).coerceIn(0L, endingUs))
+            // Optional two-finger pinch to zoom timeline content around fixed center playhead
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    var lastDist: Float? = null
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size == 2) {
+                            val d = hypot(
+                                pressed[0].position.x - pressed[1].position.x,
+                                pressed[0].position.y - pressed[1].position.y
+                            ).coerceAtLeast(1f)
+                            val prev = lastDist
+                            if (prev != null) {
+                                val factor = (d / prev).coerceIn(0.85f, 1.18f)
+                                if (abs(factor - 1f) > 0.01f) {
+                                    onZoomTimeline(factor)
+                                    pressed.forEach { it.consume() }
+                                }
+                            }
+                            lastDist = d
+                        } else {
+                            lastDist = null
                         }
                     }
-            ) {
-                Text(
-                    text = formatTimeUs(currentTimeUs),
-                    color = Color.White,
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
-            }
-            Text(
-                text = formatShortTimeUs(endingUs / 2),
-                color = palette.textMuted,
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 11.sp
-            )
-            // Ending Point Pill
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.verticalGradient(listOf(Color.White, Color(0xFFD2D4DB)))
-                    )
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = formatTimeUs(endingUs),
-                    color = Color(0xFF1A1A1E),
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        // Scrollable tracks viewport with fixed track heights
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .horizontalScroll(hScroll)
-                .pointerInput(endingUs, pxPerSec) {
-                    detectHorizontalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val deltaUs = ((-dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                        onScrubTo((currentTimeUs + deltaUs).coerceIn(0L, endingUs))
-                    }
                 }
-        ) {
+            }
+    ) {
+        val viewportWidth = maxWidth
+        val halfViewport: Dp = viewportWidth / 2
+        val timelineContentWidth: Dp = (durationSec * pxPerSec).dp.coerceAtLeast(120.dp)
+        val totalSeconds = kotlin.math.ceil(durationSec.toDouble()).toInt().coerceAtLeast(5)
+        val thumbnailSize = 64.dp
+        val thumbnailGap = 12.dp
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Reserved space for the Time Readout Bar (drawn above the center playhead line below)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+            )
+
+            // Scrollable Timeline Content moving smoothly UNDER the fixed center playhead
             Box(
                 modifier = Modifier
-                    .width(totalTrackWidthDp.coerceAtLeast(420.dp))
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { onDeselectAll() })
+                    }
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
+                        .horizontalScroll(hScroll)
                         .verticalScroll(vScroll)
-                        .padding(top = 8.dp, bottom = 16.dp),
+                        .padding(top = 4.dp, bottom = 14.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Left Anchor: Thumbnail Card (Starting Point = 00:00.000)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    // Start padding ensures 00:00.000 aligns dead-center under the fixed red playhead!
+                    // Thumbnail Anchor Card sits neatly just to the left of 00:00.000.
+                    Box(
                         modifier = Modifier
-                            .width(originOffsetDp)
-                            .padding(start = 18.dp, end = 12.dp)
+                            .width(halfViewport)
+                            .padding(top = 24.dp, end = thumbnailGap),
+                        contentAlignment = Alignment.TopEnd
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(66.dp)
-                                .shadow(6.dp, RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.verticalGradient(listOf(Color(0xFF28282E), Color(0xFF111114)))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(thumbnailSize)
+                                    .shadow(6.dp, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.verticalGradient(listOf(Color(0xFF28282E), Color(0xFF111114)))
+                                    )
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onThumbnailClick)
+                                    .testTag("timeline_thumbnail_anchor"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = stringResource(R.string.thumbnail_label),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
                                 )
-                                .border(1.5.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                                .clickable(onClick = onThumbnailClick)
-                                .testTag("timeline_thumbnail_anchor"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = stringResource(R.string.thumbnail_label),
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.thumbnail_label),
+                                color = palette.textSecondary,
+                                fontFamily = InterFont,
+                                fontSize = 11.sp
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.thumbnail_label),
-                            color = palette.textSecondary,
-                            fontFamily = InterFont,
-                            fontSize = 11.sp
-                        )
                     }
 
-                    // Stacked tracks at fixed 56.dp height each
-                    Box(modifier = Modifier.weight(1f)) {
+                    // Main Time Ruler + Stacked Fixed-Height Layer Tracks (origin x = 0 is 00:00.000!)
+                    Column(
+                        modifier = Modifier.width(timelineContentWidth)
+                    ) {
+                        // Tick ruler matching seconds accurately
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(20.dp)
+                        ) {
+                            val secPx = with(density) { pxPerSec.dp.toPx() }
+                            for (s in 0..totalSeconds) {
+                                val x = s * secPx
+                                if (x <= size.width + 2f) {
+                                    drawLine(
+                                        color = palette.textMuted.copy(alpha = 0.75f),
+                                        start = Offset(x, 4.dp.toPx()),
+                                        end = Offset(x, 16.dp.toPx()),
+                                        strokeWidth = 1.5.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                                val halfX = x + secPx * 0.5f
+                                if (halfX <= size.width) {
+                                    drawLine(
+                                        color = palette.textMuted.copy(alpha = 0.35f),
+                                        start = Offset(halfX, 8.dp.toPx()),
+                                        end = Offset(halfX, 16.dp.toPx()),
+                                        strokeWidth = 1.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+
+                        // Stacked fixed-height tracks (never squish when splitter drags)
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             if (orderedLayers.isEmpty()) {
-                                // Clean placeholder base track block matching IMG_20261219_160726.jpg
                                 Box(
                                     modifier = Modifier
                                         .width(220.dp)
@@ -291,7 +352,7 @@ fun TimelineBarSection(
                                                 .offset(x = startDp)
                                                 .width(widthDp)
                                                 .height(54.dp)
-                                                .shadow(4.dp, RoundedCornerShape(10.dp))
+                                                .shadow(if (isSelected) 6.dp else 3.dp, RoundedCornerShape(10.dp))
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     when {
@@ -306,27 +367,35 @@ fun TimelineBarSection(
                                                 )
                                                 .border(
                                                     width = if (isSelected) 2.5.dp else 1.dp,
-                                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.28f),
+                                                    color = if (isSelected) S5Red else Color.White.copy(alpha = 0.28f),
                                                     shape = RoundedCornerShape(10.dp)
                                                 )
+                                                // Tap selects; tapping already selected layer deselects!
                                                 .combinedClickable(
-                                                    onClick = { onSelectLayer(layer.id) },
+                                                    onClick = { onToggleSelectLayer(layer.id) },
                                                     onLongClick = {
-                                                        onSelectLayer(layer.id)
+                                                        if (!isSelected) onToggleSelectLayer(layer.id)
                                                         showContext = true
                                                     }
                                                 )
-                                                .pointerInput(layer.id, pxPerSec) {
-                                                    detectHorizontalDragGestures { change, dragAmount ->
-                                                        change.consume()
-                                                        val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                                                        onMoveLayerStart(layer.id, deltaUs)
+                                                // Separate layer drag gesture — consumes event so timeline never scrolls!
+                                                .pointerInput(layer.id, pxPerSec, layer.isLocked, layer.isBaseLayer) {
+                                                    if (!layer.isLocked && !layer.isBaseLayer) {
+                                                        detectHorizontalDragGestures { change, dragAmount ->
+                                                            change.consume()
+                                                            val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
+                                                            onMoveLayerStart(layer.id, deltaUs)
+                                                        }
                                                     }
                                                 }
+                                                .testTag("timeline_layer_${layer.id}")
                                         ) {
-                                            // Audio waveform visualization matching Screenshot_20261219_184516.jpg
                                             if (layer.type == LayerType.AUDIO) {
-                                                Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 10.dp)) {
+                                                Canvas(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                                                ) {
                                                     val barCount = (size.width / 5.dp.toPx()).toInt().coerceAtLeast(6)
                                                     val step = size.width / barCount
                                                     val mid = size.height / 2f
@@ -351,7 +420,7 @@ fun TimelineBarSection(
                                                     .align(Alignment.TopStart)
                                                     .padding(6.dp)
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color.Black.copy(alpha = 0.42f))
+                                                    .background(Color.Black.copy(alpha = 0.46f))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -400,7 +469,7 @@ fun TimelineBarSection(
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterStart)
-                                                        .width(12.dp)
+                                                        .width(14.dp)
                                                         .fillMaxHeight()
                                                         .background(Color.White)
                                                         .pointerInput(layer.id, pxPerSec) {
@@ -414,7 +483,7 @@ fun TimelineBarSection(
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
-                                                        .width(12.dp)
+                                                        .width(14.dp)
                                                         .fillMaxHeight()
                                                         .background(Color.White)
                                                         .pointerInput(layer.id, pxPerSec) {
@@ -451,25 +520,75 @@ fun TimelineBarSection(
                             }
                         }
                     }
-                }
 
-                // Vertical RED Playhead Line spanning through all layers
-                Box(
-                    modifier = Modifier
-                        .offset(x = playheadOffsetDp)
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(S5Red)
+                    // End padding ensures Ending Point scrolls cleanly under the fixed center playhead!
+                    Spacer(modifier = Modifier.width(halfViewport))
+                }
+            }
+        }
+
+        // FIXED CENTER PLAYHEAD (Red Vertical Line)
+        // Lives OUTSIDE the scroll container — NEVER moves with scroll, zoom, layer drag, or selection!
+        // Starts directly under the Play Button (top of Timeline Bar) and ends at bottom of Timeline Bar
+        // (never enters Preview Canvas and never overlaps Bottom Toolbar).
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .width(2.5.dp)
+                .fillMaxHeight()
+                .background(S5Red)
+                .testTag("fixed_center_playhead")
+        )
+
+        // Fixed Time Readout Bar drawn ABOVE the playhead line so timestamp text stays crisp and legible
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(30.dp)
+                .padding(horizontal = 10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.redGlossyBrush)
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = formatTimeUs(currentTimeUs),
+                    color = Color.White,
+                    fontFamily = JetBrainsMonoFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFD2D4DB))))
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = formatTimeUs(endingUs),
+                    color = Color(0xFF1A1A1E),
+                    fontFamily = JetBrainsMonoFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp
                 )
             }
         }
 
-        // Quick Audio/Video Popup Bar matching Screenshot_20261219_184516.jpg & 184527.jpg
+        // Quick Audio/Video Popup Bar
         if (showAudioQuickPopup) {
             Row(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .shadow(10.dp, RoundedCornerShape(16.dp))
                     .clip(RoundedCornerShape(16.dp))
                     .background(palette.cardElevated)

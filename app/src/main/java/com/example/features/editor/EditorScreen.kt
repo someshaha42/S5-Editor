@@ -26,19 +26,18 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Upload
@@ -57,6 +56,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -79,8 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.core.model.AspectRatioPreset
 import com.example.core.model.EditorMode
+import com.example.core.model.ExportResolution
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
@@ -115,8 +115,7 @@ fun EditorScreen(
     val palette = LocalS5Palette.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var showProjectMenu by remember { mutableStateOf(false) }
-    var showRatioMenu by remember { mutableStateOf(false) }
+    var showResolutionMenu by remember { mutableStateOf(false) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
 
     BackHandler {
@@ -182,7 +181,7 @@ fun EditorScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // BAR 1 — TOP BAR (Always visible in both modes)
+                // BAR 1 — TOP BAR (Strict Order: EXIT → PROJECT NAME → RESOLUTION ▼ → EXPORT)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -190,97 +189,113 @@ fun EditorScreen(
                         .background(palette.barSurface)
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Rounded.Menu, stringResource(R.string.cd_menu), tint = palette.textPrimary)
-                        }
-                        Box {
+                    // Position 1: Exit Button
+                    IconButton(
+                        onClick = { viewModel.goHome() },
+                        modifier = Modifier.testTag("editor_exit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_close),
+                            tint = palette.textPrimary
+                        )
+                    }
+
+                    // Position 2: Plain Project Name Text (NO dropdown, NO edit/rename button)
+                    Text(
+                        text = project.name,
+                        color = palette.textPrimary,
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("editor_project_name")
+                    )
+
+                    // Position 3: Resolution Selector (720p, 1080p, 1440p, 2160p — synced with Export Panel)
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showResolutionMenu = true }
+                                .testTag("editor_resolution_selector"),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(palette.cardSurface)
-                                    .clickable { showProjectMenu = true }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = project.name,
+                                    text = state.exportResolution.label,
                                     color = palette.textPrimary,
-                                    fontFamily = InterFont,
+                                    fontFamily = JetBrainsMonoFont,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontSize = 12.sp,
+                                    maxLines = 1
                                 )
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(
-                                expanded = showProjectMenu,
-                                onDismissRequest = { showProjectMenu = false },
-                                modifier = Modifier.background(palette.cardElevated)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("New project", color = palette.textPrimary) },
-                                    onClick = { showProjectMenu = false; viewModel.createAndOpenProject(true) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Duplicate project", color = palette.textPrimary) },
-                                    onClick = { showProjectMenu = false; viewModel.duplicateProject(project.id) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("All projects", color = palette.textPrimary) },
-                                    onClick = { showProjectMenu = false; viewModel.goHome() }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Select export resolution",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
-                        // Aspect Ratio Dropdown matching Screenshot_20261219_184817.jpg
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.cardSurface)
-                                    .clickable { showRatioMenu = true }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Smartphone, null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text(project.aspectRatio.label, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
-                            }
-                            DropdownMenu(
-                                expanded = showRatioMenu,
-                                onDismissRequest = { showRatioMenu = false },
-                                modifier = Modifier.background(palette.cardElevated)
-                            ) {
-                                AspectRatioPreset.entries.forEach { preset ->
-                                    val selected = preset == project.aspectRatio
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Rounded.Smartphone, null, tint = if (selected) S5Red else palette.textPrimary, modifier = Modifier.size(16.dp))
-                                                Text(preset.label, color = if (selected) S5Red else palette.textPrimary, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                        DropdownMenu(
+                            expanded = showResolutionMenu,
+                            onDismissRequest = { showResolutionMenu = false },
+                            modifier = Modifier.background(palette.cardElevated)
+                        ) {
+                            ExportResolution.entries.forEach { res ->
+                                val selected = res == state.exportResolution
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = S5Red,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
-                                        },
-                                        onClick = {
-                                            showRatioMenu = false
-                                            viewModel.setAspectRatio(preset)
+                                            Text(
+                                                text = res.label,
+                                                color = if (selected) S5Red else palette.textPrimary,
+                                                fontFamily = JetBrainsMonoFont,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
                                         }
-                                    )
-                                }
+                                    },
+                                    onClick = {
+                                        showResolutionMenu = false
+                                        viewModel.setExportResolution(res)
+                                    }
+                                )
                             }
                         }
                     }
 
-                    // Right: RED Glossy Pill Button "1080p Export"
+                    // Position 4: Export Button (Export icon + "Export" label)
                     GlossyRedPillButton(
-                        text = "1080p Export",
+                        text = "Export",
                         icon = Icons.Rounded.Upload,
                         height = 34.dp,
-                        fontSize = 11.5f,
+                        fontSize = 12f,
                         onClick = { viewModel.showExportSheet(true) },
                         modifier = Modifier.testTag("editor_export_button")
                     )
@@ -371,88 +386,127 @@ fun EditorScreen(
                                     .fillMaxWidth()
                                     .weight((1f - canvasWeight).coerceAtLeast(0.24f))
                             ) {
-                                // BAR 3 — CONTROL BAR
-                                Row(
+                                // BAR 3 — CONTROL BAR (Play button locked dead-center directly above the fixed red playhead)
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
                                         .background(palette.barSurface)
-                                        .padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceEvenly
                                 ) {
-                                    // Dedicated Split-Resize Toggle Button (↑↓) per Splitter.txt
-                                    IconButton(
-                                        onClick = { viewModel.toggleLayoutAdjustMode() },
-                                        modifier = Modifier.testTag("control_splitter_toggle")
+                                    // Left controls (occupy exact left half minus Play button radius)
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .fillMaxWidth(0.5f)
+                                            .padding(end = 24.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.UnfoldMore,
-                                            contentDescription = stringResource(R.string.cd_splitter_toggle),
-                                            tint = if (state.isLayoutAdjustMode) S5Green else palette.textPrimary,
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                        // Dedicated Split-Resize Toggle Button (↑↓) per Splitter.txt
+                                        IconButton(
+                                            onClick = { viewModel.toggleLayoutAdjustMode() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_splitter_toggle")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.UnfoldMore,
+                                                contentDescription = stringResource(R.string.cd_splitter_toggle),
+                                                tint = if (state.isLayoutAdjustMode) S5Green else palette.textPrimary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.undo() },
+                                            enabled = state.canUndo,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_undo_button")
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Undo,
+                                                stringResource(R.string.cd_undo),
+                                                tint = if (state.canUndo) palette.textPrimary else palette.textMuted
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.redo() },
+                                            enabled = state.canRedo,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_redo_button")
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Redo,
+                                                stringResource(R.string.cd_redo),
+                                                tint = if (state.canRedo) palette.textPrimary else palette.textMuted
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deleteSelectedLayer() },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, stringResource(R.string.cd_delete_layer), tint = palette.textPrimary)
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { viewModel.undo() },
-                                        enabled = state.canUndo,
-                                        modifier = Modifier.testTag("control_undo_button")
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Undo,
-                                            stringResource(R.string.cd_undo),
-                                            tint = if (state.canUndo) palette.textPrimary else palette.textMuted
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { viewModel.redo() },
-                                        enabled = state.canRedo,
-                                        modifier = Modifier.testTag("control_redo_button")
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Redo,
-                                            stringResource(R.string.cd_redo),
-                                            tint = if (state.canRedo) palette.textPrimary else palette.textMuted
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.deleteSelectedLayer() }) {
-                                        Icon(Icons.Rounded.Delete, stringResource(R.string.cd_delete_layer), tint = palette.textPrimary)
-                                    }
-                                    // Center large glossy Play/Pause circle
+
+                                    // Center large glossy Play/Pause circle — strictly aligned with Fixed Center Playhead
                                     PuffyPlayButton(
                                         icon = if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = stringResource(R.string.cd_play_pause),
                                         onClick = { viewModel.togglePlayPause() },
-                                        modifier = Modifier.testTag("control_play_button")
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .testTag("control_play_button")
                                     )
-                                    IconButton(onClick = { viewModel.splitSelectedLayerAtPlayhead() }) {
-                                        Icon(Icons.Rounded.CallSplit, stringResource(R.string.cd_split_layer), tint = palette.textPrimary)
-                                    }
-                                    IconButton(onClick = { viewModel.openOptionPanel(OptionPanelType.FILTER) }) {
-                                        Icon(Icons.Rounded.FilterVintage, stringResource(R.string.cd_filter), tint = palette.textPrimary)
-                                    }
-                                    // Keyframe (+) button & tap to add; opens Curve Graph if long-pressed / secondary button
-                                    IconButton(
-                                        onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
-                                        modifier = Modifier.testTag("control_keyframe_button")
+
+                                    // Right controls (occupy exact right half minus Play button radius)
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .fillMaxWidth(0.5f)
+                                            .padding(start = 24.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.AutoGraph,
-                                            stringResource(R.string.cd_keyframe),
-                                            tint = if (state.activeKeyframeId != null) S5Red else palette.textPrimary
-                                        )
+                                        IconButton(
+                                            onClick = { viewModel.splitSelectedLayerAtPlayhead() },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.CallSplit, stringResource(R.string.cd_split_layer), tint = palette.textPrimary)
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.openOptionPanel(OptionPanelType.FILTER) },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.FilterVintage, stringResource(R.string.cd_filter), tint = palette.textPrimary)
+                                        }
+                                        // Keyframe (+) button & tap to add
+                                        IconButton(
+                                            onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_keyframe_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.AutoGraph,
+                                                stringResource(R.string.cd_keyframe),
+                                                tint = if (state.activeKeyframeId != null) S5Red else palette.textPrimary
+                                            )
+                                        }
                                     }
                                 }
 
-                                // BAR 4 — TIMELINE BAR
+                                // BAR 4 — TIMELINE BAR (Fixed center playhead below Play button)
                                 TimelineBarSection(
                                     project = project,
                                     selectedLayerId = state.selectedLayerId,
                                     currentTimeUs = state.playback.currentTimeUs,
                                     pxPerSec = state.timelineZoomPxPerSec,
+                                    isPlaying = state.playback.isPlaying,
                                     showAudioQuickPopup = state.showAudioQuickPopup,
                                     onScrubTo = { viewModel.scrubTo(it) },
-                                    onSelectLayer = { viewModel.selectLayer(it) },
+                                    onZoomTimeline = { viewModel.zoomTimeline(it) },
+                                    onToggleSelectLayer = { viewModel.selectLayer(it, toggleIfSame = true) },
+                                    onDeselectAll = { viewModel.selectLayer(null) },
                                     onMoveLayerStart = { id, d -> viewModel.moveLayerStart(id, d) },
                                     onTrimLayerEdge = { id, isStart, d -> viewModel.trimLayerEdge(id, isStart, d) },
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
@@ -554,9 +608,11 @@ fun EditorScreen(
                 OverlayScreen.NONE -> Unit
             }
 
-            // Export Popup Dialog matching Screenshot_20261219_184853.jpg
+            // Export Popup Dialog synced with Top Toolbar resolution selector
             if (state.showExportSheet) {
                 ExportPopupOverlay(
+                    selectedResolution = state.exportResolution,
+                    onSelectResolution = { viewModel.setExportResolution(it) },
                     isExporting = state.isExporting,
                     progress = state.exportProgress,
                     message = state.exportMessage,
@@ -612,6 +668,8 @@ private fun BottomToolItem(
 
 @Composable
 private fun ExportPopupOverlay(
+    selectedResolution: ExportResolution,
+    onSelectResolution: (ExportResolution) -> Unit,
     isExporting: Boolean,
     progress: Float,
     message: String?,
@@ -619,14 +677,13 @@ private fun ExportPopupOverlay(
     onDismiss: () -> Unit
 ) {
     val palette = LocalS5Palette.current
-    var resIdx by remember { mutableIntStateOf(1) } // FHD 1080p
     var fpsIdx by remember { mutableIntStateOf(1) } // 50fps
     var quality by remember { mutableFloatStateOf(0.55f) }
     var exportMode by remember { mutableStateOf("Video") }
 
-    val resolutions = listOf("4K 2160p", "FHD 1080p", "HD 720p")
+    val resolutions = ExportResolution.entries
     val fpsList = listOf(60, 50, 30)
-    val bitrateMbps = (4f + quality * 24f) * (if (resIdx == 0) 1.8f else if (resIdx == 1) 1.0f else 0.55f)
+    val bitrateMbps = (4f + quality * 24f) * selectedResolution.bitrateScale
     val estMb = bitrateMbps * 0.52f
 
     Box(
@@ -657,18 +714,24 @@ private fun ExportPopupOverlay(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Resolution", color = palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    resolutions.forEachIndexed { i, label ->
-                        val sel = resIdx == i
+                    resolutions.forEach { res ->
+                        val sel = res == selectedResolution
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (sel) Color.White else palette.cardElevated)
-                                .clickable { resIdx = i }
+                                .clickable { onSelectResolution(res) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, color = if (sel) Color(0xFF1A1A1E) else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                text = res.label,
+                                color = if (sel) Color(0xFF1A1A1E) else palette.textPrimary,
+                                fontFamily = JetBrainsMonoFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }
@@ -746,7 +809,7 @@ private fun ExportPopupOverlay(
             }
 
             Button(
-                onClick = { onRunExport(resolutions[resIdx], fpsList[fpsIdx], exportMode, estMb) },
+                onClick = { onRunExport(selectedResolution.label, fpsList[fpsIdx], exportMode, estMb) },
                 enabled = !isExporting,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A1A1E)),
                 shape = RoundedCornerShape(12.dp),
