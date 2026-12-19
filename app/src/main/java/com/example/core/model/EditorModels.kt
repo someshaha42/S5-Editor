@@ -1,0 +1,475 @@
+package com.example.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ThemeMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("System Default")
+}
+
+@Serializable
+enum class AspectRatioPreset(val label: String, val ratio: Float) {
+    ORIGINAL("Original", 9f / 16f),
+    RATIO_9_16("9:16", 9f / 16f),
+    RATIO_1_1("1:1", 1f),
+    RATIO_16_9("16:9", 16f / 9f),
+    RATIO_4_5("4:5", 4f / 5f),
+    RATIO_5_8("5.8", 9f / 19.5f),
+    RATIO_3_4("3:4", 3f / 4f),
+    RATIO_4_3("4:3", 4f / 3f)
+}
+
+@Serializable
+enum class LayerType {
+    VIDEO, PHOTO, TEXT, PNG, VECTOR, AUDIO
+}
+
+@Serializable
+enum class CurvePreset(val label: String) {
+    LINEAR("Linear"),
+    EASE_IN("Ease In"),
+    EASE_OUT("Ease Out"),
+    EASE_IN_OUT("Ease In Out"),
+    CUSTOM("Custom Curve")
+}
+
+@Serializable
+enum class SpeedGraphPreset(val label: String) {
+    CONSTANT("Constant Speed"),
+    SPEED_UP("Speed Up"),
+    SLOW_DOWN("Slow Down"),
+    FAST_START("Fast Start"),
+    SLOW_START("Slow Start"),
+    FAST_MIDDLE("Fast Middle"),
+    SLOW_MIDDLE("Slow Middle"),
+    FAST_END("Fast End"),
+    CUSTOM("Custom Speed Graph")
+}
+
+@Serializable
+enum class InterpolationMode {
+    BEZIER_CURVE,
+    SPEED_GRAPH
+}
+
+@Serializable
+data class TransformState(
+    val positionX: Float = 0f,
+    val positionY: Float = 0f,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val anchorX: Float = 0.5f,
+    val anchorY: Float = 0.5f,
+    val opacity: Float = 1f,
+    val flipX: Boolean = false,
+    val flipY: Boolean = false
+)
+
+enum class ChangedProperty {
+    POSITION, SCALE, ROTATION, OPACITY, FLIP, ALL
+}
+
+enum class TransformSource {
+    ONE_FINGER_DRAG,
+    TWO_FINGER_PINCH_ROTATE,
+    CORNER_RESIZE,
+    OPACITY_PANEL,
+    FLIP_CONTROL,
+    PLAYBACK_EVAL,
+    SCRUB_EVAL,
+    MANUAL_KEYFRAME,
+    RESET
+}
+
+data class GestureSession(
+    val objectId: String,
+    val timestampUs: Long,
+    val pointerCount: Int,
+    val isActive: Boolean,
+    val changedProperties: Set<ChangedProperty> = emptySet(),
+    val source: TransformSource = TransformSource.ONE_FINGER_DRAG
+)
+
+@Serializable
+data class BezierControlPoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+data class BezierCurveData(
+    val controlPoint1: BezierControlPoint = BezierControlPoint(0.25f, 0.25f),
+    val controlPoint2: BezierControlPoint = BezierControlPoint(0.75f, 0.75f)
+)
+
+@Serializable
+data class SpeedGraphPoint(
+    val id: String,
+    val x: Float,
+    val speed: Float = 1.0f
+)
+
+@Serializable
+data class SpeedGraphData(
+    val points: List<SpeedGraphPoint> = emptyList(),
+    val maxSpeed: Float = 3.0f,
+    val preset: SpeedGraphPreset = SpeedGraphPreset.CONSTANT
+)
+
+@Serializable
+data class InterpolationSettings(
+    val mode: InterpolationMode = InterpolationMode.BEZIER_CURVE,
+    val curvePreset: CurvePreset = CurvePreset.LINEAR,
+    val curve: BezierCurveData = BezierCurveData(
+        BezierControlPoint(0.25f, 0.25f),
+        BezierControlPoint(0.75f, 0.75f)
+    ),
+    val speedGraph: SpeedGraphData = SpeedGraphData()
+)
+
+@Serializable
+data class SegmentInterpolationData(
+    val startKeyframeId: String,
+    val endKeyframeId: String,
+    val curve: BezierCurveData,
+    val preset: CurvePreset
+)
+
+@Serializable
+data class SpeedGraphSegment(
+    val startKeyframeId: String,
+    val endKeyframeId: String,
+    val speedGraph: SpeedGraphData
+)
+
+data class CurveEvaluationResult(
+    val normalizedTime: Float,
+    val solvedU: Float,
+    val progress: Float
+)
+
+data class SpeedGraphEvaluationResult(
+    val normalizedTime: Float,
+    val instantSpeed: Float,
+    val cumulativeProgress: Float
+)
+
+@Serializable
+data class KeyframeData(
+    val id: String,
+    val objectId: String,
+    val timestampUs: Long,
+    val transform: TransformState,
+    val interpolation: InterpolationSettings = InterpolationSettings(),
+    val isAutomatic: Boolean = false
+)
+
+@Serializable
+data class KeyframeTrack(
+    val objectId: String,
+    val keyframes: List<KeyframeData> = emptyList()
+)
+
+data class TimelinePosition(
+    val timestampUs: Long
+) {
+    val millis: Long get() = timestampUs / 1000L
+    val seconds: Float get() = timestampUs / 1_000_000f
+
+    companion object {
+        const val ONE_SECOND_US = 1_000_000L
+        fun fromMillis(ms: Long) = TimelinePosition(ms * 1000L)
+        fun fromSeconds(sec: Float) = TimelinePosition((sec * 1_000_000f).toLong())
+    }
+}
+
+data class PlaybackState(
+    val isPlaying: Boolean = false,
+    val currentTimeUs: Long = 0L,
+    val durationUs: Long = 4_500_000L,
+    val isLooping: Boolean = false
+)
+
+data class KeyframeRecordingState(
+    val isRecordingSessionActive: Boolean = false,
+    val activeObjectId: String? = null,
+    val activeKeyframeId: String? = null,
+    val lastAutoCreatedTimestampUs: Long? = null
+)
+
+@Serializable
+data class FilterSettings(
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f,
+    val warmth: Float = 0f,
+    val coolness: Float = 0f,
+    val blur: Float = 0f,
+    val sharpen: Float = 0f,
+    val blackAndWhite: Boolean = false
+)
+
+@Serializable
+data class CropSettings(
+    val preset: String = "Free",
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+    val quarterTurns: Int = 0,
+    val feather: Float = 0f,
+    val featherOuter: Boolean = true,
+    val hideInnerMask: Boolean = false,
+    val hideOuterMask: Boolean = false
+)
+
+@Serializable
+enum class TextAnimationType(val label: String) {
+    NONE("None"),
+    FADE_IN("Fade In"),
+    SLIDE("Slide"),
+    POP("Pop")
+}
+
+@Serializable
+enum class TextCaseMode { UPPER, TITLE, LOWER }
+
+@Serializable
+enum class TextAlignMode { START, CENTER, END }
+
+@Serializable
+data class TextStyleSettings(
+    val text: String = "Hello S5",
+    val fontName: String = "Bebas Neue",
+    val colorArgb: Long = 0xFFFFFFFF,
+    val fontSizeSp: Float = 36f,
+    val lineSpacing: Float = 0f,
+    val letterSpacing: Float = 0f,
+    val isBold: Boolean = true,
+    val isItalic: Boolean = false,
+    val isUnderline: Boolean = false,
+    val hasShadow: Boolean = true,
+    val caseMode: TextCaseMode = TextCaseMode.UPPER,
+    val alignMode: TextAlignMode = TextAlignMode.CENTER,
+    val animation: TextAnimationType = TextAnimationType.NONE
+)
+
+@Serializable
+data class NoiseGateFx(
+    val enabled: Boolean = false,
+    val mix: Float = 100f,
+    val thresholdDb: Float = -50f,
+    val attackMs: Float = 5f,
+    val holdMs: Float = 50f,
+    val releaseMs: Float = 100f,
+    val rangeDb: Float = 80f
+)
+
+@Serializable
+data class FilterPassFx(
+    val enabled: Boolean = false,
+    val mix: Float = 100f,
+    val cutoffHz: Float = 5000f,
+    val resonance: Float = 0.71f,
+    val slope24Db: Boolean = false
+)
+
+@Serializable
+data class ReverbFx(
+    val enabled: Boolean = false,
+    val mix: Float = 81f,
+    val roomSize: Float = 50f,
+    val decayTimeSec: Float = 1.6f,
+    val damping: Float = 50f,
+    val wet: Float = 30f,
+    val dry: Float = 100f,
+    val width: Float = 100f,
+    val preDelayMs: Float = 0f
+)
+
+@Serializable
+data class EchoFx(
+    val enabled: Boolean = false,
+    val mix: Float = 60f,
+    val timeMs: Float = 250f,
+    val feedback: Float = 35f,
+    val echoLevel: Float = 30f,
+    val pingPong: Boolean = false,
+    val lowCutHz: Float = 80f
+)
+
+@Serializable
+data class HallFx(
+    val enabled: Boolean = false,
+    val echo: Float = 55f,
+    val reverberation: Float = 71f
+)
+
+@Serializable
+data class AudioFxChain(
+    val noiseGate: NoiseGateFx = NoiseGateFx(),
+    val lowPass: FilterPassFx = FilterPassFx(cutoffHz = 5000f),
+    val highPass: FilterPassFx = FilterPassFx(cutoffHz = 200f),
+    val reverb: ReverbFx = ReverbFx(),
+    val echo: EchoFx = EchoFx(),
+    val hall: HallFx = HallFx()
+)
+
+@Serializable
+data class AudioSettings(
+    val volume: Float = 1.0f,
+    val fadeInSec: Float = 0f,
+    val fadeOutSec: Float = 0f,
+    val keepPitch: Boolean = true,
+    val pitchSemitones: Float = 0f,
+    val eqBandsDb: List<Float> = List(10) { 0f },
+    val fxChain: AudioFxChain = AudioFxChain()
+)
+
+@Serializable
+data class MaskStrokePoint(val x: Float, val y: Float)
+
+@Serializable
+data class MaskStroke(
+    val points: List<MaskStrokePoint>,
+    val brushSize: Float = 68f,
+    val opacity: Float = 1.0f,
+    val hardness: Float = 0.53f,
+    val isRestore: Boolean = false
+)
+
+@Serializable
+data class EraserMaskData(
+    val enabled: Boolean = false,
+    val inverted: Boolean = false,
+    val strokes: List<MaskStroke> = emptyList()
+)
+
+@Serializable
+data class EditorLayer(
+    val id: String,
+    val name: String,
+    val type: LayerType,
+    val mediaUri: String? = null,
+    val useDemoArt: Boolean = false,
+    val startTimeUs: Long = 0L,
+    val durationUs: Long = 4_500_000L,
+    val trackIndex: Int = 0,
+    val isBaseLayer: Boolean = false,
+    val isLocked: Boolean = false,
+    val isHidden: Boolean = false,
+    val speedMultiplier: Float = 1.0f,
+    val fadeInSec: Float = 0f,
+    val fadeOutSec: Float = 0f,
+    val baseTransform: TransformState = TransformState(),
+    val filter: FilterSettings = FilterSettings(),
+    val crop: CropSettings = CropSettings(),
+    val textStyle: TextStyleSettings? = null,
+    val audio: AudioSettings = AudioSettings(),
+    val eraserMask: EraserMaskData = EraserMaskData(),
+    val accentColorHex: Long = 0xFF9CA3AF
+) {
+    val endTimeUs: Long get() = startTimeUs + durationUs
+}
+
+@Serializable
+data class EditorProject(
+    val id: String,
+    val name: String,
+    val createdAtMillis: Long,
+    val modifiedAtMillis: Long,
+    val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+    val coverUri: String? = null,
+    val layers: List<EditorLayer> = emptyList(),
+    val keyframeTracks: Map<String, KeyframeTrack> = emptyMap(),
+    val sizeKb: Double = 1.8
+) {
+    val endingPointUs: Long
+        get() = layers.maxOfOrNull { it.endTimeUs }?.coerceAtLeast(1_000_000L) ?: 4_500_000L
+}
+
+@Serializable
+data class ExportHistoryEntry(
+    val id: String,
+    val projectName: String,
+    val resolution: String,
+    val fps: Int,
+    val format: String,
+    val exportedAtMillis: Long,
+    val sizeMb: Float
+)
+
+@Serializable
+data class EditorSettings(
+    val allowUnlimitedVideoLayers: Boolean = false,
+    val useSourceMediaFiles: Boolean = true,
+    val defaultPhotoDurationSec: Float = 4.5f,
+    val defaultTransitionDurationSec: Float = 1.5f,
+    val linkElementsToFrame: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK
+)
+
+@Serializable
+data class GraphEditorState(
+    val segment: SegmentInterpolationData? = null,
+    val originalCurve: BezierCurveData = BezierCurveData(),
+    val originalPreset: CurvePreset = CurvePreset.LINEAR,
+    val draftCurve: BezierCurveData = BezierCurveData(),
+    val draftPreset: CurvePreset = CurvePreset.LINEAR,
+    val previewProgress: Float = 0f,
+    val showPresetMenu: Boolean = false
+)
+
+@Serializable
+data class SpeedGraphEditorState(
+    val segmentId: String = "",
+    val originalGraph: SpeedGraphData = SpeedGraphData(),
+    val draftGraph: SpeedGraphData = SpeedGraphData(),
+    val selectedPointId: String? = null,
+    val isAddPointMode: Boolean = false,
+    val previewTime: Float = 0f
+)
+
+enum class OptionPanelType(val title: String) {
+    MEDIA("Media"),
+    AUDIO("Audio"),
+    REC("REC"),
+    TEXT("Text"),
+    CROP("Crop"),
+    OPACITY("Opacity"),
+    FILTER("Filter"),
+    SPEED("Speed"),
+    VOLUME("Volume")
+}
+
+enum class EditorMode {
+    NORMAL,
+    OPTION_PANEL
+}
+
+enum class OverlayScreen {
+    NONE,
+    CURVE_GRAPH,
+    SPEED_GRAPH,
+    ERASER,
+    AUDIO_FX,
+    EQ
+}
+
+fun formatTimeUs(timeUs: Long): String {
+    val safeMs = (timeUs / 1000L).coerceAtLeast(0L)
+    val mins = safeMs / 60_000L
+    val secs = (safeMs % 60_000L) / 1000L
+    val ms = safeMs % 1000L
+    return "%02d:%02d.%03d".format(mins, secs, ms)
+}
+
+fun formatShortTimeUs(timeUs: Long): String {
+    val safeMs = (timeUs / 1000L).coerceAtLeast(0L)
+    val mins = safeMs / 60_000L
+    val secs = (safeMs % 60_000L) / 1000L
+    return "%02d:%02d".format(mins, secs)
+}

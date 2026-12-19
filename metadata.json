@@ -1,0 +1,6 @@
+{
+  "name": "S5 Editor",
+  "description": "Mobile video editor with tactile 3D icons, multi-layer timeline, automatic keyframe tracking, cubic Bezier curve editor, point-based speed graph, audio FX chain, and canvas transform controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

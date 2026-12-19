@@ -1,0 +1,430 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ui.theme.InterFont
+import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.LocalS5Palette
+import com.example.ui.theme.S5Green
+import com.example.ui.theme.S5Red
+import com.example.ui.theme.S5RedBright
+import com.example.ui.theme.S5RedDeep
+import kotlin.math.roundToInt
+
+/**
+ * Glossy Red 3D pill button matching Top Bar "1080p Export" and Home "Create New Project".
+ */
+@Composable
+fun GlossyRedPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    height: Dp = 36.dp,
+    fontSize: Float = 13f
+) {
+    val palette = LocalS5Palette.current
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(height)
+            .shadow(6.dp, RoundedCornerShape(height / 2), ambientColor = Color.Black, spotColor = S5Red)
+            .clip(RoundedCornerShape(height / 2))
+            .background(palette.redGlossyBrush)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)
+                ),
+                shape = RoundedCornerShape(height / 2)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = text,
+                color = Color.White,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = fontSize.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Puffy 3D embossed icon for Bottom Toolbar and Control Bar.
+ * Sits cleanly above a flat dark surface — no blue glow.
+ */
+@Composable
+fun PuffyIconBadge(
+    icon: ImageVector,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp,
+    iconSize: Dp = 20.dp,
+    isActive: Boolean = false
+) {
+    val topColor = if (isActive) Color(0xFFFFFFFF) else Color(0xFFE9EBF0)
+    val bottomColor = if (isActive) Color(0xFFCED2DC) else Color(0xFF9EA2AE)
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(
+                elevation = if (isActive) 8.dp else 4.dp,
+                shape = RoundedCornerShape(10.dp),
+                ambientColor = Color.Black,
+                spotColor = Color.Black
+            )
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.Transparent)),
+                shape = RoundedCornerShape(10.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (isActive) S5Red else Color(0xFF232429),
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/**
+ * Glossy 3D circular play/pause button matching Control Bar center hero control.
+ */
+@Composable
+fun PuffyPlayButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .shadow(8.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFFFAFAFC), Color(0xFFC0C3CC), Color(0xFF8C909A))
+                )
+            )
+            .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color(0xFF1E1F24),
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+/**
+ * Red 3D beaded Splitter Bar with:
+ * - Normal mode: thin clean red beaded divider line; when Layout Adjust Mode is toggled via (↑↓),
+ *   displays the centered draggable white pill handle (↕) and green confirmation checkmark (✓)!
+ * - Option Panel mode: locked at ~60% height acting as crisp divider.
+ */
+@Composable
+fun RedBeadedSplitterBar(
+    isAdjustMode: Boolean,
+    isLocked: Boolean,
+    onDragDeltaPx: (Float) -> Unit,
+    onConfirmAdjust: () -> Unit,
+    onToggleAdjustMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (isAdjustMode && !isLocked) 36.dp else 18.dp)
+            .then(
+                if (isAdjustMode && !isLocked) {
+                    Modifier.pointerInput(Unit) {
+                        detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragDeltaPx(dragAmount)
+                        }
+                    }
+                } else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        // Horizontal line of glossy red 3D beads
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+        ) {
+            val cy = size.height / 2f
+            val radius = 5.5.dp.toPx()
+            val spacing = radius * 2.15f
+            var x = radius + 2.dp.toPx()
+            while (x < size.width - radius) {
+                // Soft drop shadow
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    radius = radius,
+                    center = Offset(x, cy + 1.5.dp.toPx())
+                )
+                // Glossy red sphere
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFF7A82), S5RedBright, S5Red, S5RedDeep),
+                        center = Offset(x - radius * 0.28f, cy - radius * 0.28f),
+                        radius = radius * 1.3f
+                    ),
+                    radius = radius,
+                    center = Offset(x, cy)
+                )
+                // Specular highlight dot
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.65f),
+                    radius = radius * 0.24f,
+                    center = Offset(x - radius * 0.28f, cy - radius * 0.28f)
+                )
+                x += spacing
+            }
+        }
+
+        // Toggleable Layout Adjust Mode overlay (Splitter.txt)
+        if (isAdjustMode && !isLocked) {
+            // Centered draggable white pill handle (↕)
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(28.dp)
+                    .shadow(8.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFD0D2DA), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.UnfoldMore,
+                    contentDescription = stringResource(R.string.cd_splitter_toggle),
+                    tint = Color(0xFF1A1A1E),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // Green confirmation checkmark (✓) on the right side
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(30.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(S5Green)
+                    .clickable(onClick = onConfirmAdjust)
+                    .testTag("splitter_confirm_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = stringResource(R.string.cd_splitter_confirm),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else if (!isLocked) {
+            // Compact subtle glossy black pill handle on the left matching IMG_20261219_160726.jpg
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .width(46.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF42434B), Color(0xFF16161A)))
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(9.dp))
+                    .clickable(onClick = onToggleAdjustMode)
+                    .testTag("splitter_black_handle"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.UnfoldMore,
+                    contentDescription = stringResource(R.string.cd_splitter_toggle),
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Tick-mark ruler slider matching the Opacity Panel reference (IMG-20261219-WA5465.jpg):
+ * big percentage value above, white down pointer triangle, vertical red indicator needle,
+ * crisp white graduated tick marks.
+ */
+@Composable
+fun TickRulerSlider(
+    value: Float,
+    minValue: Float,
+    maxValue: Float,
+    labelFormatter: (Float) -> String,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    tickLabels: List<Int> = emptyList(),
+    accentColor: Color = S5Red
+) {
+    val palette = LocalS5Palette.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = labelFormatter(value),
+            color = palette.textPrimary,
+            fontFamily = InterFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        // Down pointer triangle
+        Canvas(modifier = Modifier.size(12.dp, 8.dp)) {
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, 0f)
+                lineTo(size.width / 2f, size.height)
+                close()
+            }
+            drawPath(path, color = palette.textPrimary)
+        }
+        if (tickLabels.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                tickLabels.forEach { t ->
+                    Text(
+                        text = t.toString(),
+                        color = palette.textMuted,
+                        fontFamily = JetBrainsMonoFont,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 8.dp)
+                .pointerInput(minValue, maxValue, value) {
+                    detectHorizontalDragGestures { change, dragAmount ->
+                        change.consume()
+                        val range = maxValue - minValue
+                        val deltaValue = -(dragAmount / size.width.toFloat()) * range
+                        val next = (value + deltaValue).coerceIn(minValue, maxValue)
+                        onValueChange(next)
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val range = (maxValue - minValue).coerceAtLeast(0.001f)
+                val centerX = size.width / 2f
+                val step = (range / 70f).coerceAtLeast(0.1f)
+                val pxPerUnit = size.width / range
+                val midY = size.height / 2f
+
+                var v = (value - range * 0.6f).coerceAtLeast(minValue)
+                var tickIdx = ((v - minValue) / step).roundToInt()
+                while (v <= (value + range * 0.6f).coerceAtMost(maxValue)) {
+                    val x = centerX + (v - value) * pxPerUnit
+                    if (x in 0f..size.width) {
+                        val isMajor = tickIdx % 10 == 0
+                        val halfH = if (isMajor) 18.dp.toPx() else 9.dp.toPx()
+                        drawLine(
+                            color = palette.textPrimary.copy(alpha = if (isMajor) 0.9f else 0.45f),
+                            start = Offset(x, midY - halfH),
+                            end = Offset(x, midY + halfH),
+                            strokeWidth = if (isMajor) 2.5.dp.toPx() else 1.5.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    v += step
+                    tickIdx++
+                }
+
+                // Fixed centered glossy red indicator needle
+                drawLine(
+                    color = accentColor,
+                    start = Offset(centerX, 2.dp.toPx()),
+                    end = Offset(centerX, size.height - 2.dp.toPx()),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
