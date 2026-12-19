@@ -38,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -65,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.FilterSettings
@@ -76,6 +76,8 @@ import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
 import com.example.core.service.SelectionService
 import com.example.core.service.TransformStateService
+import com.example.features.panels.CanvasBackgroundSurface
+import com.example.features.panels.findCanvasReferenceLayer
 import com.example.ui.theme.BebasNeueFont
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
@@ -103,6 +105,7 @@ fun CanvasPreviewSection(
     currentTimeUs: Long,
     isFullscreen: Boolean,
     activeOptionPanel: OptionPanelType?,
+    canvasBackground: CanvasBackgroundSettings,
     draftFilter: FilterSettings,
     transformStateService: TransformStateService,
     onSelectLayer: (String?) -> Unit,
@@ -187,10 +190,14 @@ fun CanvasPreviewSection(
                     .testTag("canvas_preview_frame"),
                 contentAlignment = Alignment.Center
             ) {
-                // Dark checkerboard (Black + Dark Grey/Charcoal) marking the true canvas area
-                DarkCheckerboardBackground(
-                    darkColor = palette.canvasCheckerDark,
-                    lightColor = palette.canvasCheckerLight,
+                // Active Canvas Background (Checkerboard default, Solid Color, Blur, or Image)
+                val referenceLayer = remember(visibleLayers, project.layers) {
+                    findCanvasReferenceLayer(visibleLayers) ?: findCanvasReferenceLayer(project.layers)
+                }
+                CanvasBackgroundSurface(
+                    background = canvasBackground,
+                    referenceLayer = referenceLayer,
+                    tileSizeDp = 12.dp,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -708,36 +715,6 @@ private fun LayerObjectNode(
                     .fillMaxSize()
                     .border(2.5.dp, Color.White, RoundedCornerShape(4.dp))
             )
-        }
-    }
-}
-
-@Composable
-private fun DarkCheckerboardBackground(
-    darkColor: Color,
-    lightColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val tileSizeDp = 12.dp
-    Canvas(modifier = modifier) {
-        drawRect(color = darkColor)
-        val tilePx = tileSizeDp.toPx()
-        if (tilePx <= 0f) return@Canvas
-        val cols = kotlin.math.ceil(size.width / tilePx).toInt()
-        val rows = kotlin.math.ceil(size.height / tilePx).toInt()
-        val tileSize = Size(tilePx, tilePx)
-        for (row in 0 until rows) {
-            val startCol = if (row % 2 == 0) 0 else 1
-            val y = row * tilePx
-            var col = startCol
-            while (col < cols) {
-                drawRect(
-                    color = lightColor,
-                    topLeft = Offset(col * tilePx, y),
-                    size = tileSize
-                )
-                col += 2
-            }
         }
     }
 }

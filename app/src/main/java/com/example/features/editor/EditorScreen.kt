@@ -89,7 +89,9 @@ import com.example.features.audiofx.EqualizerScreen
 import com.example.features.audiofx.EraserMaskScreen
 import com.example.features.graphs.CurveGraphEditorOverlay
 import com.example.features.graphs.SpeedGraphEditorScreen
+import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.OptionPanelSection
+import com.example.features.panels.findCanvasReferenceLayer
 import com.example.ui.components.GlossyRedPillButton
 import com.example.ui.components.PuffyIconBadge
 import com.example.ui.components.PuffyPlayButton
@@ -180,6 +182,15 @@ fun EditorScreen(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
+            val activeCanvasBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
+                state.draftCanvasBackground
+            } else {
+                project.canvasBackground
+            }
+            val bgReferenceLayer = remember(project.layers) {
+                findCanvasReferenceLayer(project.layers)
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
                 // BAR 1 — TOP BAR (Strict Order: EXIT → PROJECT NAME → RESOLUTION ▼ → EXPORT)
                 Row(
@@ -203,19 +214,55 @@ fun EditorScreen(
                         )
                     }
 
-                    // Position 2: Plain Project Name Text (NO dropdown, NO edit/rename button)
-                    Text(
-                        text = project.name,
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    // Position 2: Compact Canvas Background Preview Box + Arrow (opens Background Option Panel)
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("editor_project_name")
-                    )
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { viewModel.openOptionPanel(OptionPanelType.CANVAS_BACKGROUND) }
+                            .testTag("editor_canvas_bg_selector"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.cardSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
+                                        Color.White
+                                    } else {
+                                        palette.borderSubtle.copy(alpha = 0.6f)
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .padding(start = 5.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
+                            ) {
+                                CanvasBackgroundSurface(
+                                    background = activeCanvasBackground,
+                                    referenceLayer = bgReferenceLayer,
+                                    tileSizeDp = 5.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Select canvas background",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
 
                     // Position 3: Resolution Selector (720p, 1080p, 1440p, 2160p — synced with Export Panel)
                     Box {
@@ -322,6 +369,7 @@ fun EditorScreen(
                         currentTimeUs = state.playback.currentTimeUs,
                         isFullscreen = state.isFullscreenPreview,
                         activeOptionPanel = state.activeOptionPanel,
+                        canvasBackground = activeCanvasBackground,
                         draftFilter = state.draftFilter,
                         transformStateService = viewModel.transformStateService,
                         onSelectLayer = { viewModel.selectLayer(it) },
@@ -361,6 +409,7 @@ fun EditorScreen(
                                 onUpdateText = { viewModel.updateDraftText(it) },
                                 onUpdateVolume = { viewModel.updateDraftVolume(it) },
                                 onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                                onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
                                 onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
                                 onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },
                                 onExtractAudio = { viewModel.extractAudioFromSelectedVideo() },

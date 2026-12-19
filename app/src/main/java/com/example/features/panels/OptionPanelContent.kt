@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CropSettings
 import com.example.core.model.FilterSettings
 import com.example.core.model.OptionPanelType
@@ -111,6 +112,7 @@ fun OptionPanelSection(
     onUpdateText: (TextStyleSettings) -> Unit,
     onUpdateVolume: (Float) -> Unit,
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
+    onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
     onAddMediaUri: (Uri?, Boolean, String, Boolean) -> Unit,
     onAddAudio: (String, String?) -> Unit,
     onExtractAudio: () -> Unit,
@@ -213,6 +215,11 @@ fun OptionPanelSection(
                     fadeOut = state.draftFadeOut,
                     onVolumeChange = onUpdateVolume,
                     onFadeChange = onUpdateFade
+                )
+                OptionPanelType.CANVAS_BACKGROUND -> CanvasBackgroundPanelBody(
+                    background = state.draftCanvasBackground,
+                    referenceLayer = findCanvasReferenceLayer(state.activeProject?.layers.orEmpty()),
+                    onUpdate = onUpdateCanvasBackground
                 )
             }
         }

@@ -383,6 +383,22 @@ data class EditorLayer(
 }
 
 @Serializable
+enum class CanvasBackgroundMode {
+    CHECKERBOARD,
+    SOLID_COLOR,
+    BLUR,
+    IMAGE
+}
+
+@Serializable
+data class CanvasBackgroundSettings(
+    val mode: CanvasBackgroundMode = CanvasBackgroundMode.CHECKERBOARD,
+    val colorArgb: Long = 0xFF000000,
+    val blurLevel: Int = 2,
+    val imageUri: String? = null
+)
+
+@Serializable
 data class EditorProject(
     val id: String,
     val name: String,
@@ -392,6 +408,7 @@ data class EditorProject(
     val coverUri: String? = null,
     val layers: List<EditorLayer> = emptyList(),
     val keyframeTracks: Map<String, KeyframeTrack> = emptyMap(),
+    val canvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
     val sizeKb: Double = 1.8
 ) {
     val endingPointUs: Long
@@ -449,7 +466,8 @@ enum class OptionPanelType(val title: String) {
     OPACITY("Opacity"),
     FILTER("Filter"),
     SPEED("Speed"),
-    VOLUME("Volume")
+    VOLUME("Volume"),
+    CANVAS_BACKGROUND("Background")
 }
 
 enum class EditorMode {

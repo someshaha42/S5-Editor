@@ -8,6 +8,7 @@ import com.example.core.model.AspectRatioPreset
 import com.example.core.model.AudioFxChain
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
+import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.ChangedProperty
 import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
@@ -104,6 +105,7 @@ data class S5UiState(
     val draftSpeed: Float = 1f,
     val draftKeepPitch: Boolean = true,
     val draftPitch: Float = 0f,
+    val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
     val graphEditor: GraphEditorState = GraphEditorState(),
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
     val draftEraserMask: EraserMaskData = EraserMaskData(),
@@ -870,7 +872,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftVolume = layer?.audio?.volume ?: 1f,
                 draftSpeed = layer?.speedMultiplier ?: 1f,
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
-                draftPitch = layer?.audio?.pitchSemitones ?: 0f
+                draftPitch = layer?.audio?.pitchSemitones ?: 0f,
+                draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings()
             )
         }
     }
@@ -905,6 +908,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateDraftSpeed(speed: Float, keepPitch: Boolean, pitch: Float) {
         _uiState.update { it.copy(draftSpeed = speed.coerceIn(0.5f, 5f), draftKeepPitch = keepPitch, draftPitch = pitch) }
+    }
+
+    fun updateDraftCanvasBackground(background: CanvasBackgroundSettings) {
+        _uiState.update { it.copy(draftCanvasBackground = background) }
     }
 
     fun closeOptionPanel(applyChanges: Boolean) {
@@ -968,11 +975,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         })
                     }
                 }
+                OptionPanelType.CANVAS_BACKGROUND -> {
+                    updateActiveProject(pushUndo = true) { p ->
+                        p.copy(canvasBackground = state.draftCanvasBackground)
+                    }
+                }
                 else -> Unit
             }
         } else if (!applyChanges && panel == OptionPanelType.OPACITY && layer != null) {
             // Revert live opacity preview
             transformStateService.set(layer.id, layer.baseTransform)
+        } else if (!applyChanges && panel == OptionPanelType.CANVAS_BACKGROUND) {
+            _uiState.update {
+                it.copy(draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings())
+            }
         }
 
         _uiState.update {
