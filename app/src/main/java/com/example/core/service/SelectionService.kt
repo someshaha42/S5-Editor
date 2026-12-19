@@ -477,7 +477,7 @@ object SelectionService {
     }
 
     /**
-     * Clamps a corner icon center strictly inside the visible Canvas bounds with minimal margin
+     * Clamps a corner icon center strictly inside the visible bounds with minimal margin
      * so corner controls stay attached cleanly to the Selection Boundary without getting clipped.
      */
     fun clampCornerBadgeCenter(
@@ -485,11 +485,31 @@ object SelectionService {
         canvasSize: Size2D,
         edgeMarginPx: Float
     ): Point2D {
-        val maxX = (canvasSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
-        val maxY = (canvasSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        return clampCornerBadgeCenterInBounds(
+            corner = corner,
+            minX = edgeMarginPx,
+            minY = edgeMarginPx,
+            maxX = (canvasSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx),
+            maxY = (canvasSize.height - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        )
+    }
+
+    /**
+     * Clamps a corner icon center within explicit Canvas-relative viewport bounds.
+     * Leaves the corner completely untouched whenever it lies inside the visible viewport.
+     */
+    fun clampCornerBadgeCenterInBounds(
+        corner: Point2D,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float
+    ): Point2D {
+        val safeMaxX = maxX.coerceAtLeast(minX)
+        val safeMaxY = maxY.coerceAtLeast(minY)
         return Point2D(
-            x = corner.x.coerceIn(edgeMarginPx, maxX),
-            y = corner.y.coerceIn(edgeMarginPx, maxY)
+            x = corner.x.coerceIn(minX, safeMaxX),
+            y = corner.y.coerceIn(minY, safeMaxY)
         )
     }
 }

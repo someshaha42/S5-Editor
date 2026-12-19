@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -66,7 +64,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,7 +88,6 @@ import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.PermanentMarkerFont
 import com.example.ui.theme.S5Red
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * Responsive aspect-ratio Canvas preview backed by [SelectionService].
@@ -185,6 +181,22 @@ fun CanvasPreviewSection(
                 Modifier.fillMaxSize().aspectRatio(targetRatio, matchHeightConstraintsFirst = false)
             }
 
+            val outerWidthPx = constraints.maxWidth.toFloat()
+            val outerHeightPx = constraints.maxHeight.toFloat()
+            val canvasWidthPx = canvasIntSize.width.toFloat()
+            val canvasHeightPx = canvasIntSize.height.toFloat()
+            val padXPx = ((outerWidthPx - canvasWidthPx) * 0.5f).coerceAtLeast(0f)
+            val padYPx = ((outerHeightPx - canvasHeightPx) * 0.5f).coerceAtLeast(0f)
+            val iconRadiusPx = with(density) { 15.dp.toPx() }
+            val badgeMinX = -padXPx + iconRadiusPx
+            val badgeMaxX = canvasWidthPx + padXPx - iconRadiusPx
+            val badgeMinY = -padYPx + iconRadiusPx
+            val badgeMaxY = canvasHeightPx + padYPx - iconRadiusPx
+            val latestBadgeMinX by rememberUpdatedState(badgeMinX)
+            val latestBadgeMaxX by rememberUpdatedState(badgeMaxX)
+            val latestBadgeMinY by rememberUpdatedState(badgeMinY)
+            val latestBadgeMaxY by rememberUpdatedState(badgeMaxY)
+
             // Aspect-ratio locked preview frame (fixed, un-transformed Canvas coordinate root)
             Box(
                 modifier = canvasModifier
@@ -268,7 +280,6 @@ fun CanvasPreviewSection(
                                     var singleSlopExceeded = false
                                     var enteredMultiTouch = false
                                     val badgeGapPx = with(density) { 8.dp.toPx() }
-                                    val badgeEdgePadPx = with(density) { 18.dp.toPx() }
                                     val resizeHitRadiusPx = with(density) { 28.dp.toPx() }
 
                                     try {
@@ -398,8 +409,12 @@ fun CanvasPreviewSection(
                                                                 val selCorners = SelectionService.objectCornersInCanvas(
                                                                     cSize, selBaseSize, snapshotTransform, screenGapPx = badgeGapPx
                                                                 )
-                                                                val handleCenter = SelectionService.clampCornerBadgeCenter(
-                                                                    selCorners.bottomRight, cSize, badgeEdgePadPx
+                                                                val handleCenter = SelectionService.clampCornerBadgeCenterInBounds(
+                                                                    corner = selCorners.bottomRight,
+                                                                    minX = latestBadgeMinX,
+                                                                    minY = latestBadgeMinY,
+                                                                    maxX = latestBadgeMaxX,
+                                                                    maxY = latestBadgeMaxY
                                                                 )
                                                                 val distToHandle = hypot(
                                                                     p.position.x - handleCenter.x,
@@ -637,24 +652,31 @@ fun CanvasPreviewSection(
                             .testTag("canvas_gesture_overlay")
                     )
 
-                    // 3. SEPARATE SELECTION OVERLAY LAYER
-                    // Drawn independently above the objects — zero duplication, zero object inset/shrink,
-                    // reads liveTransformsState directly in draw & placement phases for frame-locked sync!
-                    val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
-                    if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && canvasSize.isValid) {
-                        val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
+                }
+            }
 
-                        SelectionOverlayLayer(
-                            layerId = selectedLayer.id,
-                            canvasSize = canvasSize,
-                            baseSize = selectedBaseSize,
-                            liveTransformsState = liveTransformsState,
-                            fallbackTransform = selectedLayer.baseTransform,
-                            onDelete = onDeleteLayer,
-                            onEdit = { onEditLayer(selectedLayer) },
-                            onFlip = { onFlipLayer(selectedLayer.id) }
-                        )
-                    }
+            // 3. SEPARATE UNCLIPPED SELECTION OVERLAY LAYER
+            // Sibling matched to canvasModifier (pixel-identical origin to canvas_preview_frame).
+            // Never clipped by the preview frame's rounded border and never alters the object body!
+            val canvasSize = SelectionService.Size2D(canvasWidthPx, canvasHeightPx)
+            val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
+            if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && canvasSize.isValid) {
+                val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
+                Box(modifier = canvasModifier) {
+                    SelectionOverlayLayer(
+                        layerId = selectedLayer.id,
+                        canvasSize = canvasSize,
+                        baseSize = selectedBaseSize,
+                        liveTransformsState = liveTransformsState,
+                        fallbackTransform = selectedLayer.baseTransform,
+                        badgeMinX = badgeMinX,
+                        badgeMinY = badgeMinY,
+                        badgeMaxX = badgeMaxX,
+                        badgeMaxY = badgeMaxY,
+                        onDelete = onDeleteLayer,
+                        onEdit = { onEditLayer(selectedLayer) },
+                        onFlip = { onFlipLayer(selectedLayer.id) }
+                    )
                 }
             }
         }
@@ -797,12 +819,13 @@ private fun LayerObjectNode(
 /**
  * Separate Selection Overlay Layer drawn strictly in un-transformed Canvas coordinates.
  *
- * - Reads [liveTransformsState] directly inside placement (`.offset`) and draw (`Canvas`) phases
- *   so the outline and all 4 corner icons stay frame-locked with the object (zero lag/jitter).
+ * - Reads [liveTransformsState] strictly inside draw (`Canvas`) and GPU layer (`graphicsLayer`)
+ *   phases so the selection outline and all 4 corner icons stay sub-pixel frame-locked with the
+ *   selected object — zero layout recalculations, zero integer-rounding jitter, zero flicker.
  * - Uses un-flipped Selection Geometry from [SelectionService.objectCornersInCanvas], so horizontal
  *   mirroring flips ONLY the object content — never the control icons or their corner identities.
- * - The bottom-right Zoom/Resize icon is purely visual here; its pointer input is owned by the
- *   fixed, un-transformed `canvas_gesture_overlay` underneath to eliminate moving-handle feedback loops.
+ * - Positioned in an unclipped sibling matching `canvas_preview_frame` so corners remain attached
+ *   to the boundary outline instead of being detached by preview-frame clipping.
  */
 @Composable
 private fun SelectionOverlayLayer(
@@ -811,6 +834,10 @@ private fun SelectionOverlayLayer(
     baseSize: SelectionService.Size2D,
     liveTransformsState: State<Map<String, TransformState>>,
     fallbackTransform: TransformState,
+    badgeMinX: Float,
+    badgeMinY: Float,
+    badgeMaxX: Float,
+    badgeMaxY: Float,
     onDelete: () -> Unit,
     onEdit: () -> Unit,
     onFlip: () -> Unit
@@ -819,44 +846,65 @@ private fun SelectionOverlayLayer(
     val gapPx = with(density) { 8.dp.toPx() }
     val badgeSize = 30.dp
     val halfTouchPx = with(density) { 24.dp.toPx() }
-    val edgePadPx = with(density) { 18.dp.toPx() }
 
-    val computeCorners: () -> SelectionService.ObjectCorners = {
-        val currentTransform = SelectionService.sanitizeTransform(
-            liveTransformsState.value[layerId] ?: fallbackTransform
-        )
-        SelectionService.objectCornersInCanvas(
-            canvasSize = canvasSize,
-            baseSize = baseSize,
-            transform = currentTransform,
-            screenGapPx = gapPx
-        )
+    val computeCorners: () -> SelectionService.ObjectCorners = remember(
+        layerId,
+        canvasSize,
+        baseSize,
+        liveTransformsState,
+        fallbackTransform,
+        gapPx
+    ) {
+        {
+            val currentTransform = SelectionService.sanitizeTransform(
+                liveTransformsState.value[layerId] ?: fallbackTransform
+            )
+            SelectionService.objectCornersInCanvas(
+                canvasSize = canvasSize,
+                baseSize = baseSize,
+                transform = currentTransform,
+                screenGapPx = gapPx
+            )
+        }
     }
 
-    val badgeOffset: (SelectionService.Point2D) -> IntOffset = { corner ->
-        val clamped = SelectionService.clampCornerBadgeCenter(corner, canvasSize, edgePadPx)
-        IntOffset((clamped.x - halfTouchPx).roundToInt(), (clamped.y - halfTouchPx).roundToInt())
+    val clampCorner: (SelectionService.Point2D) -> SelectionService.Point2D = remember(
+        badgeMinX,
+        badgeMinY,
+        badgeMaxX,
+        badgeMaxY
+    ) {
+        { corner ->
+            SelectionService.clampCornerBadgeCenterInBounds(
+                corner = corner,
+                minX = badgeMinX,
+                minY = badgeMinY,
+                maxX = badgeMaxX,
+                maxY = badgeMaxY
+            )
+        }
     }
+
+    val reusablePath = remember { Path() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Crisp single-stroke oriented selection boundary (NO duplicate object copy)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val corners = computeCorners()
-            val path = Path().apply {
-                moveTo(corners.topLeft.x, corners.topLeft.y)
-                lineTo(corners.topRight.x, corners.topRight.y)
-                lineTo(corners.bottomRight.x, corners.bottomRight.y)
-                lineTo(corners.bottomLeft.x, corners.bottomLeft.y)
-                close()
-            }
+            reusablePath.reset()
+            reusablePath.moveTo(corners.topLeft.x, corners.topLeft.y)
+            reusablePath.lineTo(corners.topRight.x, corners.topRight.y)
+            reusablePath.lineTo(corners.bottomRight.x, corners.bottomRight.y)
+            reusablePath.lineTo(corners.bottomLeft.x, corners.bottomLeft.y)
+            reusablePath.close()
             drawPath(
-                path = path,
+                path = reusablePath,
                 color = Color.White.copy(alpha = 0.92f),
                 style = Stroke(width = 1.4.dp.toPx())
             )
         }
 
-        // Top-Left: Red Close / Remove circular button (always stays Top-Left even when mirrored)
+        // Top-Left: Red Close / Remove circular button (sub-pixel GPU placement, zero layout jitter)
         SelectionCornerBadge(
             icon = Icons.Rounded.Close,
             contentDescription = stringResource(R.string.cd_close),
@@ -864,11 +912,15 @@ private fun SelectionOverlayLayer(
             iconTint = Color.White,
             onClick = onDelete,
             modifier = Modifier
-                .offset { badgeOffset(computeCorners().topLeft) }
+                .graphicsLayer {
+                    val pt = clampCorner(computeCorners().topLeft)
+                    translationX = pt.x - halfTouchPx
+                    translationY = pt.y - halfTouchPx
+                }
                 .testTag("selection_close_button")
         )
 
-        // Top-Right: White Edit pencil circular button (always stays Top-Right even when mirrored)
+        // Top-Right: White Edit pencil circular button (sub-pixel GPU placement, zero layout jitter)
         SelectionCornerBadge(
             icon = Icons.Rounded.Edit,
             contentDescription = stringResource(R.string.cd_edit_layer),
@@ -876,11 +928,15 @@ private fun SelectionOverlayLayer(
             iconTint = Color(0xFF1A1A1E),
             onClick = onEdit,
             modifier = Modifier
-                .offset { badgeOffset(computeCorners().topRight) }
+                .graphicsLayer {
+                    val pt = clampCorner(computeCorners().topRight)
+                    translationX = pt.x - halfTouchPx
+                    translationY = pt.y - halfTouchPx
+                }
                 .testTag("selection_edit_button")
         )
 
-        // Bottom-Left: White Flip horizontal circular button (always stays Bottom-Left even when mirrored)
+        // Bottom-Left: White Flip horizontal circular button (sub-pixel GPU placement, zero layout jitter)
         SelectionCornerBadge(
             icon = Icons.Rounded.Flip,
             contentDescription = stringResource(R.string.cd_flip_layer),
@@ -888,14 +944,22 @@ private fun SelectionOverlayLayer(
             iconTint = Color(0xFF1A1A1E),
             onClick = onFlip,
             modifier = Modifier
-                .offset { badgeOffset(computeCorners().bottomLeft) }
+                .graphicsLayer {
+                    val pt = clampCorner(computeCorners().bottomLeft)
+                    translationX = pt.x - halfTouchPx
+                    translationY = pt.y - halfTouchPx
+                }
                 .testTag("selection_flip_button")
         )
 
-        // Bottom-Right: Zoom/Resize visual badge (always stays Bottom-Right; gesture tracked in fixed Canvas space)
+        // Bottom-Right: Zoom/Resize visual badge (sub-pixel GPU placement; gesture owned by fixed Canvas overlay)
         Box(
             modifier = Modifier
-                .offset { badgeOffset(computeCorners().bottomRight) }
+                .graphicsLayer {
+                    val pt = clampCorner(computeCorners().bottomRight)
+                    translationX = pt.x - halfTouchPx
+                    translationY = pt.y - halfTouchPx
+                }
                 .size(48.dp)
                 .testTag("selection_resize_handle"),
             contentAlignment = Alignment.Center

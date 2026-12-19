@@ -304,5 +304,14 @@ class SelectionServiceTest {
         val clamped = SelectionService.clampCornerBadgeCenter(outside, canvas, 18f)
         assertEquals(18f, clamped.x, 0f)
         assertEquals(582f, clamped.y, 0f)
+
+        // With outer backdrop padding, corner at (-8, 120) stays un-clamped right on its outline vertex
+        val inBackdrop = SelectionService.Point2D(-8f, 120f)
+        assertEquals(inBackdrop, SelectionService.clampCornerBadgeCenterInBounds(inBackdrop, -40f, 15f, 440f, 585f))
+
+        val pastOuterBackdrop = SelectionService.Point2D(-90f, 620f)
+        val outerClamped = SelectionService.clampCornerBadgeCenterInBounds(pastOuterBackdrop, -40f, 15f, 440f, 585f)
+        assertEquals(-40f, outerClamped.x, 0f)
+        assertEquals(585f, outerClamped.y, 0f)
     }
 }
