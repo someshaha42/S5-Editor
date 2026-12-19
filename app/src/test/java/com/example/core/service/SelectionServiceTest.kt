@@ -237,4 +237,72 @@ class SelectionServiceTest {
         assertEquals(-15f, result.positionX, 0f)
         assertEquals(55f, result.positionY, 0f)
     }
+
+    @Test
+    fun mirrorFlip_preservesExactScreenSideControlCornerPositions() {
+        val unflipped = TransformState(positionX = 18f, positionY = -24f, scaleX = 1.4f, scaleY = 1.1f, rotationDeg = 27f, flipX = false, flipY = false)
+        val flippedX = unflipped.copy(flipX = true)
+        val flippedY = unflipped.copy(flipY = true)
+        val flippedBoth = unflipped.copy(flipX = true, flipY = true)
+
+        val expected = SelectionService.objectCornersInCanvas(canvas, objSize, unflipped, screenGapPx = 8f)
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedX, screenGapPx = 8f))
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedY, screenGapPx = 8f))
+        assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedBoth, screenGapPx = 8f))
+    }
+
+    @Test
+    fun cornerResizeHandle_scalesSmoothlyFromExactCurrentScaleWithZeroPositionOrRotationDrift() {
+        val startTransform = TransformState(
+            positionX = 185f,
+            positionY = -240f,
+            scaleX = 1.8f,
+            scaleY = 1.8f,
+            rotationDeg = 35f,
+            flipX = true
+        )
+        val baseline = SelectionService.CornerResizeBaseline(
+            objectId = "obj",
+            baselineTransform = startTransform,
+            baselineDistance = 120f
+        )
+
+        // At gesture start (no movement): exact current scale, zero shrink/enlarge jump
+        val initial = SelectionService.computeCornerResizeTransform(baseline, 120f, canvas, objSize)
+        assertEquals(1.8f, initial.scaleX, 0.0001f)
+        assertEquals(1.8f, initial.scaleY, 0.0001f)
+        assertEquals(185f, initial.positionX, 0f)
+        assertEquals(-240f, initial.positionY, 0f)
+        assertEquals(35f, initial.rotationDeg, 0f)
+        assertTrue(initial.flipX)
+
+        // Re-evaluating the same distance produces identical result (no oscillation/accumulation)
+        val enlarged = SelectionService.computeCornerResizeTransform(baseline, 180f, canvas, objSize)
+        val enlargedAgain = SelectionService.computeCornerResizeTransform(baseline, 180f, canvas, objSize)
+        assertEquals(2.7f, enlarged.scaleX, 0.001f)
+        assertEquals(2.7f, enlarged.scaleY, 0.001f)
+        assertEquals(enlarged, enlargedAgain)
+        assertEquals(185f, enlarged.positionX, 0f)
+        assertEquals(-240f, enlarged.positionY, 0f)
+        assertEquals(35f, enlarged.rotationDeg, 0f)
+        assertTrue(enlarged.flipX)
+
+        // Smooth proportional shrink
+        val shrunk = SelectionService.computeCornerResizeTransform(baseline, 60f, canvas, objSize)
+        assertEquals(0.9f, shrunk.scaleX, 0.001f)
+        assertEquals(0.9f, shrunk.scaleY, 0.001f)
+        assertEquals(185f, shrunk.positionX, 0f)
+        assertEquals(-240f, shrunk.positionY, 0f)
+    }
+
+    @Test
+    fun clampCornerBadgeCenter_preservesInteriorCornersAndClampsEdges() {
+        val interior = SelectionService.Point2D(120f, 240f)
+        assertEquals(interior, SelectionService.clampCornerBadgeCenter(interior, canvas, 18f))
+
+        val outside = SelectionService.Point2D(-12f, 650f)
+        val clamped = SelectionService.clampCornerBadgeCenter(outside, canvas, 18f)
+        assertEquals(18f, clamped.x, 0f)
+        assertEquals(582f, clamped.y, 0f)
+    }
 }

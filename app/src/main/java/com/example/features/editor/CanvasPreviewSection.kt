@@ -55,9 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -145,6 +143,7 @@ fun CanvasPreviewSection(
     // Keep latest references inside the long-lived Canvas gesture coroutine
     val latestVisibleLayers by rememberUpdatedState(visibleLayers)
     val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
+    val latestActiveOptionPanel by rememberUpdatedState(activeOptionPanel)
     val latestCanvasSize by rememberUpdatedState(canvasIntSize)
     val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
     val latestOnBeginGesture by rememberUpdatedState(onBeginGesture)
@@ -257,6 +256,10 @@ fun CanvasPreviewSection(
                                 awaitEachGesture {
                                     var activeSingleBaseline: SelectionService.SingleFingerBaseline? = null
                                     var activeTwoBaseline: SelectionService.TwoFingerBaseline? = null
+                                    var activeResizeBaseline: SelectionService.CornerResizeBaseline? = null
+                                    var activeResizeCenterX = 0f
+                                    var activeResizeCenterY = 0f
+                                    var activeResizePointerId: Long? = null
                                     var activePointerPair: Pair<PointerId, PointerId>? = null
                                     var activeTargetId: String? = null
                                     var gestureSessionOpen = false
@@ -264,6 +267,9 @@ fun CanvasPreviewSection(
                                     var singleDownPos: Offset? = null
                                     var singleSlopExceeded = false
                                     var enteredMultiTouch = false
+                                    val badgeGapPx = with(density) { 8.dp.toPx() }
+                                    val badgeEdgePadPx = with(density) { 18.dp.toPx() }
+                                    val resizeHitRadiusPx = with(density) { 28.dp.toPx() }
 
                                     try {
                                         while (true) {
@@ -314,8 +320,33 @@ fun CanvasPreviewSection(
                                                     val p = pressed[0]
                                                     p.consume()
 
-                                                    // If already in a gesture (e.g. transitioned 2 -> 1), re-anchor seamlessly!
-                                                    if (gestureSessionOpen && activeTargetId != null) {
+                                                    // Dedicated fixed-coordinate Zoom/Resize corner handle drag (zero feedback loop!)
+                                                    val rBase = activeResizeBaseline
+                                                    if (rBase != null && activeResizePointerId == p.id.value) {
+                                                        val targetLayer = latestVisibleLayers.firstOrNull {
+                                                            it.id == rBase.objectId && !it.isLocked
+                                                        }
+                                                        if (targetLayer != null) {
+                                                            val currDist = hypot(
+                                                                p.position.x - activeResizeCenterX,
+                                                                p.position.y - activeResizeCenterY
+                                                            ).coerceAtLeast(SelectionService.MIN_TWO_FINGER_DISTANCE_PX)
+                                                            val nextTransform = SelectionService.computeCornerResizeTransform(
+                                                                baseline = rBase,
+                                                                currentDistance = currDist,
+                                                                canvasSize = cSize,
+                                                                baseSize = resolveBaseSize(targetLayer, cSize)
+                                                            )
+                                                            latestOnUpdateTransform(
+                                                                targetLayer.id,
+                                                                nextTransform,
+                                                                TransformSource.CORNER_RESIZE
+                                                            )
+                                                        }
+                                                    } else if (gestureSessionOpen && activeTargetId != null) {
+                                                        // If already in a gesture (e.g. transitioned 2 -> 1), re-anchor seamlessly!
+                                                        activeResizeBaseline = null
+                                                        activeResizePointerId = null
                                                         val targetLayer = latestVisibleLayers.firstOrNull {
                                                             it.id == activeTargetId && !it.isLocked
                                                         }
@@ -352,6 +383,49 @@ fun CanvasPreviewSection(
                                                             singlePointerId = p.id
                                                             singleDownPos = p.position
                                                             singleSlopExceeded = false
+
+                                                            // Check if touch landed on the selected object's Bottom-Right Zoom/Resize handle
+                                                            val selLayer = if (latestActiveOptionPanel != OptionPanelType.CROP) {
+                                                                latestVisibleLayers.firstOrNull {
+                                                                    it.id == latestSelectedLayerId && !it.isLocked
+                                                                }
+                                                            } else null
+                                                            if (selLayer != null) {
+                                                                val snapshotTransform = SelectionService.sanitizeTransform(
+                                                                    transformStateService.get(selLayer.id, selLayer.baseTransform)
+                                                                )
+                                                                val selBaseSize = resolveBaseSize(selLayer, cSize)
+                                                                val selCorners = SelectionService.objectCornersInCanvas(
+                                                                    cSize, selBaseSize, snapshotTransform, screenGapPx = badgeGapPx
+                                                                )
+                                                                val handleCenter = SelectionService.clampCornerBadgeCenter(
+                                                                    selCorners.bottomRight, cSize, badgeEdgePadPx
+                                                                )
+                                                                val distToHandle = hypot(
+                                                                    p.position.x - handleCenter.x,
+                                                                    p.position.y - handleCenter.y
+                                                                )
+                                                                if (distToHandle <= resizeHitRadiusPx) {
+                                                                    val objCenterX = cSize.width * 0.5f + snapshotTransform.positionX
+                                                                    val objCenterY = cSize.height * 0.5f + snapshotTransform.positionY
+                                                                    val baseDist = hypot(
+                                                                        p.position.x - objCenterX,
+                                                                        p.position.y - objCenterY
+                                                                    ).coerceAtLeast(SelectionService.MIN_TWO_FINGER_DISTANCE_PX)
+                                                                    activeTargetId = selLayer.id
+                                                                    activeResizePointerId = p.id.value
+                                                                    activeResizeCenterX = objCenterX
+                                                                    activeResizeCenterY = objCenterY
+                                                                    activeResizeBaseline = SelectionService.CornerResizeBaseline(
+                                                                        objectId = selLayer.id,
+                                                                        baselineTransform = snapshotTransform,
+                                                                        baselineDistance = baseDist
+                                                                    )
+                                                                    singleSlopExceeded = true
+                                                                    gestureSessionOpen = true
+                                                                    latestOnBeginGesture(selLayer.id, TransformSource.CORNER_RESIZE)
+                                                                }
+                                                            }
                                                         } else if (p.id == singlePointerId) {
                                                             val down = singleDownPos
                                                             if (down != null) {
@@ -424,6 +498,8 @@ fun CanvasPreviewSection(
                                                     enteredMultiTouch = true
                                                     singleSlopExceeded = true
                                                     activeSingleBaseline = null
+                                                    activeResizeBaseline = null
+                                                    activeResizePointerId = null
 
                                                     val p0 = pressed[0]
                                                     val p1 = pressed[1]
@@ -536,6 +612,8 @@ fun CanvasPreviewSection(
                                                     // clear baselines so returning to 2 or 1 finger cleanly re-anchors.
                                                     activeSingleBaseline = null
                                                     activeTwoBaseline = null
+                                                    activeResizeBaseline = null
+                                                    activeResizePointerId = null
                                                     activePointerPair = null
                                                     pressed.forEach { it.consume() }
                                                 }
@@ -547,6 +625,8 @@ fun CanvasPreviewSection(
                                         }
                                         activeSingleBaseline = null
                                         activeTwoBaseline = null
+                                        activeResizeBaseline = null
+                                        activeResizePointerId = null
                                         activePointerPair = null
                                         activeTargetId = null
                                         singlePointerId = null
@@ -558,34 +638,21 @@ fun CanvasPreviewSection(
                     )
 
                     // 3. SEPARATE SELECTION OVERLAY LAYER
-                    // Drawn independently above the objects — zero duplication, zero object inset/shrink!
+                    // Drawn independently above the objects — zero duplication, zero object inset/shrink,
+                    // reads liveTransformsState directly in draw & placement phases for frame-locked sync!
                     val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
                     if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && canvasSize.isValid) {
-                        val selectedTransform = SelectionService.sanitizeTransform(
-                            liveTransformsState.value[selectedLayer.id] ?: selectedLayer.baseTransform
-                        )
                         val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
 
                         SelectionOverlayLayer(
                             layerId = selectedLayer.id,
                             canvasSize = canvasSize,
                             baseSize = selectedBaseSize,
-                            transform = selectedTransform,
+                            liveTransformsState = liveTransformsState,
+                            fallbackTransform = selectedLayer.baseTransform,
                             onDelete = onDeleteLayer,
                             onEdit = { onEditLayer(selectedLayer) },
-                            onFlip = { onFlipLayer(selectedLayer.id) },
-                            onBeginResize = {
-                                latestOnBeginGesture(selectedLayer.id, TransformSource.CORNER_RESIZE)
-                            },
-                            onResizeUpdate = { next ->
-                                latestOnUpdateTransform(selectedLayer.id, next, TransformSource.CORNER_RESIZE)
-                            },
-                            onEndResize = { latestOnEndGesture() },
-                            getLiveTransform = {
-                                SelectionService.sanitizeTransform(
-                                    transformStateService.get(selectedLayer.id, selectedLayer.baseTransform)
-                                )
-                            }
+                            onFlip = { onFlipLayer(selectedLayer.id) }
                         )
                     }
                 }
@@ -729,50 +796,52 @@ private fun LayerObjectNode(
 
 /**
  * Separate Selection Overlay Layer drawn strictly in un-transformed Canvas coordinates.
- * Shows a crisp outline matching the object's exact rotated/scaled bounds with a constant
- * visual gap (without altering or duplicating the object itself), plus the 4 existing
- * circular corner controls pinned neatly at the visible corners.
+ *
+ * - Reads [liveTransformsState] directly inside placement (`.offset`) and draw (`Canvas`) phases
+ *   so the outline and all 4 corner icons stay frame-locked with the object (zero lag/jitter).
+ * - Uses un-flipped Selection Geometry from [SelectionService.objectCornersInCanvas], so horizontal
+ *   mirroring flips ONLY the object content — never the control icons or their corner identities.
+ * - The bottom-right Zoom/Resize icon is purely visual here; its pointer input is owned by the
+ *   fixed, un-transformed `canvas_gesture_overlay` underneath to eliminate moving-handle feedback loops.
  */
 @Composable
 private fun SelectionOverlayLayer(
     layerId: String,
     canvasSize: SelectionService.Size2D,
     baseSize: SelectionService.Size2D,
-    transform: TransformState,
+    liveTransformsState: State<Map<String, TransformState>>,
+    fallbackTransform: TransformState,
     onDelete: () -> Unit,
     onEdit: () -> Unit,
-    onFlip: () -> Unit,
-    onBeginResize: () -> Unit,
-    onResizeUpdate: (TransformState) -> Unit,
-    onEndResize: () -> Unit,
-    getLiveTransform: () -> TransformState
+    onFlip: () -> Unit
 ) {
     val density = LocalDensity.current
     val gapPx = with(density) { 8.dp.toPx() }
     val badgeSize = 30.dp
     val halfTouchPx = with(density) { 24.dp.toPx() }
-    val edgePadPx = with(density) { 20.dp.toPx() }
+    val edgePadPx = with(density) { 18.dp.toPx() }
 
-    val corners = remember(canvasSize, baseSize, transform, gapPx) {
-        SelectionService.objectCornersInCanvas(canvasSize, baseSize, transform, screenGapPx = gapPx)
+    val computeCorners: () -> SelectionService.ObjectCorners = {
+        val currentTransform = SelectionService.sanitizeTransform(
+            liveTransformsState.value[layerId] ?: fallbackTransform
+        )
+        SelectionService.objectCornersInCanvas(
+            canvasSize = canvasSize,
+            baseSize = baseSize,
+            transform = currentTransform,
+            screenGapPx = gapPx
+        )
     }
 
-    val clampBadgeCenter: (SelectionService.Point2D) -> IntOffset = { pt ->
-        val cx = pt.x.coerceIn(edgePadPx, (canvasSize.width - edgePadPx).coerceAtLeast(edgePadPx))
-        val cy = pt.y.coerceIn(edgePadPx, (canvasSize.height - edgePadPx).coerceAtLeast(edgePadPx))
-        IntOffset((cx - halfTouchPx).roundToInt(), (cy - halfTouchPx).roundToInt())
+    val badgeOffset: (SelectionService.Point2D) -> IntOffset = { corner ->
+        val clamped = SelectionService.clampCornerBadgeCenter(corner, canvasSize, edgePadPx)
+        IntOffset((clamped.x - halfTouchPx).roundToInt(), (clamped.y - halfTouchPx).roundToInt())
     }
-
-    val latestCanvasSize by rememberUpdatedState(canvasSize)
-    val latestBaseSize by rememberUpdatedState(baseSize)
-    val latestOnBeginResize by rememberUpdatedState(onBeginResize)
-    val latestOnResizeUpdate by rememberUpdatedState(onResizeUpdate)
-    val latestOnEndResize by rememberUpdatedState(onEndResize)
-    val latestGetLiveTransform by rememberUpdatedState(getLiveTransform)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Crisp single-stroke oriented selection boundary (NO duplicate object copy)
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val corners = computeCorners()
             val path = Path().apply {
                 moveTo(corners.topLeft.x, corners.topLeft.y)
                 lineTo(corners.topRight.x, corners.topRight.y)
@@ -787,7 +856,7 @@ private fun SelectionOverlayLayer(
             )
         }
 
-        // Top-Left: Red Close / Remove circular button
+        // Top-Left: Red Close / Remove circular button (always stays Top-Left even when mirrored)
         SelectionCornerBadge(
             icon = Icons.Rounded.Close,
             contentDescription = stringResource(R.string.cd_close),
@@ -795,11 +864,11 @@ private fun SelectionOverlayLayer(
             iconTint = Color.White,
             onClick = onDelete,
             modifier = Modifier
-                .offset { clampBadgeCenter(corners.topLeft) }
+                .offset { badgeOffset(computeCorners().topLeft) }
                 .testTag("selection_close_button")
         )
 
-        // Top-Right: White Edit pencil circular button
+        // Top-Right: White Edit pencil circular button (always stays Top-Right even when mirrored)
         SelectionCornerBadge(
             icon = Icons.Rounded.Edit,
             contentDescription = stringResource(R.string.cd_edit_layer),
@@ -807,11 +876,11 @@ private fun SelectionOverlayLayer(
             iconTint = Color(0xFF1A1A1E),
             onClick = onEdit,
             modifier = Modifier
-                .offset { clampBadgeCenter(corners.topRight) }
+                .offset { badgeOffset(computeCorners().topRight) }
                 .testTag("selection_edit_button")
         )
 
-        // Bottom-Left: White Flip horizontal circular button
+        // Bottom-Left: White Flip horizontal circular button (always stays Bottom-Left even when mirrored)
         SelectionCornerBadge(
             icon = Icons.Rounded.Flip,
             contentDescription = stringResource(R.string.cd_flip_layer),
@@ -819,71 +888,15 @@ private fun SelectionOverlayLayer(
             iconTint = Color(0xFF1A1A1E),
             onClick = onFlip,
             modifier = Modifier
-                .offset { clampBadgeCenter(corners.bottomLeft) }
+                .offset { badgeOffset(computeCorners().bottomLeft) }
                 .testTag("selection_flip_button")
         )
 
-        // Bottom-Right: Baseline-relative Resize circular handle (zero lag / zero drift)
-        var resizeHandleOrigin by remember(layerId) { mutableStateOf(Offset.Zero) }
-        val latestResizeOrigin by rememberUpdatedState(resizeHandleOrigin)
+        // Bottom-Right: Zoom/Resize visual badge (always stays Bottom-Right; gesture tracked in fixed Canvas space)
         Box(
             modifier = Modifier
-                .offset { clampBadgeCenter(corners.bottomRight) }
-                .onGloballyPositioned { coords ->
-                    resizeHandleOrigin = coords.positionInParent()
-                }
-                .minimumInteractiveComponentSize()
-                .pointerInput(layerId) {
-                    awaitEachGesture {
-                        val downEvent = awaitPointerEvent()
-                        val downChange = downEvent.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
-                        val cSize = latestCanvasSize
-                        val bSize = latestBaseSize
-                        val startTransform = latestGetLiveTransform()
-                        val centerX = cSize.width * 0.5f + startTransform.positionX
-                        val centerY = cSize.height * 0.5f + startTransform.positionY
-                        val downOrigin = latestResizeOrigin
-                        val downCanvasX = downOrigin.x + downChange.position.x
-                        val downCanvasY = downOrigin.y + downChange.position.y
-                        val baseDist = hypot(downCanvasX - centerX, downCanvasY - centerY)
-                            .coerceAtLeast(SelectionService.MIN_TWO_FINGER_DISTANCE_PX)
-
-                        val baseline = SelectionService.CornerResizeBaseline(
-                            objectId = layerId,
-                            baselineTransform = startTransform,
-                            baselineDistance = baseDist
-                        )
-                        val trackedId = downChange.id
-                        var started = false
-
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val active = event.changes.firstOrNull { it.id == trackedId } ?: break
-                                if (!active.pressed) break
-                                active.consume()
-                                if (!started) {
-                                    latestOnBeginResize()
-                                    started = true
-                                }
-                                val currOrigin = latestResizeOrigin
-                                val currCanvasX = currOrigin.x + active.position.x
-                                val currCanvasY = currOrigin.y + active.position.y
-                                val currDist = hypot(currCanvasX - centerX, currCanvasY - centerY)
-                                    .coerceAtLeast(SelectionService.MIN_TWO_FINGER_DISTANCE_PX)
-                                val next = SelectionService.computeCornerResizeTransform(
-                                    baseline = baseline,
-                                    currentDistance = currDist,
-                                    canvasSize = latestCanvasSize,
-                                    baseSize = latestBaseSize
-                                )
-                                latestOnResizeUpdate(next)
-                            }
-                        } finally {
-                            if (started) latestOnEndResize()
-                        }
-                    }
-                }
+                .offset { badgeOffset(computeCorners().bottomRight) }
+                .size(48.dp)
                 .testTag("selection_resize_handle"),
             contentAlignment = Alignment.Center
         ) {
@@ -917,7 +930,7 @@ private fun SelectionCornerBadge(
 ) {
     Box(
         modifier = modifier
-            .minimumInteractiveComponentSize()
+            .size(48.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
