@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
@@ -116,6 +117,8 @@ fun CanvasPreviewSection(
     isFullscreen: Boolean,
     activeOptionPanel: OptionPanelType?,
     canvasBackground: CanvasBackgroundSettings,
+    backgroundTargetLayerId: String?,
+    draftLayerBackground: CanvasBackgroundSettings?,
     isEyedropperActive: Boolean,
     draftFilter: FilterSettings,
     transformStateService: TransformStateService,
@@ -271,6 +274,24 @@ fun CanvasPreviewSection(
                                     draftFilter
                                 } else {
                                     layer.filter
+                                }
+                                val effectiveLayerBg = if (
+                                    activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND &&
+                                    layer.id == backgroundTargetLayerId &&
+                                    draftLayerBackground != null
+                                ) {
+                                    draftLayerBackground
+                                } else {
+                                    layer.background
+                                }
+
+                                if (effectiveLayerBg != null && effectiveLayerBg.mode != CanvasBackgroundMode.CHECKERBOARD) {
+                                    CanvasBackgroundSurface(
+                                        background = effectiveLayerBg,
+                                        referenceLayer = layer,
+                                        tileSizeDp = 12.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
 
                                 LayerObjectNode(

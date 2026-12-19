@@ -370,6 +370,10 @@ fun EditorScreen(
                         isFullscreen = state.isFullscreenPreview,
                         activeOptionPanel = state.activeOptionPanel,
                         canvasBackground = activeCanvasBackground,
+                        backgroundTargetLayerId = state.draftBackgroundTargetLayerId,
+                        draftLayerBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
+                            state.draftLayerBackground
+                        } else null,
                         isEyedropperActive = state.isEyedropperActive,
                         draftFilter = state.draftFilter,
                         transformStateService = viewModel.transformStateService,
@@ -412,6 +416,7 @@ fun EditorScreen(
                                 onUpdateVolume = { viewModel.updateDraftVolume(it) },
                                 onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
                                 onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                                onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
                                 onToggleEyedropper = { viewModel.toggleEyedropper() },
                                 onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
                                 onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },

@@ -58,6 +58,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.model.CanvasBackgroundSettings
+import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.CropSettings
 import com.example.core.model.FilterSettings
 import com.example.core.model.OptionPanelType
@@ -113,6 +115,7 @@ fun OptionPanelSection(
     onUpdateVolume: (Float) -> Unit,
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
+    onSelectBackgroundTarget: (CanvasBackgroundTarget) -> Unit,
     onToggleEyedropper: () -> Unit,
     onAddMediaUri: (Uri?, Boolean, String, Boolean) -> Unit,
     onAddAudio: (String, String?) -> Unit,
@@ -152,13 +155,65 @@ fun OptionPanelSection(
                     modifier = Modifier.size(26.dp)
                 )
             }
-            Text(
-                text = panel.title,
-                color = palette.textPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
+            if (panel == OptionPanelType.CANVAS_BACKGROUND) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.cardSurface)
+                        .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val tabs = listOf(
+                        CanvasBackgroundTarget.BACKGROUND to "Background",
+                        CanvasBackgroundTarget.CURRENT_LAYER to "Current Layer"
+                    )
+                    tabs.forEach { (target, label) ->
+                        val isSelected = state.canvasBackgroundTarget == target
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) palette.cardElevated else Color.Transparent)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelectBackgroundTarget(target) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag(
+                                    if (target == CanvasBackgroundTarget.BACKGROUND) {
+                                        "canvas_bg_tab_background"
+                                    } else {
+                                        "canvas_bg_tab_current_layer"
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) palette.textPrimary else palette.textMuted,
+                                fontFamily = InterFont,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = panel.title,
+                    color = palette.textPrimary,
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            }
             IconButton(
                 onClick = onApply,
                 modifier = Modifier.testTag("option_panel_apply")
@@ -217,13 +272,23 @@ fun OptionPanelSection(
                     onVolumeChange = onUpdateVolume,
                     onFadeChange = onUpdateFade
                 )
-                OptionPanelType.CANVAS_BACKGROUND -> CanvasBackgroundPanelBody(
-                    background = state.draftCanvasBackground,
-                    referenceLayer = findCanvasReferenceLayer(state.activeProject?.layers.orEmpty()),
-                    isEyedropperActive = state.isEyedropperActive,
-                    onToggleEyedropper = onToggleEyedropper,
-                    onUpdate = onUpdateCanvasBackground
-                )
+                OptionPanelType.CANVAS_BACKGROUND -> {
+                    val isLayerTab = state.canvasBackgroundTarget == CanvasBackgroundTarget.CURRENT_LAYER
+                    val allLayers = state.activeProject?.layers.orEmpty()
+                    val targetLayer = state.draftBackgroundTargetLayerId?.let { id ->
+                        allLayers.firstOrNull { it.id == id }
+                    }
+                    CanvasBackgroundPanelBody(
+                        background = if (isLayerTab) state.draftLayerBackground else state.draftCanvasBackground,
+                        referenceLayer = if (isLayerTab) targetLayer else findCanvasReferenceLayer(allLayers),
+                        isEyedropperActive = state.isEyedropperActive,
+                        onToggleEyedropper = onToggleEyedropper,
+                        onUpdate = onUpdateCanvasBackground,
+                        emptyTargetHint = if (isLayerTab && targetLayer == null) {
+                            "No visible layer at the current playhead."
+                        } else null
+                    )
+                }
             }
         }
     }

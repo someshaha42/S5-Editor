@@ -377,9 +377,16 @@ data class EditorLayer(
     val textStyle: TextStyleSettings? = null,
     val audio: AudioSettings = AudioSettings(),
     val eraserMask: EraserMaskData = EraserMaskData(),
+    val background: CanvasBackgroundSettings? = null,
     val accentColorHex: Long = 0xFF9CA3AF
 ) {
     val endTimeUs: Long get() = startTimeUs + durationUs
+}
+
+@Serializable
+enum class CanvasBackgroundTarget {
+    BACKGROUND,
+    CURRENT_LAYER
 }
 
 @Serializable

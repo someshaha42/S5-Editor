@@ -8,7 +8,9 @@ import com.example.core.model.AspectRatioPreset
 import com.example.core.model.AudioFxChain
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
+import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
+import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.ChangedProperty
 import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
@@ -106,6 +108,9 @@ data class S5UiState(
     val draftKeepPitch: Boolean = true,
     val draftPitch: Float = 0f,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
+    val canvasBackgroundTarget: CanvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
+    val draftLayerBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
+    val draftBackgroundTargetLayerId: String? = null,
     val isEyedropperActive: Boolean = false,
     val graphEditor: GraphEditorState = GraphEditorState(),
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
@@ -858,6 +863,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             showToast("Select a layer first")
             return
         }
+        val currentState = _uiState.value
+        val activeProject = currentState.activeProject
+        val targetBgLayer = activeProject?.let { p ->
+            val t = currentState.playback.currentTimeUs
+            val visibleNonAudio = p.layers.filter {
+                !it.isHidden && it.type != LayerType.AUDIO && t in it.startTimeUs..it.endTimeUs
+            }
+            visibleNonAudio.firstOrNull { it.id == currentState.selectedLayerId }
+                ?: visibleNonAudio.maxByOrNull { it.trackIndex }
+        }
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.OPTION_PANEL,
@@ -875,6 +890,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
                 draftPitch = layer?.audio?.pitchSemitones ?: 0f,
                 draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
+                canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
+                draftBackgroundTargetLayerId = targetBgLayer?.id,
+                draftLayerBackground = targetBgLayer?.background ?: CanvasBackgroundSettings(),
                 isEyedropperActive = false
             )
         }
@@ -912,8 +930,49 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(draftSpeed = speed.coerceIn(0.5f, 5f), draftKeepPitch = keepPitch, draftPitch = pitch) }
     }
 
+    fun setCanvasBackgroundTarget(target: CanvasBackgroundTarget) {
+        _uiState.update { state ->
+            val project = state.activeProject
+            val resolvedLayer = if (target == CanvasBackgroundTarget.CURRENT_LAYER && project != null) {
+                val t = state.playback.currentTimeUs
+                val visibleNonAudio = project.layers.filter {
+                    !it.isHidden && it.type != LayerType.AUDIO && t in it.startTimeUs..it.endTimeUs
+                }
+                visibleNonAudio.firstOrNull { it.id == state.draftBackgroundTargetLayerId }
+                    ?: visibleNonAudio.firstOrNull { it.id == state.selectedLayerId }
+                    ?: visibleNonAudio.maxByOrNull { it.trackIndex }
+            } else {
+                null
+            }
+            state.copy(
+                canvasBackgroundTarget = target,
+                isEyedropperActive = false,
+                draftBackgroundTargetLayerId = if (target == CanvasBackgroundTarget.CURRENT_LAYER) {
+                    resolvedLayer?.id
+                } else {
+                    state.draftBackgroundTargetLayerId
+                },
+                draftLayerBackground = if (
+                    target == CanvasBackgroundTarget.CURRENT_LAYER &&
+                    resolvedLayer != null &&
+                    resolvedLayer.id != state.draftBackgroundTargetLayerId
+                ) {
+                    resolvedLayer.background ?: CanvasBackgroundSettings()
+                } else {
+                    state.draftLayerBackground
+                }
+            )
+        }
+    }
+
     fun updateDraftCanvasBackground(background: CanvasBackgroundSettings) {
-        _uiState.update { it.copy(draftCanvasBackground = background, isEyedropperActive = false) }
+        _uiState.update {
+            if (it.canvasBackgroundTarget == CanvasBackgroundTarget.CURRENT_LAYER) {
+                it.copy(draftLayerBackground = background, isEyedropperActive = false)
+            } else {
+                it.copy(draftCanvasBackground = background, isEyedropperActive = false)
+            }
+        }
     }
 
     fun toggleEyedropper() {
@@ -928,13 +987,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onEyedropperColorPicked(colorArgb: Long) {
         _uiState.update {
-            it.copy(
-                draftCanvasBackground = it.draftCanvasBackground.copy(
-                    mode = com.example.core.model.CanvasBackgroundMode.SOLID_COLOR,
-                    colorArgb = colorArgb
-                ),
-                isEyedropperActive = false
-            )
+            if (it.canvasBackgroundTarget == CanvasBackgroundTarget.CURRENT_LAYER) {
+                it.copy(
+                    draftLayerBackground = it.draftLayerBackground.copy(
+                        mode = CanvasBackgroundMode.SOLID_COLOR,
+                        colorArgb = colorArgb
+                    ),
+                    isEyedropperActive = false
+                )
+            } else {
+                it.copy(
+                    draftCanvasBackground = it.draftCanvasBackground.copy(
+                        mode = CanvasBackgroundMode.SOLID_COLOR,
+                        colorArgb = colorArgb
+                    ),
+                    isEyedropperActive = false
+                )
+            }
         }
     }
 
@@ -1000,8 +1069,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 OptionPanelType.CANVAS_BACKGROUND -> {
+                    val targetLayerId = state.draftBackgroundTargetLayerId
+                    val normalizedLayerBg = state.draftLayerBackground.takeIf {
+                        it.mode != CanvasBackgroundMode.CHECKERBOARD
+                    }
                     updateActiveProject(pushUndo = true) { p ->
-                        p.copy(canvasBackground = state.draftCanvasBackground)
+                        val updatedLayers = if (targetLayerId != null) {
+                            p.layers.map { l ->
+                                if (l.id == targetLayerId) l.copy(background = normalizedLayerBg) else l
+                            }
+                        } else {
+                            p.layers
+                        }
+                        p.copy(
+                            canvasBackground = state.draftCanvasBackground,
+                            layers = updatedLayers
+                        )
                     }
                 }
                 else -> Unit
@@ -1010,8 +1093,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             // Revert live opacity preview
             transformStateService.set(layer.id, layer.baseTransform)
         } else if (!applyChanges && panel == OptionPanelType.CANVAS_BACKGROUND) {
+            val activeProject = state.activeProject
+            val origLayerBg = activeProject?.layers
+                ?.firstOrNull { it.id == state.draftBackgroundTargetLayerId }
+                ?.background
             _uiState.update {
-                it.copy(draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings())
+                it.copy(
+                    draftCanvasBackground = activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
+                    draftLayerBackground = origLayerBg ?: CanvasBackgroundSettings()
+                )
             }
         }
 
@@ -1019,7 +1109,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 editorMode = EditorMode.NORMAL,
                 activeOptionPanel = null,
-                isEyedropperActive = false
+                isEyedropperActive = false,
+                canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
+                draftBackgroundTargetLayerId = null
             )
         }
     }

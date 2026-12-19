@@ -218,10 +218,28 @@ fun CanvasBackgroundPanelBody(
     referenceLayer: EditorLayer?,
     isEyedropperActive: Boolean,
     onToggleEyedropper: () -> Unit,
-    onUpdate: (CanvasBackgroundSettings) -> Unit
+    onUpdate: (CanvasBackgroundSettings) -> Unit,
+    emptyTargetHint: String? = null
 ) {
     val palette = LocalS5Palette.current
     var showColorWheelDialog by remember { mutableStateOf(false) }
+
+    if (emptyTargetHint != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("canvas_background_panel"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = emptyTargetHint,
+                color = palette.textSecondary,
+                fontFamily = InterFont,
+                fontSize = 13.sp
+            )
+        }
+        return
+    }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
