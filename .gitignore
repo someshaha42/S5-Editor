@@ -1,0 +1,60 @@
+# ==========================================
+# ANDROID COMPLETE OFFLINE PROJECT
+# ==========================================
+
+# Temporary build outputs
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+
+# Temporary Gradle cache
+.gradle/
+**/.gradle/
+
+# Android Studio temporary files only
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/caches/
+.idea/shelf/
+
+# Machine-specific Android SDK path
+local.properties
+
+# Temporary and system files
+*.tmp
+*.temp
+*.swp
+*.swo
+*.bak
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Generated APK/AAB files (keep separately in release archives)
+*.apk
+*.aab
+
+# Private signing credentials - never commit
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+secrets.properties
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# ==========================================
+# IMPORTANT: REQUIRED OFFLINE RESOURCES
+# ARE INTENTIONALLY NOT IGNORED.
+#
+# Keep source code, Gradle wrapper/configuration,
+# SDK components, local Maven repositories,
+# AAR/JAR files, native libraries, AI models,
+# assets, scripts and project documentation.
+#
+# Review every ignore rule before committing.
+# ==========================================
