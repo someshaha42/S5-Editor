@@ -1,6 +1,7 @@
 package com.example.features.panels
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,6 +61,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,8 +69,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -250,7 +255,11 @@ fun OptionPanelSection(
                     onOpenAudioFx = onOpenAudioFx
                 )
                 OptionPanelType.REC -> RecPanelBody(onRecordedAudio = { name -> onAddAudio(name, null) })
-                OptionPanelType.TEXT -> TextPanelBody(style = state.draftText, onUpdate = onUpdateText)
+                OptionPanelType.TEXT -> TextPanelBody(
+                    style = state.draftText,
+                    focusTrigger = state.focusTextInputTrigger,
+                    onUpdate = onUpdateText
+                )
                 OptionPanelType.CROP -> CropPanelBody(
                     crop = state.draftCrop,
                     onUpdate = onUpdateCrop,
@@ -343,8 +352,21 @@ private fun MediaPanelBody(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
     ) { uris ->
         uris.forEachIndexed { idx, uri ->
-            val mime = context.contentResolver.getType(uri).orEmpty()
-            val isVideo = mime.startsWith("video/")
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+            val pathLower = uri.toString().lowercase()
+            val isVideo = mime.startsWith("video/") ||
+                pathLower.contains("/video/") ||
+                pathLower.endsWith(".mp4") ||
+                pathLower.endsWith(".mov") ||
+                pathLower.endsWith(".mkv") ||
+                pathLower.endsWith(".webm") ||
+                pathLower.endsWith(".3gp")
             val name = if (isVideo) "Video_${idx + 1}.mp4" else "Photo_${idx + 1}.jpg"
             onAddMediaUri(uri, isVideo, name, false)
         }
@@ -545,25 +567,47 @@ private fun RecPanelBody(
 @Composable
 private fun TextPanelBody(
     style: TextStyleSettings,
+    focusTrigger: Int,
     onUpdate: (TextStyleSettings) -> Unit
 ) {
     val palette = LocalS5Palette.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val fonts = listOf("Bebas Neue", "Permanent Marker", "Inter", "JetBrains Mono")
     val colors = listOf(0xFFFFFFFF, 0xFF000000, 0xFFE51E2A, 0xFFFFD54F, 0xFF22C55E, 0xFF38BDF8, 0xFFE879F9)
 
+    LaunchedEffect(focusTrigger) {
+        if (focusTrigger > 0) {
+            runCatching {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Pinned compact typing box right above the keyboard — full cursor/selection editing
+        // while the live styled text renders instantaneously on the Canvas above!
         OutlinedTextField(
             value = style.text,
             onValueChange = { onUpdate(style.copy(text = it)) },
-            singleLine = true,
-            label = { Text("Text content") },
-            modifier = Modifier.fillMaxWidth()
+            maxLines = 2,
+            placeholder = { Text("Type text...", color = palette.textMuted) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .testTag("text_editor_input")
         )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         // Style toggles row matching Screenshot_20261219_184803.jpg
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -657,6 +701,7 @@ private fun TextPanelBody(
                     label = { Text(when (cm) { TextCaseMode.UPPER -> "AA"; TextCaseMode.TITLE -> "Aa"; TextCaseMode.LOWER -> "aa" }) }
                 )
             }
+        }
         }
     }
 }

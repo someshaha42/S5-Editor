@@ -1,7 +1,9 @@
 package com.example.features.editor
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.TextFields
@@ -58,16 +61,23 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.LayerType
 import com.example.core.model.formatTimeUs
@@ -412,6 +422,12 @@ fun TimelineBarSection(
                                                         )
                                                     }
                                                 }
+                                            } else if (layer.type == LayerType.PHOTO || layer.type == LayerType.VIDEO || layer.type == LayerType.PNG) {
+                                                TimelineMediaThumbnailStrip(
+                                                    layer = layer,
+                                                    widthDp = widthDp,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
                                             }
 
                                             // Clip Label pill
@@ -420,7 +436,7 @@ fun TimelineBarSection(
                                                     .align(Alignment.TopStart)
                                                     .padding(6.dp)
                                                     .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color.Black.copy(alpha = 0.46f))
+                                                    .background(Color.Black.copy(alpha = 0.52f))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -429,6 +445,7 @@ fun TimelineBarSection(
                                                     imageVector = when (layer.type) {
                                                         LayerType.AUDIO -> Icons.Rounded.MusicNote
                                                         LayerType.TEXT -> Icons.Rounded.TextFields
+                                                        LayerType.PHOTO, LayerType.PNG -> Icons.Rounded.Image
                                                         else -> Icons.Rounded.Videocam
                                                     },
                                                     contentDescription = null,
@@ -624,3 +641,125 @@ private fun QuickAudioAction(
         Text(label, color = palette.textPrimary, fontSize = 11.sp)
     }
 }
+
+@Composable
+private fun TimelineMediaThumbnailStrip(
+    layer: EditorLayer,
+    widthDp: Dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val uriStr = layer.mediaUri
+    val tileCount = (widthDp.value / 54f).toInt().coerceIn(1, 14)
+
+    Box(modifier = modifier) {
+        when {
+            layer.type == LayerType.VIDEO && !uriStr.isNullOrBlank() -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    for (i in 0 until tileCount) {
+                        val sampleTimeUs = if (tileCount > 1) {
+                            (layer.durationUs * i) / tileCount
+                        } else {
+                            0L
+                        }
+                        VideoFrameTile(
+                            uriString = uriStr,
+                            timeUs = sampleTimeUs,
+                            contentDescription = layer.name,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            }
+            !uriStr.isNullOrBlank() -> {
+                val request = remember(uriStr) {
+                    ImageRequest.Builder(context)
+                        .data(uriStr)
+                        .crossfade(true)
+                        .build()
+                }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    for (i in 0 until tileCount) {
+                        AsyncImage(
+                            model = request,
+                            contentDescription = if (i == 0) layer.name else null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            }
+            layer.useDemoArt -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    for (i in 0 until tileCount) {
+                        Image(
+                            painter = painterResource(R.drawable.img_demo_scene),
+                            contentDescription = if (i == 0) layer.name else null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(layer.accentColorHex))
+                )
+            }
+        }
+        // Subtle scrim so white label pill & keyframe diamonds remain crisp over bright clips
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.22f))
+        )
+    }
+}
+
+@Composable
+private fun VideoFrameTile(
+    uriString: String,
+    timeUs: Long,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var frame by remember(uriString, timeUs) {
+        mutableStateOf<Bitmap?>(VideoThumbnailCache.get("$uriString@$timeUs"))
+    }
+    LaunchedEffect(uriString, timeUs) {
+        if (frame == null) {
+            frame = VideoThumbnailCache.loadFrame(context, uriString, timeUs)
+        }
+    }
+    val bmp = frame
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    } else {
+        AsyncImage(
+            model = remember(uriString) {
+                ImageRequest.Builder(context)
+                    .data(uriString)
+                    .crossfade(true)
+                    .build()
+            },
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+    }
+}
+

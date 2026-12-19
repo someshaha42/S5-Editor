@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,6 +86,7 @@ import com.example.features.graphs.SpeedGraphEditorScreen
 import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.OptionPanelSection
 import com.example.features.panels.findCanvasReferenceLayer
+import com.example.ui.components.AspectRatioSelectorButton
 import com.example.ui.components.GlossyRedPillButton
 import com.example.ui.components.PuffyIconBadge
 import com.example.ui.components.PuffyPlayButton
@@ -126,6 +128,7 @@ fun EditorScreen(
             .background(palette.backgroundBrush)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            .imePadding()
     ) {
             val activeCanvasBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
                 state.draftCanvasBackground
@@ -137,15 +140,15 @@ fun EditorScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // BAR 1 — TOP BAR (Strict Order: EXIT → PROJECT NAME → RESOLUTION ▼ → EXPORT)
+                // BAR 1 — TOP BAR (EXIT → BG SWATCH → [ASPECT RATIO] → RESOLUTION ▼ → EXPORT)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
                         .background(palette.barSurface)
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     // Position 1: Exit Button
                     IconButton(
@@ -209,7 +212,15 @@ fun EditorScreen(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    // Position 3: Resolution Selector (720p, 1080p, 1440p, 2160p — synced with Export Panel)
+                    // Position 3 (Centered): Dynamic Canvas Aspect Ratio Shape + Label Selector
+                    AspectRatioSelectorButton(
+                        currentPreset = project.aspectRatio,
+                        onSelectPreset = { viewModel.setAspectRatio(it) }
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    // Position 4: Resolution Selector (720p, 1080p, 1440p, 2160p — synced with Export Panel)
                     Box {
                         Box(
                             modifier = Modifier
@@ -224,9 +235,9 @@ fun EditorScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(palette.cardSurface)
                                     .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 7.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Text(
                                     text = state.exportResolution.label,
@@ -282,12 +293,12 @@ fun EditorScreen(
                         }
                     }
 
-                    // Position 4: Export Button (Export icon + "Export" label)
+                    // Position 5: Export Button (Export icon + "Export" label)
                     GlossyRedPillButton(
                         text = "Export",
                         icon = Icons.Rounded.Upload,
-                        height = 34.dp,
-                        fontSize = 12f,
+                        height = 32.dp,
+                        fontSize = 11f,
                         onClick = { viewModel.showExportSheet(true) },
                         modifier = Modifier.testTag("editor_export_button")
                     )
@@ -333,6 +344,9 @@ fun EditorScreen(
                         onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                         isExporting = state.isExporting,
                         activeExportFormat = state.activeExportFormat,
+                        isPlaying = state.playback.isPlaying,
+                        draftText = if (state.activeOptionPanel == OptionPanelType.TEXT) state.draftText else null,
+                        onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(canvasWeight)

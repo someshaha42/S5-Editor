@@ -84,6 +84,7 @@ import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.TextAlignMode
 import com.example.core.model.TextCaseMode
+import com.example.core.model.TextStyleSettings
 import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
 import com.example.core.service.SelectionService
@@ -132,6 +133,9 @@ fun CanvasPreviewSection(
     onOpenMedia: () -> Unit,
     isExporting: Boolean = false,
     activeExportFormat: String? = null,
+    isPlaying: Boolean = false,
+    draftText: TextStyleSettings? = null,
+    onDoubleTapTextLayer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -167,6 +171,7 @@ fun CanvasPreviewSection(
     val latestActiveOptionPanel by rememberUpdatedState(activeOptionPanel)
     val latestCanvasSize by rememberUpdatedState(canvasIntSize)
     val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+    val latestOnDoubleTapTextLayer by rememberUpdatedState(onDoubleTapTextLayer)
     val latestOnBeginGesture by rememberUpdatedState(onBeginGesture)
     val latestOnUpdateTransform by rememberUpdatedState(onUpdateGestureTransform)
     val latestOnEndGesture by rememberUpdatedState(onEndGesture)
@@ -250,7 +255,12 @@ fun CanvasPreviewSection(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (visibleLayers.isEmpty()) {
+                    val selectedIsTextLayer = visibleLayers.any { it.id == selectedLayerId && it.type == LayerType.TEXT }
+                    val showNewDraftText = activeOptionPanel == OptionPanelType.TEXT &&
+                        draftText != null &&
+                        !selectedIsTextLayer
+
+                    if (visibleLayers.isEmpty() && !showNewDraftText) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -305,10 +315,28 @@ fun CanvasPreviewSection(
                                     )
                                 }
 
+                                val liveTextOverride = if (
+                                    isSelected &&
+                                    layer.type == LayerType.TEXT &&
+                                    activeOptionPanel == OptionPanelType.TEXT &&
+                                    draftText != null
+                                ) {
+                                    draftText
+                                } else {
+                                    null
+                                }
+                                val displayLayer = if (liveTextOverride != null) {
+                                    layer.copy(textStyle = liveTextOverride)
+                                } else {
+                                    layer
+                                }
+
                                 LayerObjectNode(
-                                    layer = layer,
+                                    layer = displayLayer,
                                     liveTransformsState = liveTransformsState,
                                     filter = effectiveFilter,
+                                    currentTimeUs = currentTimeUs,
+                                    isPlaying = isPlaying,
                                     isCropMode = isSelected && activeOptionPanel == OptionPanelType.CROP,
                                     onTextMeasured = { size ->
                                         if (size.width > 0 && size.height > 0 && measuredTextSizes[layer.id] != size) {
@@ -317,6 +345,15 @@ fun CanvasPreviewSection(
                                     }
                                 )
                             }
+                        }
+
+                        // Live preview right on Canvas when creating a new text layer (no waiting for Apply!)
+                        if (showNewDraftText && draftText != null) {
+                            CanvasTextDisplay(
+                                style = if (draftText.text.isEmpty()) draftText.copy(text = "Type text...") else draftText,
+                                isPlaceholder = draftText.text.isEmpty(),
+                                onTextMeasured = {}
+                            )
                         }
                     }
                 }
@@ -328,6 +365,8 @@ fun CanvasPreviewSection(
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(Unit) {
+                                var lastTapTimeMs = 0L
+                                var lastTapLayerId: String? = null
                                 awaitEachGesture {
                                     var activeSingleBaseline: SelectionService.SingleFingerBaseline? = null
                                     var activeTwoBaseline: SelectionService.TwoFingerBaseline? = null
@@ -351,6 +390,7 @@ fun CanvasPreviewSection(
 
                                             if (count == 0) {
                                                 // Clean single tap -> exact rotated hit test to select/deselect
+                                                // Double-tap specifically on a TEXT layer opens the Text editor & keyboard immediately!
                                                 if (!enteredMultiTouch && !singleSlopExceeded && singleDownPos != null && cSize.isValid) {
                                                     val tapPoint = SelectionService.Point2D(singleDownPos!!.x, singleDownPos!!.y)
                                                     val targets = latestVisibleLayers.map { l ->
@@ -368,11 +408,26 @@ fun CanvasPreviewSection(
                                                         targets = targets,
                                                         extraHitPaddingPx = with(density) { 8.dp.toPx() }
                                                     )
-                                                    val nextSelection = SelectionService.toggleSelection(
-                                                        currentSelectedId = latestSelectedLayerId,
-                                                        tappedLayerId = hitId
-                                                    )
-                                                    latestOnSelectLayer(nextSelection)
+                                                    val hitLayer = latestVisibleLayers.firstOrNull { it.id == hitId }
+                                                    val nowMs = System.currentTimeMillis()
+                                                    val isDoubleTapText = hitLayer != null &&
+                                                        hitLayer.type == LayerType.TEXT &&
+                                                        hitId == lastTapLayerId &&
+                                                        (nowMs - lastTapTimeMs) <= 350L
+
+                                                    if (isDoubleTapText && hitId != null) {
+                                                        lastTapTimeMs = 0L
+                                                        lastTapLayerId = null
+                                                        latestOnDoubleTapTextLayer(hitId)
+                                                    } else {
+                                                        lastTapTimeMs = nowMs
+                                                        lastTapLayerId = hitId
+                                                        val nextSelection = SelectionService.toggleSelection(
+                                                            currentSelectedId = latestSelectedLayerId,
+                                                            tappedLayerId = hitId
+                                                        )
+                                                        latestOnSelectLayer(nextSelection)
+                                                    }
                                                 }
                                                 break
                                             }
@@ -811,6 +866,8 @@ private fun LayerObjectNode(
     layer: EditorLayer,
     liveTransformsState: State<Map<String, TransformState>>,
     filter: FilterSettings,
+    currentTimeUs: Long,
+    isPlaying: Boolean,
     isCropMode: Boolean,
     onTextMeasured: (IntSize) -> Unit
 ) {
@@ -837,44 +894,21 @@ private fun LayerObjectNode(
             LayerType.TEXT -> {
                 val ts = layer.textStyle
                 if (ts != null) {
-                    val font = when (ts.fontName) {
-                        "Bebas Neue" -> BebasNeueFont
-                        "Permanent Marker" -> PermanentMarkerFont
-                        "JetBrains Mono" -> JetBrainsMonoFont
-                        else -> InterFont
-                    }
-                    val display = when (ts.caseMode) {
-                        TextCaseMode.UPPER -> ts.text.uppercase()
-                        TextCaseMode.LOWER -> ts.text.lowercase()
-                        TextCaseMode.TITLE -> ts.text.replaceFirstChar { it.uppercase() }
-                    }
-                    Text(
-                        text = display,
-                        style = TextStyle(
-                            color = Color(ts.colorArgb),
-                            fontFamily = font,
-                            fontSize = ts.fontSizeSp.sp,
-                            fontWeight = if (ts.isBold) FontWeight.Bold else FontWeight.Normal,
-                            fontStyle = if (ts.isItalic) FontStyle.Italic else FontStyle.Normal,
-                            textDecoration = if (ts.isUnderline) TextDecoration.Underline else TextDecoration.None,
-                            letterSpacing = ts.letterSpacing.sp,
-                            lineHeight = (ts.fontSizeSp + ts.lineSpacing + 4f).sp,
-                            textAlign = when (ts.alignMode) {
-                                TextAlignMode.START -> TextAlign.Start
-                                TextAlignMode.CENTER -> TextAlign.Center
-                                TextAlignMode.END -> TextAlign.End
-                            },
-                            shadow = if (ts.hasShadow) Shadow(
-                                color = Color.Black.copy(alpha = 0.75f),
-                                offset = Offset(2f, 3f),
-                                blurRadius = 6f
-                            ) else null
-                        ),
-                        modifier = Modifier
-                            .onSizeChanged(onTextMeasured)
-                            .padding(12.dp)
+                    CanvasTextDisplay(
+                        style = ts,
+                        isPlaceholder = false,
+                        onTextMeasured = onTextMeasured
                     )
                 }
+            }
+            LayerType.VIDEO -> {
+                VideoLayerSurface(
+                    layer = layer,
+                    currentTimeUs = currentTimeUs,
+                    isPlaying = isPlaying,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
             else -> {
                 when {
@@ -917,6 +951,56 @@ private fun LayerObjectNode(
             )
         }
     }
+}
+
+@Composable
+private fun CanvasTextDisplay(
+    style: TextStyleSettings,
+    isPlaceholder: Boolean,
+    onTextMeasured: (IntSize) -> Unit
+) {
+    val font = when (style.fontName) {
+        "Bebas Neue" -> BebasNeueFont
+        "Permanent Marker" -> PermanentMarkerFont
+        "JetBrains Mono" -> JetBrainsMonoFont
+        else -> InterFont
+    }
+    val display = if (isPlaceholder) {
+        style.text
+    } else {
+        when (style.caseMode) {
+            TextCaseMode.UPPER -> style.text.uppercase()
+            TextCaseMode.LOWER -> style.text.lowercase()
+            TextCaseMode.TITLE -> style.text.replaceFirstChar { it.uppercase() }
+        }
+    }
+    val baseColor = Color(style.colorArgb)
+    Text(
+        text = display,
+        style = TextStyle(
+            color = if (isPlaceholder) baseColor.copy(alpha = 0.45f) else baseColor,
+            fontFamily = font,
+            fontSize = style.fontSizeSp.sp,
+            fontWeight = if (style.isBold) FontWeight.Bold else FontWeight.Normal,
+            fontStyle = if (style.isItalic) FontStyle.Italic else FontStyle.Normal,
+            textDecoration = if (style.isUnderline) TextDecoration.Underline else TextDecoration.None,
+            letterSpacing = style.letterSpacing.sp,
+            lineHeight = (style.fontSizeSp + style.lineSpacing + 4f).sp,
+            textAlign = when (style.alignMode) {
+                TextAlignMode.START -> TextAlign.Start
+                TextAlignMode.CENTER -> TextAlign.Center
+                TextAlignMode.END -> TextAlign.End
+            },
+            shadow = if (style.hasShadow && !isPlaceholder) Shadow(
+                color = Color.Black.copy(alpha = 0.75f),
+                offset = Offset(2f, 3f),
+                blurRadius = 6f
+            ) else null
+        ),
+        modifier = Modifier
+            .onSizeChanged(onTextMeasured)
+            .padding(12.dp)
+    )
 }
 
 private fun buildColorMatrixFilter(filter: FilterSettings): ColorFilter? {

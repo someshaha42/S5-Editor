@@ -103,6 +103,7 @@ data class S5UiState(
     val draftFilter: FilterSettings = FilterSettings(),
     val draftCrop: CropSettings = CropSettings(),
     val draftText: TextStyleSettings = TextStyleSettings(),
+    val focusTextInputTrigger: Int = 0,
     val draftVolume: Float = 1f,
     val draftFadeIn: Float = 0f,
     val draftFadeOut: Float = 0f,
@@ -374,8 +375,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val defaultPhotoUs = (state.settings.defaultPhotoDurationSec * 1_000_000L).toLong()
         val startUs = if (isFirstVisual) 0L else state.playback.currentTimeUs
         val newTrackIndex = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+        val layerId = UUID.randomUUID().toString()
         val layer = EditorLayer(
-            id = UUID.randomUUID().toString(),
+            id = layerId,
             name = name,
             type = if (isVideo) LayerType.VIDEO else LayerType.PHOTO,
             mediaUri = uri?.toString(),
@@ -392,6 +394,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         selectLayer(layer.id)
         closeOptionPanel(applyChanges = false)
         showToast("Added ${layer.name}")
+
+        // Read actual video duration asynchronously so timeline bar matches real clip length
+        if (isVideo && uri != null) {
+            val uriStr = uri.toString()
+            viewModelScope.launch {
+                val realDurationUs = VideoThumbnailCache.readDurationUs(getApplication(), uriStr)
+                if (realDurationUs != null && realDurationUs > 200_000L) {
+                    updateActiveProject(pushUndo = false) { p ->
+                        p.copy(
+                            layers = p.layers.map { l ->
+                                if (l.id == layerId) l.copy(durationUs = realDurationUs) else l
+                            }
+                        )
+                    }
+                    _uiState.update { st ->
+                        val endUs = st.activeProject?.endingPointUs ?: st.playback.durationUs
+                        st.copy(playback = st.playback.copy(durationUs = endUs))
+                    }
+                }
+            }
+        }
     }
 
     fun addAudioLayer(name: String, uri: String? = null) {
@@ -886,7 +909,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftFadeOut = layer?.fadeOutSec ?: 0f,
                 draftFilter = layer?.filter ?: FilterSettings(),
                 draftCrop = layer?.crop ?: CropSettings(),
-                draftText = layer?.textStyle ?: TextStyleSettings(),
+                draftText = if (panel == OptionPanelType.TEXT) {
+                    if (layer?.type == LayerType.TEXT) layer.textStyle ?: TextStyleSettings() else TextStyleSettings(text = "")
+                } else {
+                    layer?.textStyle ?: TextStyleSettings()
+                },
+                focusTextInputTrigger = if (panel == OptionPanelType.TEXT) it.focusTextInputTrigger + 1 else it.focusTextInputTrigger,
                 draftVolume = layer?.audio?.volume ?: 1f,
                 draftSpeed = layer?.speedMultiplier ?: 1f,
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
@@ -898,6 +926,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEyedropperActive = false
             )
         }
+    }
+
+    fun openTextEditorForLayer(layerId: String) {
+        val layer = _uiState.value.activeProject?.layers?.firstOrNull { it.id == layerId } ?: return
+        if (layer.type != LayerType.TEXT) return
+        selectLayer(layerId)
+        openOptionPanel(OptionPanelType.TEXT)
     }
 
     fun updateDraftOpacity(opacity: Float) {
@@ -1040,16 +1075,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 OptionPanelType.TEXT -> {
+                    val trimmed = state.draftText.text.trim()
                     if (layer != null && layer.type == LayerType.TEXT) {
-                        updateActiveProject(pushUndo = true) { p ->
-                            p.copy(layers = p.layers.map {
-                                if (it.id == layer.id) it.copy(
-                                    name = state.draftText.text.take(18).ifBlank { "Text" },
-                                    textStyle = state.draftText
-                                ) else it
-                            })
+                        if (trimmed.isNotEmpty()) {
+                            updateActiveProject(pushUndo = true) { p ->
+                                p.copy(layers = p.layers.map {
+                                    if (it.id == layer.id) it.copy(
+                                        name = trimmed.take(18),
+                                        textStyle = state.draftText
+                                    ) else it
+                                })
+                            }
                         }
-                    } else {
+                    } else if (trimmed.isNotEmpty()) {
                         addTextLayer(state.draftText)
                     }
                 }
