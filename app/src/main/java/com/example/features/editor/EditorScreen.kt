@@ -31,40 +31,31 @@ import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.Gradient
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +94,6 @@ import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Green
 import com.example.ui.theme.S5Red
-import kotlinx.coroutines.launch
 
 /**
  * Main Editor Screen implementing the exact 2-Mode Layout (Layout.txt):
@@ -117,8 +107,6 @@ fun EditorScreen(
 ) {
     val project = state.activeProject ?: return
     val palette = LocalS5Palette.current
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     var showResolutionMenu by remember { mutableStateOf(false) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
 
@@ -132,63 +120,13 @@ fun EditorScreen(
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = palette.cardSurface) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("S5 Editor", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                    HorizontalDivider(color = palette.borderSubtle)
-                    NavigationDrawerItem(
-                        label = { Text("Projects", color = palette.textPrimary) },
-                        icon = { Icon(Icons.Rounded.Home, null, tint = palette.textPrimary) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; viewModel.goHome() }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Curve Graph", color = palette.textPrimary) },
-                        icon = { Icon(Icons.Rounded.AutoGraph, null, tint = S5Green) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; viewModel.openCurveGraphEditor() }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Speed Graph", color = palette.textPrimary) },
-                        icon = { Icon(Icons.Rounded.AutoGraph, null, tint = S5Red) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; viewModel.openSpeedGraphEditor() }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Settings", color = palette.textPrimary) },
-                        icon = { Icon(Icons.Rounded.Settings, null, tint = palette.textPrimary) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; viewModel.openSettings() }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text("Export History (${state.exportHistory.size})", color = palette.textMuted, fontSize = 12.sp)
-                    state.exportHistory.take(5).forEach { entry ->
-                        val suffix = if (entry.format.contains("Audio", ignoreCase = true)) {
-                            entry.format
-                        } else {
-                            "${entry.format} · ${entry.backgroundMode} BG"
-                        }
-                        Text(
-                            text = "${entry.projectName} · ${entry.resolution} @ ${entry.fps}fps · $suffix",
-                            color = palette.textSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.backgroundBrush)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.backgroundBrush)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-        ) {
             val activeCanvasBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
                 state.draftCanvasBackground
             } else {
@@ -696,7 +634,6 @@ fun EditorScreen(
                 }
             }
         }
-    }
 }
 
 @Composable
