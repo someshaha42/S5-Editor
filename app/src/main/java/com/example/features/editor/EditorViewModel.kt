@@ -587,8 +587,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setLayerRange(layerId: String, newStartTimeUs: Long, newDurationUs: Long) {
         val current = _uiState.value.activeProject ?: return
-        val safeStart = newStartTimeUs.coerceAtLeast(0L)
         val safeDur = newDurationUs.coerceAtLeast(250_000L)
+        val minStartUs = -(safeDur - 250_000L).coerceAtLeast(0L)
+        val safeStart = newStartTimeUs.coerceAtLeast(minStartUs)
         val updated = current.copy(
             layers = current.layers.map { l ->
                 if (l.id == layerId && !l.isLocked) {
@@ -656,7 +657,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val current = _uiState.value.activeProject ?: return
         val targetLayer = current.layers.firstOrNull { it.id == layerId } ?: return
-        val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(0L))
+        val minVisibleUs = 250_000L.coerceAtMost(targetLayer.durationUs)
+        val minStartUs = -(targetLayer.durationUs - minVisibleUs).coerceAtLeast(0L)
+        val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(minStartUs))
 
         val fullRows = current.layers
             .groupBy { it.trackIndex }

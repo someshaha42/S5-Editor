@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -56,15 +57,19 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -172,7 +177,7 @@ fun TimelineBarSection(
 
     // Active gesture state for gap insertion line & wall-to-wall docking
     var draggingLayerId by remember { mutableStateOf<String?>(null) }
-    var dragVisualOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragCurrentStartUs by remember { mutableStateOf<Long?>(null) }
     var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
     var dragInsertGapIndex by remember { mutableStateOf<Int?>(null) }
     var activeTrimLayerId by remember { mutableStateOf<String?>(null) }
@@ -276,72 +281,117 @@ fun TimelineBarSection(
                     detectTapGestures(onTap = { onDeselectAll() })
                 }
         ) {
-            Row(
+            val tracksTopInset = rulerHeight + 4.dp
+            val tracksInnerTopPad = 12.dp
+            val rowStepDp = trackHeight + trackSpacing
+
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .horizontalScroll(
                         hScroll,
                         enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming
                     )
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.Top
+                    .padding(top = 4.dp)
             ) {
-                // Start padding ensures 00:00 aligns dead-center under the fixed red playhead.
-                // Thumbnail Anchor Card sits neatly just to the left of 00:00.
-                Box(
-                    modifier = Modifier
-                        .width(halfViewport)
-                        .fillMaxHeight()
-                        .padding(top = rulerHeight + 36.dp, end = thumbnailGap),
-                    contentAlignment = Alignment.TopEnd
+                Row(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Start padding ensures 00:00 aligns dead-center under the fixed red playhead.
+                    // Recessed darker Thumbnail guard zone + crisp 3D vertical step wall right at x = 0 (00:00).
+                    Box(
+                        modifier = Modifier
+                            .width(halfViewport)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0f to Color.Black.copy(alpha = 0.24f),
+                                    0.88f to Color.Black.copy(alpha = 0.22f),
+                                    1f to Color.Black.copy(alpha = 0.36f)
+                                )
+                            )
+                    ) {
+                        // Thumbnail Anchor Card sits neatly just to the left of the 00:00 wall
                         Box(
                             modifier = Modifier
-                                .size(thumbnailSize)
-                                .shadow(
-                                    elevation = 10.dp,
-                                    shape = RoundedCornerShape(14.dp),
-                                    ambientColor = Color.Black,
-                                    spotColor = Color.Black
+                                .fillMaxSize()
+                                .padding(top = rulerHeight + 36.dp, end = thumbnailGap),
+                            contentAlignment = Alignment.TopEnd
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(thumbnailSize)
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = RoundedCornerShape(14.dp),
+                                            ambientColor = Color.Black,
+                                            spotColor = Color.Black
+                                        )
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFF1B1B1F), Color(0xFF0E0E11))
+                                            )
+                                        )
+                                        .border(
+                                            width = 1.2.dp,
+                                            brush = Brush.verticalGradient(
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.22f),
+                                                    Color.White.copy(alpha = 0.08f)
+                                                )
+                                            ),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable(onClick = onThumbnailClick)
+                                        .testTag("timeline_thumbnail_anchor"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = stringResource(R.string.thumbnail_label),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.thumbnail_label),
+                                    color = palette.textSecondary,
+                                    fontFamily = InterFont,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp
                                 )
-                                .clip(RoundedCornerShape(14.dp))
+                            }
+                        }
+
+                        // Soft vertical step drop-shadow fading into Thumbnail zone right at 00:00 wall
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(14.dp)
+                                .fillMaxHeight()
                                 .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0xFF1B1B1F), Color(0xFF0E0E11))
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.44f)
+                                        )
                                     )
                                 )
-                                .border(
-                                    width = 1.2.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.22f),
-                                            Color.White.copy(alpha = 0.08f)
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable(onClick = onThumbnailClick)
-                                .testTag("timeline_thumbnail_anchor"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = stringResource(R.string.thumbnail_label),
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.thumbnail_label),
-                            color = palette.textSecondary,
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp
+                        )
+
+                        // Crisp 3D vertical wall edge highlight separating guard zone (x < 0) from timeline (x >= 0)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(1.5.dp)
+                                .fillMaxHeight()
+                                .background(Color.White.copy(alpha = 0.22f))
                         )
                     }
-                }
 
                 // Main Time Ruler Row + Vertically Scrollable Layer Tracks (origin x = 0 is 00:00)
                 Column(
@@ -385,7 +435,6 @@ fun TimelineBarSection(
 
                     Spacer(Modifier.height(4.dp))
 
-                    val rowStepDp = trackHeight + trackSpacing
                     val rowStepPx = with(density) { rowStepDp.toPx() }
                     val trackHeightPx = with(density) { trackHeight.toPx() }
                     val trackSpacingPx = with(density) { trackSpacing.toPx() }
@@ -483,10 +532,24 @@ fun TimelineBarSection(
                                         label = "timeline_layer_scale"
                                     )
 
-                                    val effectiveStartUs = if (isTrimmingThis) activeTrimStartUs else layer.startTimeUs
+                                    val effectiveStartUs = when {
+                                        isDraggingThis -> dragCurrentStartUs ?: layer.startTimeUs
+                                        isTrimmingThis -> activeTrimStartUs
+                                        else -> layer.startTimeUs
+                                    }
                                     val effectiveDurationUs = if (isTrimmingThis) activeTrimDurationUs else layer.durationUs
                                     val startDp = ((effectiveStartUs / 1_000_000f) * pxPerSec).dp
                                     val widthDp = ((effectiveDurationUs / 1_000_000f) * pxPerSec).dp.coerceAtLeast(12.dp)
+                                    val isClippedAtWall = effectiveStartUs < 0L
+                                    val visibleStartUs = effectiveStartUs.coerceAtLeast(0L)
+                                    val visibleEndUs = (effectiveStartUs + effectiveDurationUs).coerceAtLeast(visibleStartUs)
+                                    val visibleStartDp = ((visibleStartUs / 1_000_000f) * pxPerSec).dp
+                                    val visibleWidthDp = (((visibleEndUs - visibleStartUs) / 1_000_000f) * pxPerSec).dp.coerceAtLeast(12.dp)
+                                    val visibleShape = if (isClippedAtWall) {
+                                        RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+                                    } else {
+                                        RoundedCornerShape(10.dp)
+                                    }
                                     val isAudio = layer.type == LayerType.AUDIO
                                     val isText = layer.type == LayerType.TEXT
                                     val isVideo = layer.type == LayerType.VIDEO
@@ -519,14 +582,14 @@ fun TimelineBarSection(
                                                 }
                                             )
                                     ) {
+                                        // Interactive right-side visible portion (strictly x >= 0, untouchable left of 00:00 wall)
                                         Box(
                                             modifier = Modifier
-                                                .offset(x = startDp)
-                                                .width(widthDp)
+                                                .offset(x = visibleStartDp)
+                                                .width(visibleWidthDp)
                                                 .height(trackHeight)
                                                 .graphicsLayer {
                                                     if (isDraggingThis) {
-                                                        translationX = dragVisualOffsetX
                                                         translationY = dragVisualOffsetY
                                                     }
                                                     scaleX = animatedScale
@@ -536,14 +599,42 @@ fun TimelineBarSection(
                                                 .onGloballyPositioned { layerCoords = it }
                                                 .shadow(
                                                     elevation = if (isDraggingThis) 14.dp else if (isSelected) 7.dp else 4.dp,
-                                                    shape = RoundedCornerShape(10.dp)
+                                                    shape = visibleShape
                                                 )
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(barBackground)
-                                                .border(
-                                                    width = if (isSelected || isDraggingThis) 2.2.dp else 1.dp,
-                                                    color = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f),
-                                                    shape = RoundedCornerShape(10.dp)
+                                                .clip(visibleShape)
+                                                .drawWithContent {
+                                                    drawContent()
+                                                    // Draw open-left red selection border when pushed behind the 00:00 wall
+                                                    if (isClippedAtWall) {
+                                                        val strokeW = (if (isSelected || isDraggingThis) 2.2.dp else 1.dp).toPx()
+                                                        val halfS = strokeW / 2f
+                                                        val borderColor = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f)
+                                                        val r = 10.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+                                                        val borderPath = Path().apply {
+                                                            moveTo(0f, halfS)
+                                                            lineTo(size.width - r, halfS)
+                                                            quadraticTo(size.width - halfS, halfS, size.width - halfS, r)
+                                                            lineTo(size.width - halfS, size.height - r)
+                                                            quadraticTo(size.width - halfS, size.height - halfS, size.width - r, size.height - halfS)
+                                                            lineTo(0f, size.height - halfS)
+                                                        }
+                                                        drawPath(
+                                                            path = borderPath,
+                                                            color = borderColor,
+                                                            style = Stroke(width = strokeW)
+                                                        )
+                                                    }
+                                                }
+                                                .then(
+                                                    if (!isClippedAtWall) {
+                                                        Modifier.border(
+                                                            width = if (isSelected || isDraggingThis) 2.2.dp else 1.dp,
+                                                            color = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f),
+                                                            shape = visibleShape
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
                                                 )
                                                 // Unified Gesture Controller:
                                                 //   - Short tap -> toggle select/deselect (NO popup menu!)
@@ -607,6 +698,8 @@ fun TimelineBarSection(
 
                                                         val initialStartUs = grabbedLayer.startTimeUs
                                                         val durationUs = grabbedLayer.durationUs
+                                                        val minVisibleUs = 250_000L.coerceAtMost(durationUs)
+                                                        val minAllowedStartUs = -(durationUs - minVisibleUs).coerceAtLeast(0L)
                                                         val startRoot = layerCoords?.localToRoot(downLocalPos) ?: downLocalPos
                                                         var currentSnappedStartUs = initialStartUs
                                                         var hoveredTargetIdx = startRowIdx
@@ -615,7 +708,7 @@ fun TimelineBarSection(
                                                         var lastReportedGap: Int? = null
 
                                                         draggingLayerId = grabbedLayer.id
-                                                        dragVisualOffsetX = 0f
+                                                        dragCurrentStartUs = initialStartUs
                                                         dragVisualOffsetY = 0f
                                                         dragInsertGapIndex = null
 
@@ -630,9 +723,10 @@ fun TimelineBarSection(
                                                                 val rawDxPx = curRoot.x - startRoot.x
                                                                 val rawDyPx = curRoot.y - startRoot.y
                                                                 val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                // Floating drag may push behind the 00:00 guard wall (negative startTimeUs)
                                                                 val rawStartUs = (initialStartUs + (rawDxPx / secPx) * 1_000_000f)
                                                                     .toLong()
-                                                                    .coerceAtLeast(0L)
+                                                                    .coerceAtLeast(minAllowedStartUs)
 
                                                                 val rowsNow = groupLayersIntoRows(latestProject.layers)
                                                                 val rowCount = rowsNow.size.coerceAtLeast(1)
@@ -727,7 +821,7 @@ fun TimelineBarSection(
                                                                     val dRightToLeft = abs((rawStartUs + durationUs) - other.startTimeUs)
                                                                     if (dRightToLeft <= wallThresholdUs && dRightToLeft < bestDist) {
                                                                         bestDist = dRightToLeft
-                                                                        bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(0L)
+                                                                        bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(minAllowedStartUs)
                                                                         bestGuideUs = other.startTimeUs
                                                                     }
                                                                 }
@@ -744,7 +838,7 @@ fun TimelineBarSection(
                                                                     val dR = abs((rawStartUs + durationUs) - other.startTimeUs)
                                                                     if (dR <= playheadThresholdUs && dR < bestDist) {
                                                                         bestDist = dR
-                                                                        bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(0L)
+                                                                        bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(minAllowedStartUs)
                                                                         bestGuideUs = other.startTimeUs
                                                                     }
                                                                     val dS = abs(rawStartUs - other.startTimeUs)
@@ -755,7 +849,7 @@ fun TimelineBarSection(
                                                                     }
                                                                 }
 
-                                                                // 3) Snap to 00:00 or playhead
+                                                                // 3) Snap to 00:00 wall or playhead
                                                                 listOf(0L, latestCurrentTimeUs).forEach { anchor ->
                                                                     val dStart = abs(rawStartUs - anchor)
                                                                     if (dStart <= playheadThresholdUs && dStart < bestDist) {
@@ -766,7 +860,7 @@ fun TimelineBarSection(
                                                                     val dEnd = abs((rawStartUs + durationUs) - anchor)
                                                                     if (dEnd <= playheadThresholdUs && dEnd < bestDist) {
                                                                         bestDist = dEnd
-                                                                        bestStartUs = (anchor - durationUs).coerceAtLeast(0L)
+                                                                        bestStartUs = (anchor - durationUs).coerceAtLeast(minAllowedStartUs)
                                                                         bestGuideUs = anchor
                                                                     }
                                                                 }
@@ -776,7 +870,8 @@ fun TimelineBarSection(
                                                                     val (resolvedStartUs, seamGuideUs) = resolveNonOverlappingStart(
                                                                         desiredStartUs = bestStartUs,
                                                                         durationUs = durationUs,
-                                                                        others = rowOthers
+                                                                        others = rowOthers,
+                                                                        minAllowedStartUs = minAllowedStartUs
                                                                     )
                                                                     bestStartUs = resolvedStartUs
                                                                     if (seamGuideUs != null) {
@@ -784,13 +879,15 @@ fun TimelineBarSection(
                                                                     }
                                                                 }
 
+                                                                bestStartUs = bestStartUs.coerceAtLeast(minAllowedStartUs)
+
                                                                 if (bestGuideUs != snapGuideTimeUs && bestGuideUs != null) {
                                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 }
                                                                 snapGuideTimeUs = bestGuideUs
                                                                 currentSnappedStartUs = bestStartUs
 
-                                                                dragVisualOffsetX = ((bestStartUs - initialStartUs) / 1_000_000f) * secPx
+                                                                dragCurrentStartUs = bestStartUs
                                                                 dragVisualOffsetY = visualOffsetY
                                                             }
                                                         } finally {
@@ -801,7 +898,7 @@ fun TimelineBarSection(
                                                                 currentSnappedStartUs
                                                             )
                                                             draggingLayerId = null
-                                                            dragVisualOffsetX = 0f
+                                                            dragCurrentStartUs = null
                                                             dragVisualOffsetY = 0f
                                                             dragInsertGapIndex = null
                                                             snapGuideTimeUs = null
@@ -811,6 +908,16 @@ fun TimelineBarSection(
                                                 }
                                                 .testTag("timeline_layer_${layer.id}")
                                         ) {
+                                            // Full media bar shifted left when pushed behind the 00:00 wall — clipped cleanly at x = 0!
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                                                    .offset(x = if (isClippedAtWall) startDp else 0.dp)
+                                                    .width(widthDp)
+                                                    .fillMaxHeight()
+                                                    .background(barBackground)
+                                            ) {
                                             // Track Background Content
                                             when {
                                                 isAudio -> {
@@ -975,8 +1082,29 @@ fun TimelineBarSection(
                                                 )
                                             }
 
-                                            // Live clip duration badge when selected or trimming (hidden on ultra-narrow clips)
-                                            if ((isSelected && widthDp >= 84.dp) || (isTrimmingThis && widthDp >= 52.dp)) {
+                                            // Live clip duration badge when selected or trimming (hidden on ultra-narrow clips or when outer clipped badge shows)
+                                            if (!isClippedAtWall && ((isSelected && widthDp >= 84.dp) || (isTrimmingThis && widthDp >= 52.dp))) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterEnd)
+                                                        .padding(end = 6.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(Color.Black.copy(alpha = 0.62f))
+                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = formatShortClipDuration(effectiveDurationUs),
+                                                        color = Color.White,
+                                                        fontFamily = JetBrainsMonoFont,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            }
+                                            // Keep live clip duration badge anchored inside the visible portion (x >= 0)
+                                            if (isClippedAtWall && ((isSelected && visibleWidthDp >= 56.dp) || (isTrimmingThis && visibleWidthDp >= 44.dp))) {
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
@@ -1011,7 +1139,8 @@ fun TimelineBarSection(
                                             var leftHandleCoords by remember(layer.id) { mutableStateOf<LayoutCoordinates?>(null) }
                                             var rightHandleCoords by remember(layer.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
-                                            // Left Trim Handle (<) — locks RIGHT edge (fixedEndUs), trims only LEFT edge
+                                            // Left Trim Handle (<) — hidden when left end sits behind the untouchable 00:00 wall
+                                            if (!isClippedAtWall) {
                                             Box(
                                                 modifier = Modifier
                                                     .offset(x = startDp - visualHandleW - handleOuterHit)
@@ -1110,11 +1239,12 @@ fun TimelineBarSection(
                                                     )
                                                 }
                                             }
+                                            }
 
                                             // Right Trim Handle (>) — locks LEFT edge (fixedStartUs), trims only RIGHT edge
                                             Box(
                                                 modifier = Modifier
-                                                    .offset(x = startDp + widthDp - handleInnerHit)
+                                                    .offset(x = visibleStartDp + visibleWidthDp - handleInnerHit)
                                                     .width(handleTouchW)
                                                     .height(trackHeight)
                                                     .zIndex(8f)
@@ -1151,9 +1281,10 @@ fun TimelineBarSection(
                                                                     val curRootX = rightHandleCoords?.localToRoot(change.position)?.x ?: change.position.x
                                                                     val dxPx = curRootX - startRootX
                                                                     val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                    val minAllowedEndUs = maxOf(fixedStartUs + MIN_LAYER_DURATION_US, MIN_LAYER_DURATION_US)
                                                                     val rawEnd = (initEndUs + (dxPx / secPx) * 1_000_000f)
                                                                         .toLong()
-                                                                        .coerceAtLeast(fixedStartUs + MIN_LAYER_DURATION_US)
+                                                                        .coerceAtLeast(minAllowedEndUs)
 
                                                                     val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
                                                                     val candidates = buildList {
@@ -1166,7 +1297,7 @@ fun TimelineBarSection(
                                                                         }
                                                                     }
                                                                     val snapped = findNearestSnap(rawEnd, candidates, thresholdUs)
-                                                                    val finalEnd = if (snapped != null && snapped >= fixedStartUs + MIN_LAYER_DURATION_US) {
+                                                                    val finalEnd = if (snapped != null && snapped >= minAllowedEndUs) {
                                                                         if (snapped != lastSnapUs) {
                                                                             lastSnapUs = snapped
                                                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1240,8 +1371,65 @@ fun TimelineBarSection(
                     }
                 }
 
-                // End padding ensures Ending Point scrolls cleanly under the fixed center playhead
-                Spacer(modifier = Modifier.width(halfViewport))
+                    // End padding ensures Ending Point scrolls cleanly under the fixed center playhead
+                    Spacer(modifier = Modifier.width(halfViewport))
+                }
+
+                // NON-INTERACTIVE HOLLOW WHITE OUTLINE OVERLAY (x < 0 behind the 00:00 wall)
+                // Visible ONLY when the hidden layer is selected or being float-dragged.
+                // Completely blank inside (no thumbnail, no icon, no text, no time) and zero touch handling!
+                val scrollOffsetDp = with(density) { vScroll.value.toDp() }
+                Box(
+                    modifier = Modifier
+                        .width(halfViewport)
+                        .fillMaxHeight()
+                        .padding(top = tracksTopInset)
+                        .clipToBounds()
+                ) {
+                    trackRows.forEachIndexed { rowIndex, rowClips ->
+                        rowClips.forEach { layer ->
+                            val isSelected = layer.id == selectedLayerId
+                            val isDraggingThis = draggingLayerId == layer.id
+                            if (isSelected || isDraggingThis) {
+                                val effectiveStartUs = when {
+                                    isDraggingThis -> dragCurrentStartUs ?: layer.startTimeUs
+                                    activeTrimLayerId == layer.id -> activeTrimStartUs
+                                    else -> layer.startTimeUs
+                                }
+                                if (effectiveStartUs < 0L) {
+                                    val hiddenWidthDp = (((-effectiveStartUs) / 1_000_000f) * pxPerSec).dp
+                                        .coerceAtLeast(4.dp)
+                                    val dragYDp = if (isDraggingThis) with(density) { dragVisualOffsetY.toDp() } else 0.dp
+                                    val outlineY = tracksInnerTopPad + (rowStepDp * rowIndex) - scrollOffsetDp + dragYDp
+                                    Canvas(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(y = outlineY)
+                                            .width(hiddenWidthDp)
+                                            .height(trackHeight)
+                                    ) {
+                                        val strokeW = 2.2.dp.toPx()
+                                        val halfS = strokeW / 2f
+                                        val r = 10.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+                                        val openRightPath = Path().apply {
+                                            moveTo(size.width, halfS)
+                                            lineTo(r, halfS)
+                                            quadraticTo(halfS, halfS, halfS, r)
+                                            lineTo(halfS, size.height - r)
+                                            quadraticTo(halfS, size.height - halfS, r, size.height - halfS)
+                                            lineTo(size.width, size.height - halfS)
+                                        }
+                                        drawPath(
+                                            path = openRightPath,
+                                            color = Color.White,
+                                            style = Stroke(width = strokeW)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1319,19 +1507,20 @@ private fun overlapsAny(startUs: Long, durationUs: Long, others: List<EditorLaye
 private fun resolveNonOverlappingStart(
     desiredStartUs: Long,
     durationUs: Long,
-    others: List<EditorLayer>
+    others: List<EditorLayer>,
+    minAllowedStartUs: Long = 0L
 ): Pair<Long, Long?> {
-    val clampedDesired = desiredStartUs.coerceAtLeast(0L)
+    val clampedDesired = desiredStartUs.coerceAtLeast(minAllowedStartUs)
     if (!overlapsAny(clampedDesired, durationUs, others)) {
         return clampedDesired to null
     }
 
-    var bestStart = (others.lastOrNull()?.endTimeUs ?: clampedDesired).coerceAtLeast(0L)
+    var bestStart = (others.lastOrNull()?.endTimeUs ?: clampedDesired).coerceAtLeast(minAllowedStartUs)
     var bestSeam: Long? = others.lastOrNull()?.endTimeUs
     var bestDist = Long.MAX_VALUE
 
     fun consider(candidateStart: Long, seamUs: Long?) {
-        if (candidateStart < 0L) return
+        if (candidateStart < minAllowedStartUs) return
         if (!overlapsAny(candidateStart, durationUs, others)) {
             val d = abs(candidateStart - clampedDesired)
             if (d < bestDist) {
