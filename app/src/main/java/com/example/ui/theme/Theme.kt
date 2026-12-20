@@ -47,6 +47,7 @@ val S5TextClipViolet = Color(0xFF7B61A6)     // Muted dusty violet text clip sur
 val S5EffectClipAmber = Color(0xFFB8863B)    // Warm muted amber accent for secondary indicators
 val S5SelectionWhite = Color(0xFFECEEF2)     // Clean soft-white selection border & trim handles
 val S5ScrimOverlay = Color(0xB8090B0F)       // Dialog & modal backdrop scrim
+val S5KeyframeRed = Color(0xFFE00000)        // Vivid red strictly for active keyframe markers & remove state
 
 // Semantic compatibility aliases routed exclusively through the centralized palette above
 val S5Red = S5SoftWhite

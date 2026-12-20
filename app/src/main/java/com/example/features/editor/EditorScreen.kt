@@ -117,6 +117,7 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Green
+import com.example.ui.theme.S5KeyframeRed
 import com.example.ui.theme.S5Red
 
 /**
@@ -584,7 +585,11 @@ fun EditorScreen(
                                             KeyframePlusGlyph(
                                                 color = palette.textPrimary,
                                                 isRemoveMode = isAtExistingKeyframe,
-                                                modifier = Modifier.size(24.dp)
+                                                modifier = if (isAtExistingKeyframe) {
+                                                    Modifier.size(width = 38.dp, height = 44.dp)
+                                                } else {
+                                                    Modifier.size(width = 26.dp, height = 34.dp)
+                                                }
                                             )
                                         }
                                         IconButton(
@@ -856,40 +861,48 @@ private fun KeyframePlusGlyph(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
-        val rx = w * 0.45f
-        val ry = h * 0.45f
-
-        val diamond = Path().apply {
-            moveTo(cx, cy - ry)
-            lineTo(cx + rx, cy)
-            lineTo(cx, cy + ry)
-            lineTo(cx - rx, cy)
-            close()
-        }
-
-        val symbolLen = w * 0.18f
-        val strokeW = 2.dp.toPx()
 
         if (isRemoveMode) {
-            // Active Remove State: bold Red Diamond with internal white Minus (-) symbol
+            // Active Remove State: tall bold vivid Red vertical diamond with crisp white border
+            // and wide horizontal white Minus (-) bar crossing across the full middle width.
+            val rx = w * 0.38f
+            val ry = h * 0.45f
+            val diamond = Path().apply {
+                moveTo(cx, cy - ry)
+                lineTo(cx + rx, cy)
+                lineTo(cx, cy + ry)
+                lineTo(cx - rx, cy)
+                close()
+            }
             drawPath(
                 path = diamond,
-                color = S5Red
+                color = S5KeyframeRed
             )
             drawPath(
                 path = diamond,
                 color = Color.White,
-                style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round)
+                style = Stroke(width = 1.9.dp.toPx(), join = StrokeJoin.Miter)
             )
             drawLine(
                 color = Color.White,
-                start = Offset(cx - symbolLen, cy),
-                end = Offset(cx + symbolLen, cy),
-                strokeWidth = 2.2.dp.toPx(),
-                cap = StrokeCap.Round
+                start = Offset(0f, cy),
+                end = Offset(w, cy),
+                strokeWidth = 3.8.dp.toPx(),
+                cap = StrokeCap.Butt
             )
         } else {
-            // Normal Add State: original Diamond outline with '+' inside
+            // Normal Add State: sleek tall vertical diamond outline with '+' inside.
+            val rx = w * 0.44f
+            val ry = h * 0.45f
+            val diamond = Path().apply {
+                moveTo(cx, cy - ry)
+                lineTo(cx + rx, cy)
+                lineTo(cx, cy + ry)
+                lineTo(cx - rx, cy)
+                close()
+            }
+            val strokeW = 2.1.dp.toPx()
+            val symbolLen = rx * 0.48f
             drawPath(
                 path = diamond,
                 color = color,
