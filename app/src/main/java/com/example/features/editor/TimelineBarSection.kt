@@ -191,13 +191,14 @@ fun TimelineBarSection(
     var activeTrimDurationUs by remember { mutableStateOf(0L) }
     var snapGuideTimeUs by remember { mutableStateOf<Long?>(null) }
     var isPinchZooming by remember { mutableStateOf(false) }
+    var blockScrubUntilRelease by remember { mutableStateOf(false) }
 
-    // Scroll -> Playhead time (only when user naturally scrolls/flings the timeline)
+    // Scroll -> Playhead time (only when user intentionally scrolls after playback is already paused)
     LaunchedEffect(hScroll) {
         snapshotFlow { hScroll.value }
             .distinctUntilChanged()
             .collect { scrollPx ->
-                if (!isProgrammaticScroll && !latestIsPlaying && hScroll.isScrollInProgress) {
+                if (!isProgrammaticScroll && !latestIsPlaying && !blockScrubUntilRelease && !isPinchZooming && hScroll.isScrollInProgress) {
                     val timeUs = ((scrollPx / latestPxPerSecPx) * 1_000_000f)
                         .toLong()
                         .coerceIn(0L, latestEndingUs)
@@ -207,17 +208,28 @@ fun TimelineBarSection(
     }
 
     // Playback / Zoom / Project switch / External time jump -> Scroll position
-    LaunchedEffect(project.id, currentTimeUs, pxPerSecPx, hScroll.maxValue, isPlaying) {
-        if (!hScroll.isScrollInProgress) {
-            val targetPx = ((latestCurrentTimeUs / 1_000_000f) * pxPerSecPx)
-                .roundToInt()
-                .coerceIn(0, hScroll.maxValue.coerceAtLeast(0))
-            if (abs(hScroll.value - targetPx) > 1) {
-                isProgrammaticScroll = true
-                hScroll.scrollTo(targetPx)
-                isProgrammaticScroll = false
-            }
+    // Uses snapshotFlow (instead of restarting LaunchedEffect every frame) so scrollTo never cancels mid-flight
+    // and isProgrammaticScroll is always reset in finally.
+    LaunchedEffect(hScroll, project.id) {
+        snapshotFlow {
+            Triple(latestCurrentTimeUs, latestPxPerSecPx, hScroll.maxValue)
         }
+            .distinctUntilChanged()
+            .collect { (timeUs, secPx, maxScroll) ->
+                if (!hScroll.isScrollInProgress) {
+                    val targetPx = ((timeUs / 1_000_000f) * secPx)
+                        .roundToInt()
+                        .coerceIn(0, maxScroll.coerceAtLeast(0))
+                    if (abs(hScroll.value - targetPx) > 1) {
+                        isProgrammaticScroll = true
+                        try {
+                            hScroll.scrollTo(targetPx)
+                        } finally {
+                            isProgrammaticScroll = false
+                        }
+                    }
+                }
+            }
     }
 
     // Top row in Timeline = Front in Canvas; multiple non-overlapping clips can share a row
@@ -242,6 +254,7 @@ fun TimelineBarSection(
                             if (pressed.isEmpty()) break
                             if (latestIsPlaying) {
                                 latestOnPausePlayback()
+                                blockScrubUntilRelease = true
                             }
                             if (pressed.size >= 2) {
                                 isPinchZooming = true
@@ -268,6 +281,7 @@ fun TimelineBarSection(
                         }
                     } finally {
                         isPinchZooming = false
+                        blockScrubUntilRelease = false
                     }
                 }
             }
