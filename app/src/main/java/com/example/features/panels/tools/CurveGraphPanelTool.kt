@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,6 +54,7 @@ import com.example.core.model.StepCurveData
 import com.example.core.service.BezierCurveService
 import com.example.core.service.KeyframeGraphService
 import com.example.ui.theme.InterFont
+import com.example.ui.theme.LocalS5Palette
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -85,27 +90,42 @@ fun CurveGraphPanelBody(
     val latestUpdateBounce by rememberUpdatedState(onUpdateBounce)
     val latestUpdateStep by rememberUpdatedState(onUpdateStep)
 
+    val palette = LocalS5Palette.current
     // 0 = none, 1 = primary/p1/yellow, 2 = secondary/p2/white
     var activeHandle by remember(state.activeTab) { mutableIntStateOf(0) }
 
-    Row(
+    // Generous outer margins keep every handle far away from Android edge-swipe back & home gestures.
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(GraphBackdrop)
+            .background(palette.bgTop)
+            .padding(start = 34.dp, end = 28.dp, top = 22.dp, bottom = 26.dp),
+        contentAlignment = Alignment.Center
     ) {
-        // Left: Interactive Graph Canvas
-        Box(
+        Row(
             modifier = Modifier
-                .weight(1f)
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
                 .fillMaxHeight()
-                .pointerInput(state.activeTab) {
-                    detectDragGestures(
-                        onDragStart = { startOffset ->
-                            val padX = 24.dp.toPx()
-                            val padY = 20.dp.toPx()
-                            val w = (size.width - padX * 2f).coerceAtLeast(1f)
-                            val h = (size.height - padY * 2f).coerceAtLeast(1f)
-                            val st = latestState
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, palette.borderSubtle.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                .background(GraphBackdrop)
+        ) {
+            // Left: Interactive Graph Canvas
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .systemGestureExclusion()
+                    .pointerInput(state.activeTab) {
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                val padX = 24.dp.toPx()
+                                val padY = 22.dp.toPx()
+                                val w = (size.width - padX * 2f).coerceAtLeast(1f)
+                                val h = (size.height - padY * 2f).coerceAtLeast(1f)
+                                val st = latestState
 
                             when (st.activeTab) {
                                 KeyframeGraphTab.BEZIER -> {
@@ -148,7 +168,7 @@ fun CurveGraphPanelBody(
                     ) { change, _ ->
                         change.consume()
                         val padX = 24.dp.toPx()
-                        val padY = 20.dp.toPx()
+                        val padY = 22.dp.toPx()
                         val w = (size.width - padX * 2f).coerceAtLeast(1f)
                         val h = (size.height - padY * 2f).coerceAtLeast(1f)
                         val nx = ((change.position.x - padX) / w).coerceIn(0f, 1f)
@@ -201,7 +221,7 @@ fun CurveGraphPanelBody(
                     .testTag("keyframe_graph_canvas")
             ) {
                 val padX = 24.dp.toPx()
-                val padY = 20.dp.toPx()
+                val padY = 22.dp.toPx()
                 val w = (size.width - padX * 2f).coerceAtLeast(1f)
                 val h = (size.height - padY * 2f).coerceAtLeast(1f)
                 val origin = Offset(padX, padY + h)
@@ -399,10 +419,10 @@ fun CurveGraphPanelBody(
         // Right: Vertical 3-Tab Graph Style Rail matching the reference video
         Column(
             modifier = Modifier
-                .width(72.dp)
+                .width(62.dp)
                 .fillMaxHeight()
                 .background(GraphRailBg)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -418,6 +438,7 @@ fun CurveGraphPanelBody(
                 )
             }
         }
+    }
     }
 }
 
