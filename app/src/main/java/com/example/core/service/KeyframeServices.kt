@@ -131,6 +131,7 @@ object TimelineTrackingService {
  * Enforces: ONE OBJECT = ONE TRACK, ONE OBJECT + ONE TIMESTAMP = ONE KEYFRAME.
  */
 object KeyframeTimelineService {
+    const val MIN_KEYFRAME_SEPARATION_US = 1_000L
 
     fun upsertKeyframe(
         tracks: Map<String, KeyframeTrack>,
@@ -168,6 +169,47 @@ object KeyframeTimelineService {
 
         val updatedTracks = tracks + (objectId to currentTrack.copy(keyframes = updatedList))
         return updatedTracks to savedKf
+    }
+
+    /**
+     * Repositions an existing keyframe horizontally within [minTimestampUs, maxTimestampUs]
+     * while preserving all animation properties, maintaining chronological order, and
+     * preventing duplicate timestamps with neighboring keyframes.
+     */
+    fun moveKeyframe(
+        tracks: Map<String, KeyframeTrack>,
+        objectId: String,
+        keyframeId: String,
+        newTimestampUs: Long,
+        minTimestampUs: Long,
+        maxTimestampUs: Long
+    ): Pair<Map<String, KeyframeTrack>, Long?> {
+        val track = tracks[objectId] ?: return tracks to null
+        val target = track.keyframes.firstOrNull { it.id == keyframeId } ?: return tracks to null
+        val safeMin = minTimestampUs.coerceAtLeast(0L)
+        val safeMax = maxTimestampUs.coerceAtLeast(safeMin)
+        val desired = newTimestampUs.coerceIn(safeMin, safeMax)
+
+        val others = track.keyframes.filterNot { it.id == keyframeId }.sortedBy { it.timestampUs }
+        var resolved = desired
+        val colliding = others.firstOrNull { abs(it.timestampUs - resolved) < MIN_KEYFRAME_SEPARATION_US }
+        if (colliding != null) {
+            val leftCandidate = (colliding.timestampUs - MIN_KEYFRAME_SEPARATION_US).coerceIn(safeMin, safeMax)
+            val rightCandidate = (colliding.timestampUs + MIN_KEYFRAME_SEPARATION_US).coerceIn(safeMin, safeMax)
+            val leftFree = others.none { abs(it.timestampUs - leftCandidate) < MIN_KEYFRAME_SEPARATION_US }
+            val rightFree = others.none { abs(it.timestampUs - rightCandidate) < MIN_KEYFRAME_SEPARATION_US }
+            resolved = when {
+                desired <= colliding.timestampUs && leftFree -> leftCandidate
+                desired > colliding.timestampUs && rightFree -> rightCandidate
+                leftFree -> leftCandidate
+                rightFree -> rightCandidate
+                else -> target.timestampUs
+            }
+        }
+
+        val moved = target.copy(timestampUs = resolved)
+        val updatedList = (others + moved).sortedBy { it.timestampUs }
+        return (tracks + (objectId to track.copy(keyframes = updatedList))) to resolved
     }
 
     fun deleteKeyframe(
@@ -221,7 +263,8 @@ object KeyframeRecordingService {
 object AutomaticKeyframeService {
     /**
      * Automatically creates or updates a full-state keyframe at the current playhead
-     * when a user modifies an object via gesture. Does NOT trigger during playback.
+     * when a user modifies an object via gesture or controller — ONLY after the first
+     * manual keyframe has activated recording for that clip. Does NOT trigger during playback.
      */
     fun recordIfEligible(
         isPlaying: Boolean,
@@ -235,6 +278,10 @@ object AutomaticKeyframeService {
             return tracks to null
         }
         val track = tracks[objectId]
+        if (track == null || track.keyframes.isEmpty()) {
+            // Do not activate automatic recording before the first manual keyframe is created.
+            return tracks to null
+        }
         val existing = TimelineTrackingService.findKeyframeAt(track, timestampUs)
         val (nextTracks, kf) = KeyframeTimelineService.upsertKeyframe(
             tracks = tracks,

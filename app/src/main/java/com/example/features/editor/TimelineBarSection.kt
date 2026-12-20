@@ -103,6 +103,7 @@ import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.LayerType
 import com.example.core.model.formatShortTimeUs
+import com.example.core.service.TimelineTrackingService
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -120,6 +121,7 @@ import kotlin.math.sin
 
 private const val MIN_LAYER_DURATION_US = 250_000L
 private const val LONG_PRESS_GRAB_MS = 240L
+private const val KEYFRAME_DRAG_HOLD_MS = 180L
 
 /**
  * Multi-Layer Timeline with Fixed Center Playhead and direct manipulation controls:
@@ -153,6 +155,9 @@ fun TimelineBarSection(
     onToggleRowHidden: (Int) -> Unit = {},
     onToggleRowLocked: (Int) -> Unit = {},
     onToggleRowMuted: (Int) -> Unit = {},
+    onBeginKeyframeDrag: () -> Unit = {},
+    onMoveKeyframe: (String, String, Long) -> Unit = { _, _, _ -> },
+    onEndKeyframeDrag: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -179,6 +184,9 @@ fun TimelineBarSection(
     val latestOnDropLayerOnTrackOrGap by rememberUpdatedState(onDropLayerOnTrackOrGap)
     val latestOnEndLayerDrag by rememberUpdatedState(onEndLayerDrag)
     val latestOnPausePlayback by rememberUpdatedState(onPausePlayback)
+    val latestOnBeginKeyframeDrag by rememberUpdatedState(onBeginKeyframeDrag)
+    val latestOnMoveKeyframe by rememberUpdatedState(onMoveKeyframe)
+    val latestOnEndKeyframeDrag by rememberUpdatedState(onEndKeyframeDrag)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Active gesture state for gap insertion line & wall-to-wall docking
@@ -191,6 +199,9 @@ fun TimelineBarSection(
     var activeTrimLayerId by remember { mutableStateOf<String?>(null) }
     var activeTrimStartUs by remember { mutableStateOf(0L) }
     var activeTrimDurationUs by remember { mutableStateOf(0L) }
+    var draggingKfLayerId by remember { mutableStateOf<String?>(null) }
+    var draggingKfId by remember { mutableStateOf<String?>(null) }
+    var draggingKfTimeUs by remember { mutableStateOf<Long?>(null) }
     var snapGuideTimeUs by remember { mutableStateOf<Long?>(null) }
     var isPinchZooming by remember { mutableStateOf(false) }
     var blockScrubUntilRelease by remember { mutableStateOf(false) }
@@ -200,7 +211,7 @@ fun TimelineBarSection(
         snapshotFlow { hScroll.value }
             .distinctUntilChanged()
             .collect { scrollPx ->
-                if (!isProgrammaticScroll && !latestIsPlaying && !blockScrubUntilRelease && !isPinchZooming && hScroll.isScrollInProgress) {
+                if (!isProgrammaticScroll && !latestIsPlaying && !blockScrubUntilRelease && !isPinchZooming && draggingKfId == null && hScroll.isScrollInProgress) {
                     val timeUs = ((scrollPx / latestPxPerSecPx) * 1_000_000f)
                         .toLong()
                         .coerceIn(0L, latestEndingUs)
@@ -254,7 +265,7 @@ fun TimelineBarSection(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
-                            if (pressed.any { it.isConsumed }) continue
+                            if (pressed.any { it.isConsumed } || draggingKfId != null) continue
                             if (latestIsPlaying) {
                                 latestOnPausePlayback()
                                 blockScrubUntilRelease = true
@@ -673,7 +684,7 @@ fun TimelineBarSection(
                                                 .pointerInput(layer.id) {
                                                     awaitEachGesture {
                                                         val down = awaitFirstDown(requireUnconsumed = false)
-                                                        if (down.isConsumed) return@awaitEachGesture
+                                                        if (down.isConsumed || draggingKfId != null) return@awaitEachGesture
 
                                                         val slop = viewConfiguration.touchSlop
                                                         val downLocalPos = down.position
@@ -1060,19 +1071,8 @@ fun TimelineBarSection(
                                                 }
                                             }
 
-                                            // Keyframe diamond markers along the bottom of the clip
-                                            keyframes.forEach { kf ->
-                                                val relUs = (kf.timestampUs - effectiveStartUs).coerceIn(0L, effectiveDurationUs)
-                                                val kfOffsetDp = ((relUs / 1_000_000f) * pxPerSec).dp
-                                                Box(
-                                                    modifier = Modifier
-                                                        .offset(x = kfOffsetDp - 5.dp, y = trackHeight - 14.dp)
-                                                        .size(10.dp)
-                                                        .rotate(45f)
-                                                        .background(if (kf.isAutomatic) palette.effectAccent else palette.textPrimary)
-                                                        .border(1.dp, palette.canvasBackdrop)
-                                                )
-                                            }
+                                            // Keyframe markers are rendered in the unclipped clip container below
+                                            // so markers at clip edges stay crisp and vertically centered.
 
                                             // Live clip duration badge when selected or trimming (kept clear of inner trim handle)
                                             if (!isClippedAtWall && ((isSelected && widthDp >= 110.dp) || (isTrimmingThis && widthDp >= 64.dp))) {
@@ -1141,7 +1141,7 @@ fun TimelineBarSection(
                                                                         requireUnconsumed = false,
                                                                         pass = PointerEventPass.Initial
                                                                     )
-                                                                    if (down.isConsumed) return@awaitEachGesture
+                                                                    if (down.isConsumed || draggingKfId != null) return@awaitEachGesture
                                                                     val curLayer = latestLayer
                                                                     if (curLayer.isLocked) return@awaitEachGesture
                                                                     down.consume()
@@ -1243,7 +1243,7 @@ fun TimelineBarSection(
                                                                         requireUnconsumed = false,
                                                                         pass = PointerEventPass.Initial
                                                                     )
-                                                                    if (down.isConsumed) return@awaitEachGesture
+                                                                    if (down.isConsumed || draggingKfId != null) return@awaitEachGesture
                                                                     val curLayer = latestLayer
                                                                     if (curLayer.isLocked) return@awaitEachGesture
                                                                     down.consume()
@@ -1328,6 +1328,143 @@ fun TimelineBarSection(
                                                                 modifier = Modifier.size(chevronSize)
                                                             )
                                                         }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // KEYFRAME DIAMOND MARKERS — vertically centered on Clip's horizontal center line.
+                                        // Inactive = White diamond, Active (at playhead) = Red diamond.
+                                        // Tap-and-hold enables smooth horizontal X-only repositioning without moving the clip.
+                                        val markerVisualSize = 14.dp
+                                        val markerHitWidth = 30.dp
+                                        keyframes.forEach { kf ->
+                                            key(kf.id) {
+                                                val isDraggingThisKf = draggingKfId == kf.id && draggingKfLayerId == layer.id
+                                                val displayTimestampUs = if (isDraggingThisKf && draggingKfTimeUs != null) {
+                                                    draggingKfTimeUs!!
+                                                } else {
+                                                    kf.timestampUs
+                                                }
+                                                val relUs = (displayTimestampUs - effectiveStartUs).coerceIn(0L, effectiveDurationUs)
+                                                val kfOffsetDp = ((relUs / 1_000_000f) * pxPerSec).dp
+                                                val isActiveAtPlayhead = abs(displayTimestampUs - currentTimeUs) <= TimelineTrackingService.SAME_TIMESTAMP_TOLERANCE_US
+                                                val latestKf by rememberUpdatedState(kf)
+                                                var markerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .offset(x = kfOffsetDp - (markerHitWidth / 2f))
+                                                        .width(markerHitWidth)
+                                                        .height(trackHeight)
+                                                        .zIndex(if (isDraggingThisKf) 14f else 10f)
+                                                        .onGloballyPositioned { markerCoords = it }
+                                                        .pointerInput(layer.id, kf.id) {
+                                                            awaitEachGesture {
+                                                                val down = awaitFirstDown(
+                                                                    requireUnconsumed = false,
+                                                                    pass = PointerEventPass.Initial
+                                                                )
+                                                                val curLayer = latestLayer
+                                                                if (down.isConsumed || curLayer.isLocked || activeTrimLayerId != null || draggingLayerId != null) {
+                                                                    return@awaitEachGesture
+                                                                }
+                                                                val slop = viewConfiguration.touchSlop
+                                                                val downPos = down.position
+                                                                var cancelledEarly = false
+
+                                                                val finishedEarly = withTimeoutOrNull(KEYFRAME_DRAG_HOLD_MS) {
+                                                                    while (true) {
+                                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                                                            ?: return@withTimeoutOrNull true
+                                                                        if (change.isConsumed || !change.pressed) {
+                                                                            cancelledEarly = true
+                                                                            return@withTimeoutOrNull true
+                                                                        }
+                                                                        if ((change.position - downPos).getDistance() > slop) {
+                                                                            cancelledEarly = true
+                                                                            return@withTimeoutOrNull true
+                                                                        }
+                                                                    }
+                                                                    @Suppress("UNREACHABLE_CODE")
+                                                                    true
+                                                                }
+
+                                                                if (finishedEarly != null || cancelledEarly) {
+                                                                    return@awaitEachGesture
+                                                                }
+
+                                                                // Enter Horizontal Keyframe Drag Mode (X-axis only, locked to clip center line).
+                                                                down.consume()
+                                                                val grabbedKf = latestKf
+                                                                val initTimeUs = grabbedKf.timestampUs
+                                                                val startRootX = markerCoords?.localToRoot(downPos)?.x ?: downPos.x
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                draggingKfLayerId = curLayer.id
+                                                                draggingKfId = grabbedKf.id
+                                                                draggingKfTimeUs = initTimeUs
+                                                                latestOnBeginKeyframeDrag()
+
+                                                                try {
+                                                                    while (true) {
+                                                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                        // Consume all events so timeline scrolling / clip drag / taps cannot fire.
+                                                                        event.changes.forEach { it.consume() }
+                                                                        if (!change.pressed) break
+
+                                                                        val curRootX = markerCoords?.localToRoot(change.position)?.x ?: change.position.x
+                                                                        val deltaPx = curRootX - startRootX
+                                                                        val deltaUs = ((deltaPx / latestPxPerSecPx) * 1_000_000f).toLong()
+                                                                        val clampedTimeUs = (initTimeUs + deltaUs).coerceIn(
+                                                                            curLayer.startTimeUs,
+                                                                            curLayer.endTimeUs
+                                                                        )
+                                                                        draggingKfTimeUs = clampedTimeUs
+                                                                        latestOnMoveKeyframe(curLayer.id, grabbedKf.id, clampedTimeUs)
+                                                                    }
+                                                                } finally {
+                                                                    draggingKfLayerId = null
+                                                                    draggingKfId = null
+                                                                    draggingKfTimeUs = null
+                                                                    latestOnEndKeyframeDrag()
+                                                                }
+                                                            }
+                                                        }
+                                                        .testTag("keyframe_marker_${layer.id}_${kf.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val markerScale = if (isDraggingThisKf) 1.24f else 1f
+                                                    Canvas(
+                                                        modifier = Modifier
+                                                            .size(markerVisualSize)
+                                                            .graphicsLayer {
+                                                                scaleX = markerScale
+                                                                scaleY = markerScale
+                                                            }
+                                                    ) {
+                                                        val cx = size.width / 2f
+                                                        val cy = size.height / 2f
+                                                        val rx = size.width / 2f
+                                                        val ry = size.height / 2f
+                                                        val diamond = Path().apply {
+                                                            moveTo(cx, cy - ry)
+                                                            lineTo(cx + rx, cy)
+                                                            lineTo(cx, cy + ry)
+                                                            lineTo(cx - rx, cy)
+                                                            close()
+                                                        }
+                                                        drawPath(
+                                                            path = diamond,
+                                                            color = if (isActiveAtPlayhead) S5Red else Color.White
+                                                        )
+                                                        drawPath(
+                                                            path = diamond,
+                                                            color = if (isActiveAtPlayhead) Color.White else Color(0xCC0E1015),
+                                                            style = Stroke(width = 1.5.dp.toPx())
+                                                        )
                                                     }
                                                 }
                                             }

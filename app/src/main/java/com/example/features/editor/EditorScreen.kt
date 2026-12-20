@@ -570,6 +570,11 @@ fun EditorScreen(
                                                 modifier = Modifier.size(23.dp)
                                             )
                                         }
+                                        val selectedTrackAtPlayhead = project.keyframeTracks[state.selectedLayerId]
+                                        val isAtExistingKeyframe = com.example.core.service.TimelineTrackingService.findKeyframeAt(
+                                            selectedTrackAtPlayhead,
+                                            state.playback.currentTimeUs
+                                        ) != null
                                         IconButton(
                                             onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
                                             modifier = Modifier
@@ -577,7 +582,8 @@ fun EditorScreen(
                                                 .testTag("control_keyframe_button")
                                         ) {
                                             KeyframePlusGlyph(
-                                                color = if (state.activeKeyframeId != null) palette.effectAccent else palette.textPrimary,
+                                                color = palette.textPrimary,
+                                                isRemoveMode = isAtExistingKeyframe,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
@@ -619,6 +625,11 @@ fun EditorScreen(
                                     onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
                                     onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
                                     onToggleRowMuted = { viewModel.toggleTrackRowMuted(it) },
+                                    onBeginKeyframeDrag = { viewModel.beginKeyframeDrag() },
+                                    onMoveKeyframe = { layerId, kfId, newTimeUs ->
+                                        viewModel.moveKeyframeTimestamp(layerId, kfId, newTimeUs)
+                                    },
+                                    onEndKeyframeDrag = { viewModel.endKeyframeDrag() },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
@@ -837,6 +848,7 @@ private fun SplitClipGlyph(
 @Composable
 private fun KeyframePlusGlyph(
     color: Color,
+    isRemoveMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
@@ -844,8 +856,8 @@ private fun KeyframePlusGlyph(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
-        val rx = w * 0.44f
-        val ry = h * 0.44f
+        val rx = w * 0.45f
+        val ry = h * 0.45f
 
         val diamond = Path().apply {
             moveTo(cx, cy - ry)
@@ -854,29 +866,50 @@ private fun KeyframePlusGlyph(
             lineTo(cx - rx, cy)
             close()
         }
-        drawPath(
-            path = diamond,
-            color = color,
-            style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
-        )
 
-        // Clean '+' sign inside upper-right / center matching mockup
-        val plusLen = w * 0.17f
-        val plusStroke = 2.dp.toPx()
-        drawLine(
-            color = color,
-            start = Offset(cx - plusLen, cy),
-            end = Offset(cx + plusLen, cy),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color,
-            start = Offset(cx, cy - plusLen),
-            end = Offset(cx, cy + plusLen),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round
-        )
+        val symbolLen = w * 0.18f
+        val strokeW = 2.dp.toPx()
+
+        if (isRemoveMode) {
+            // Active Remove State: bold Red Diamond with internal white Minus (-) symbol
+            drawPath(
+                path = diamond,
+                color = S5Red
+            )
+            drawPath(
+                path = diamond,
+                color = Color.White,
+                style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round)
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(cx - symbolLen, cy),
+                end = Offset(cx + symbolLen, cy),
+                strokeWidth = 2.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        } else {
+            // Normal Add State: original Diamond outline with '+' inside
+            drawPath(
+                path = diamond,
+                color = color,
+                style = Stroke(width = strokeW, join = StrokeJoin.Round)
+            )
+            drawLine(
+                color = color,
+                start = Offset(cx - symbolLen, cy),
+                end = Offset(cx + symbolLen, cy),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = color,
+                start = Offset(cx, cy - symbolLen),
+                end = Offset(cx, cy + symbolLen),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 

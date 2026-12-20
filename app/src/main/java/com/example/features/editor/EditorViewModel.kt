@@ -139,6 +139,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var playbackJob: Job? = null
     private var snapshotBeforeGesture: EditorProject? = null
     private var snapshotBeforeTimelineDrag: EditorProject? = null
+    private var snapshotBeforeKeyframeDrag: EditorProject? = null
+    private var keyframeDragDirty: Boolean = false
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
     private var activeGestureDirty: Boolean = false
@@ -919,10 +921,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val project = state.activeProject ?: return
         transformStateService.set(objectId, updatedTransform)
 
-        // Check if automatic keyframe should be recorded
+        // Automatic recording activates strictly AFTER the first manual keyframe exists for this clip.
         val existingTrack = project.keyframeTracks[objectId]
-        val shouldRecordAuto = !state.playback.isPlaying &&
-            (existingTrack != null || source == TransformSource.ONE_FINGER_DRAG || source == TransformSource.TWO_FINGER_PINCH_ROTATE)
+        val hasInitialKeyframe = existingTrack != null && existingTrack.keyframes.isNotEmpty()
+        val shouldRecordAuto = !state.playback.isPlaying && hasInitialKeyframe
 
         val (nextTracks, savedKf) = if (shouldRecordAuto) {
             AutomaticKeyframeService.recordIfEligible(
@@ -950,7 +952,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // ---- Manual Keyframe Operations ----
+    // ---- Manual Keyframe Operations (Dynamic Add / Remove Toggle) ----
 
     fun addOrUpdateKeyframeAtPlayhead() {
         val state = _uiState.value
@@ -959,27 +961,126 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val project = state.activeProject ?: return
-        val evaluated = transformStateService.get(layer.id, layer.baseTransform)
-        val (nextTracks, kf) = KeyframeTimelineService.upsertKeyframe(
-            tracks = project.keyframeTracks,
-            objectId = layer.id,
-            timestampUs = state.playback.currentTimeUs,
-            fullTransform = evaluated,
-            isAutomatic = false
+        val currentTimeUs = state.playback.currentTimeUs
+        val existingAtPlayhead = TimelineTrackingService.findKeyframeAt(
+            project.keyframeTracks[layer.id],
+            currentTimeUs
         )
-        updateActiveProject(pushUndo = true) { it.copy(keyframeTracks = nextTracks) }
-        _uiState.update { it.copy(activeKeyframeId = kf.id) }
-        showToast("Keyframe saved at ${com.example.core.model.formatTimeUs(kf.timestampUs)}")
+
+        if (existingAtPlayhead != null) {
+            // Dynamic Remove State: delete ONLY the keyframe at the current playhead timestamp.
+            val currentVisualTransform = transformStateService.get(layer.id, layer.baseTransform)
+            val nextTracks = KeyframeTimelineService.deleteKeyframe(
+                project.keyframeTracks,
+                layer.id,
+                existingAtPlayhead.id
+            )
+            val trackNowEmpty = nextTracks[layer.id].let { it == null || it.keyframes.isEmpty() }
+            updateActiveProject(pushUndo = true) { p ->
+                p.copy(
+                    layers = if (trackNowEmpty) {
+                        p.layers.map { if (it.id == layer.id) it.copy(baseTransform = currentVisualTransform) else it }
+                    } else {
+                        p.layers
+                    },
+                    keyframeTracks = nextTracks
+                )
+            }
+            _uiState.value.activeProject?.let { updatedProject ->
+                syncLiveTransformsAt(updatedProject, currentTimeUs)
+            }
+            _uiState.update { it.copy(activeKeyframeId = null) }
+            showToast("Keyframe removed")
+        } else {
+            // Normal Add State: create keyframe at the current playhead position & activate auto-recording.
+            val evaluated = transformStateService.get(layer.id, layer.baseTransform)
+            val (nextTracks, kf) = KeyframeTimelineService.upsertKeyframe(
+                tracks = project.keyframeTracks,
+                objectId = layer.id,
+                timestampUs = currentTimeUs,
+                fullTransform = evaluated,
+                isAutomatic = false
+            )
+            updateActiveProject(pushUndo = true) { it.copy(keyframeTracks = nextTracks) }
+            _uiState.update { it.copy(activeKeyframeId = kf.id) }
+            showToast("Keyframe saved at ${com.example.core.model.formatTimeUs(kf.timestampUs)}")
+        }
     }
 
     fun deleteActiveKeyframe() {
         val state = _uiState.value
         val layerId = state.selectedLayerId ?: return
-        val kfId = state.activeKeyframeId ?: return
+        val project = state.activeProject ?: return
+        val layer = project.layers.firstOrNull { it.id == layerId } ?: return
+        val kfId = state.activeKeyframeId
+            ?: TimelineTrackingService.findKeyframeAt(project.keyframeTracks[layerId], state.playback.currentTimeUs)?.id
+            ?: return
+        val currentVisualTransform = transformStateService.get(layerId, layer.baseTransform)
+        val nextTracks = KeyframeTimelineService.deleteKeyframe(project.keyframeTracks, layerId, kfId)
+        val trackNowEmpty = nextTracks[layerId].let { it == null || it.keyframes.isEmpty() }
         updateActiveProject(pushUndo = true) { p ->
-            p.copy(keyframeTracks = KeyframeTimelineService.deleteKeyframe(p.keyframeTracks, layerId, kfId))
+            p.copy(
+                layers = if (trackNowEmpty) {
+                    p.layers.map { if (it.id == layerId) it.copy(baseTransform = currentVisualTransform) else it }
+                } else {
+                    p.layers
+                },
+                keyframeTracks = nextTracks
+            )
+        }
+        _uiState.value.activeProject?.let { updatedProject ->
+            syncLiveTransformsAt(updatedProject, state.playback.currentTimeUs)
         }
         _uiState.update { it.copy(activeKeyframeId = null) }
+    }
+
+    // ---- Horizontal Keyframe Dragging ----
+
+    fun beginKeyframeDrag() {
+        if (_uiState.value.playback.isPlaying) stopPlayback()
+        snapshotBeforeKeyframeDrag = _uiState.value.activeProject
+        keyframeDragDirty = false
+    }
+
+    fun moveKeyframeTimestamp(layerId: String, keyframeId: String, newTimestampUs: Long) {
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        val layer = project.layers.firstOrNull { it.id == layerId } ?: return
+        if (layer.isLocked) return
+
+        val (nextTracks, movedTimestampUs) = KeyframeTimelineService.moveKeyframe(
+            tracks = project.keyframeTracks,
+            objectId = layerId,
+            keyframeId = keyframeId,
+            newTimestampUs = newTimestampUs,
+            minTimestampUs = layer.startTimeUs,
+            maxTimestampUs = layer.endTimeUs
+        )
+        if (movedTimestampUs == null || nextTracks == project.keyframeTracks) return
+
+        keyframeDragDirty = true
+        val updatedProject = project.copy(
+            keyframeTracks = nextTracks,
+            modifiedAtMillis = System.currentTimeMillis()
+        )
+        replaceProject(updatedProject)
+        syncLiveTransformsAt(updatedProject, state.playback.currentTimeUs)
+
+        val selectedTrack = updatedProject.keyframeTracks[state.selectedLayerId]
+        val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, state.playback.currentTimeUs)
+        _uiState.update { it.copy(activeKeyframeId = activeKf?.id) }
+    }
+
+    fun endKeyframeDrag() {
+        val before = snapshotBeforeKeyframeDrag
+        val wasDirty = keyframeDragDirty
+        snapshotBeforeKeyframeDrag = null
+        keyframeDragDirty = false
+        if (wasDirty) {
+            before?.let { historyService.pushSnapshot(it) }
+            refreshHistoryFlags()
+            persistProjects()
+        }
     }
 
     fun jumpToPreviousKeyframe() {
@@ -1049,8 +1150,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     stopPlayback()
                     break
                 } else {
+                    val selectedTrack = currentProject.keyframeTracks[_uiState.value.selectedLayerId]
+                    val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, nextUs)
                     _uiState.update {
-                        it.copy(playback = it.playback.copy(currentTimeUs = nextUs, durationUs = endUs))
+                        it.copy(
+                            playback = it.playback.copy(currentTimeUs = nextUs, durationUs = endUs),
+                            activeKeyframeId = activeKf?.id
+                        )
                     }
                     syncLiveTransformsAt(currentProject, nextUs)
                 }
@@ -1277,16 +1383,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             when (panel) {
                 OptionPanelType.OPACITY -> if (layer != null) {
                     val t = transformStateService.get(layer.id, layer.baseTransform).copy(opacity = state.draftOpacity)
-                    updateActiveProject(pushUndo = true) { p ->
+                    state.activeProject?.let { historyService.pushSnapshot(it) }
+                    applyTransformAndAutoKeyframe(layer.id, t, TransformSource.OPACITY_PANEL)
+                    updateActiveProject(pushUndo = false) { p ->
                         p.copy(layers = p.layers.map {
                             if (it.id == layer.id) it.copy(
-                                baseTransform = t,
                                 fadeInSec = state.draftFadeIn,
                                 fadeOutSec = state.draftFadeOut
                             ) else it
                         })
                     }
-                    transformStateService.set(layer.id, t)
+                    refreshHistoryFlags()
                 }
                 OptionPanelType.FILTER -> if (layer != null) {
                     updateActiveProject(pushUndo = true) { p ->
