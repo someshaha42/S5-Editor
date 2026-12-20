@@ -270,8 +270,8 @@ fun TimelineBarSection(
         val thumbnailSize = 68.dp
         val thumbnailGap = 14.dp
         val rulerHeight = 28.dp
-        val trackHeight = 50.dp
-        val trackSpacing = 16.dp
+        val trackHeight = 36.dp
+        val trackSpacing = 8.dp
 
         // Scrollable Timeline Content moving smoothly UNDER the fixed center playhead
         Box(
@@ -282,15 +282,17 @@ fun TimelineBarSection(
                 }
         ) {
             val tracksTopInset = rulerHeight + 4.dp
-            val tracksInnerTopPad = 12.dp
+            val tracksInnerTopPad = 8.dp
+            val tracksInnerBottomPad = 12.dp
             val rowStepDp = trackHeight + trackSpacing
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .horizontalScroll(
-                        hScroll,
-                        enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming
+                        state = hScroll,
+                        enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming,
+                        overscrollEffect = null
                     )
                     .padding(top = 4.dp)
             ) {
@@ -448,20 +450,22 @@ fun TimelineBarSection(
                         trackHeight * trackRows.size + trackSpacing * (trackRows.size - 1)
                     }
 
-                    // Stacked fixed-height multi-clip track rows with spring row animation & clean gap insertion line
-                    Box(
+                    // Stacked compact fixed-height multi-clip track lanes (overscroll-free, plain space below occupied rows)
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
+                        val needsVerticalScroll = (totalTracksHeight + tracksInnerTopPad + tracksInnerBottomPad) > maxHeight
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(
-                                    vScroll,
-                                    enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming
+                                    state = vScroll,
+                                    enabled = needsVerticalScroll && draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming,
+                                    overscrollEffect = null
                                 )
-                                .padding(top = 12.dp, bottom = 20.dp)
+                                .padding(top = tracksInnerTopPad, bottom = tracksInnerBottomPad)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -473,9 +477,9 @@ fun TimelineBarSection(
                                     modifier = Modifier
                                         .width(220.dp)
                                         .height(trackHeight)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(palette.clipBlockBrush)
-                                        .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                                        .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -483,10 +487,40 @@ fun TimelineBarSection(
                                         color = Color(0xFF232429),
                                         fontFamily = InterFont,
                                         fontWeight = FontWeight.Medium,
-                                        fontSize = 12.sp
+                                        fontSize = 11.5.sp
                                     )
                                 }
                             } else {
+                                // Subtle horizontal track-lane background bands & 1dp divider lines
+                                // ONLY for occupied rows — empty space below stays completely plain!
+                                trackRows.indices.forEach { rIdx ->
+                                    val laneTopY = (rowStepDp * rIdx) - (trackSpacing / 2)
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(y = laneTopY)
+                                            .fillMaxWidth()
+                                            .height(rowStepDp)
+                                            .background(Color.White.copy(alpha = 0.03f))
+                                    ) {
+                                        if (rIdx == 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .fillMaxWidth()
+                                                    .height(1.dp)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                        )
+                                    }
+                                }
+
                                 // Clean horizontal insertion line shown ONLY inside a gap between rows (or above top / below bottom)
                                 val gapIdx = dragInsertGapIndex
                                 if (draggingLayerId != null && gapIdx != null) {
@@ -546,9 +580,9 @@ fun TimelineBarSection(
                                     val visibleStartDp = ((visibleStartUs / 1_000_000f) * pxPerSec).dp
                                     val visibleWidthDp = (((visibleEndUs - visibleStartUs) / 1_000_000f) * pxPerSec).dp.coerceAtLeast(12.dp)
                                     val visibleShape = if (isClippedAtWall) {
-                                        RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+                                        RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 8.dp, bottomEnd = 8.dp)
                                     } else {
-                                        RoundedCornerShape(10.dp)
+                                        RoundedCornerShape(8.dp)
                                     }
                                     val isAudio = layer.type == LayerType.AUDIO
                                     val isText = layer.type == LayerType.TEXT
@@ -609,7 +643,7 @@ fun TimelineBarSection(
                                                         val strokeW = (if (isSelected || isDraggingThis) 2.2.dp else 1.dp).toPx()
                                                         val halfS = strokeW / 2f
                                                         val borderColor = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f)
-                                                        val r = 10.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+                                                        val r = 8.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
                                                         val borderPath = Path().apply {
                                                             moveTo(0f, halfS)
                                                             lineTo(size.width - r, halfS)
@@ -756,7 +790,7 @@ fun TimelineBarSection(
                                                                         else -> {
                                                                             for (g in 1 until rowCount) {
                                                                                 val gapCenter = g * rowStepPx - trackSpacingPx / 2f
-                                                                                if (abs(centerY - gapCenter) <= trackSpacingPx * 0.85f) {
+                                                                                if (abs(centerY - gapCenter) <= trackSpacingPx * 1.15f) {
                                                                                     matchedGap = g
                                                                                     break
                                                                                 }
@@ -926,10 +960,10 @@ fun TimelineBarSection(
                                                         modifier = Modifier
                                                             .fillMaxSize()
                                                             .padding(
-                                                                start = if (widthDp >= 56.dp) 46.dp else 4.dp,
-                                                                end = if (widthDp >= 56.dp) 6.dp else 4.dp,
-                                                                top = 8.dp,
-                                                                bottom = 8.dp
+                                                                start = if (widthDp >= 44.dp) 36.dp else 4.dp,
+                                                                end = if (widthDp >= 44.dp) 6.dp else 4.dp,
+                                                                top = 5.dp,
+                                                                bottom = 5.dp
                                                             )
                                                     ) {
                                                         val barCount = (size.width / 3.5.dp.toPx()).toInt().coerceAtLeast(8)
@@ -984,21 +1018,21 @@ fun TimelineBarSection(
                                                 )
                                             }
 
-                                            // Main foreground row: Frosted 3D square icon badge + inline text (adapts cleanly when zoomed far out)
-                                            if (widthDp >= 44.dp) {
+                                            // Main foreground row: Compact frosted 3D square icon badge + inline text
+                                            if (widthDp >= 36.dp) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(
-                                                            start = 6.dp,
-                                                            end = if (isSelected && widthDp >= 96.dp) 44.dp else 6.dp
+                                                            start = 5.dp,
+                                                            end = if (isSelected && widthDp >= 88.dp) 42.dp else 5.dp
                                                         ),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                                 ) {
                                                     TimelineLayerIconBadge(type = layer.type)
 
-                                                    if (isText && widthDp >= 84.dp) {
+                                                    if (isText && widthDp >= 72.dp) {
                                                         val displayText = layer.textStyle?.text
                                                             ?.takeIf { it.isNotBlank() }
                                                             ?: layer.name
@@ -1007,7 +1041,7 @@ fun TimelineBarSection(
                                                             color = Color.White,
                                                             fontFamily = InterFont,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 15.sp,
+                                                            fontSize = 12.5.sp,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             style = TextStyle(
@@ -1019,13 +1053,13 @@ fun TimelineBarSection(
                                                             ),
                                                             modifier = Modifier.weight(1f, fill = false)
                                                         )
-                                                    } else if (isAudio && widthDp >= 84.dp) {
+                                                    } else if (isAudio && widthDp >= 72.dp) {
                                                         Text(
                                                             text = layer.name,
                                                             color = Color(0xFF101510),
                                                             fontFamily = InterFont,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 13.5.sp,
+                                                            fontSize = 12.sp,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.weight(1f, fill = false)
@@ -1226,8 +1260,8 @@ fun TimelineBarSection(
                                                         .padding(end = handleInnerHit)
                                                         .width(visualHandleW)
                                                         .fillMaxHeight()
-                                                        .shadow(4.dp, RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
-                                                        .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
+                                                        .shadow(4.dp, RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                                                        .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
                                                         .background(Color.White),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -1328,8 +1362,8 @@ fun TimelineBarSection(
                                                         .padding(start = handleInnerHit)
                                                         .width(visualHandleW)
                                                         .fillMaxHeight()
-                                                        .shadow(4.dp, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
-                                                        .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                                                        .shadow(4.dp, RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
+                                                        .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
                                                         .background(Color.White),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -1410,7 +1444,7 @@ fun TimelineBarSection(
                                     ) {
                                         val strokeW = 2.2.dp.toPx()
                                         val halfS = strokeW / 2f
-                                        val r = 10.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+                                        val r = 8.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
                                         val openRightPath = Path().apply {
                                             moveTo(size.width, halfS)
                                             lineTo(r, halfS)
@@ -1591,11 +1625,11 @@ private fun TimelineLayerIconBadge(
 
     Box(
         modifier = modifier
-            .size(36.dp)
-            .shadow(3.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(9.dp))
+            .size(26.dp)
+            .shadow(2.dp, RoundedCornerShape(7.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(7.dp))
             .background(badgeBrush)
-            .border(1.dp, borderBrush, RoundedCornerShape(9.dp)),
+            .border(1.dp, borderBrush, RoundedCornerShape(7.dp)),
         contentAlignment = Alignment.Center
     ) {
         when (type) {
@@ -1603,32 +1637,32 @@ private fun TimelineLayerIconBadge(
                 imageVector = Icons.Rounded.Videocam,
                 contentDescription = "Video layer",
                 tint = Color(0xFF141518),
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(16.dp)
             )
             LayerType.PHOTO, LayerType.PNG -> Icon(
                 imageVector = Icons.Outlined.Image,
                 contentDescription = "Image layer",
                 tint = Color(0xFF141518),
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(16.dp)
             )
             LayerType.TEXT -> Text(
                 text = "T",
                 color = Color(0xFF1A1812),
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 21.sp
+                fontSize = 15.sp
             )
             LayerType.AUDIO -> Icon(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = "Audio layer",
                 tint = Color(0xFF131914),
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(16.dp)
             )
             else -> Icon(
                 imageVector = Icons.Rounded.Videocam,
                 contentDescription = "Layer",
                 tint = Color(0xFF141518),
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
