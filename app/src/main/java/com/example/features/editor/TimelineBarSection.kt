@@ -105,6 +105,7 @@ import com.example.core.model.EditorProject
 import com.example.core.model.LayerType
 import com.example.core.model.formatShortTimeUs
 import com.example.core.service.TimelineTrackingService
+import com.example.features.editor.tools.KeyframeDiamondMarker
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -1453,38 +1454,15 @@ fun TimelineBarSection(
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     val markerScale = if (isDraggingThisKf) 1.12f else 1f
-                                                    Canvas(
+                                                    KeyframeDiamondMarker(
+                                                        isActive = isActiveAtPlayhead,
                                                         modifier = Modifier
                                                             .size(width = animW, height = animH)
                                                             .graphicsLayer {
                                                                 scaleX = markerScale
                                                                 scaleY = markerScale
                                                             }
-                                                    ) {
-                                                        val cx = size.width / 2f
-                                                        val cy = size.height / 2f
-                                                        val rx = size.width * 0.46f
-                                                        val ry = size.height * 0.48f
-                                                        val diamond = Path().apply {
-                                                            moveTo(cx, cy - ry)
-                                                            lineTo(cx + rx, cy)
-                                                            lineTo(cx, cy + ry)
-                                                            lineTo(cx - rx, cy)
-                                                            close()
-                                                        }
-                                                        drawPath(
-                                                            path = diamond,
-                                                            color = if (isActiveAtPlayhead) S5KeyframeRed else Color.White
-                                                        )
-                                                        drawPath(
-                                                            path = diamond,
-                                                            color = if (isActiveAtPlayhead) Color.White else Color(0xFF0A0C10),
-                                                            style = Stroke(
-                                                                width = (if (isActiveAtPlayhead) 1.7.dp else 1.5.dp).toPx(),
-                                                                join = if (isActiveAtPlayhead) StrokeJoin.Miter else StrokeJoin.Round
-                                                            )
-                                                        )
-                                                    }
+                                                    )
                                                 }
                                             }
                                         }
@@ -1705,7 +1683,8 @@ fun TimelineBarSection(
                         if (abs(activeTimestampUs - currentTimeUs) <= overlayTouchToleranceUs) {
                             val activeOffsetXDp = (((activeTimestampUs - currentTimeUs) / 1_000_000f) * pxPerSec).dp
                             val activeScale = if (isDraggingActive) 1.12f else 1f
-                            Canvas(
+                            KeyframeDiamondMarker(
+                                isActive = true,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .offset(x = activeOffsetXDp, y = rowY + (trackHeight - activeDiamondH) / 2f)
@@ -1714,25 +1693,7 @@ fun TimelineBarSection(
                                         scaleX = activeScale
                                         scaleY = activeScale
                                     }
-                            ) {
-                                val cx = size.width / 2f
-                                val cy = size.height / 2f
-                                val rx = size.width * TimelineTrackingService.KEYFRAME_DIAMOND_RX_FACTOR
-                                val ry = size.height * 0.48f
-                                val diamond = Path().apply {
-                                    moveTo(cx, cy - ry)
-                                    lineTo(cx + rx, cy)
-                                    lineTo(cx, cy + ry)
-                                    lineTo(cx - rx, cy)
-                                    close()
-                                }
-                                drawPath(path = diamond, color = S5KeyframeRed)
-                                drawPath(
-                                    path = diamond,
-                                    color = Color.White,
-                                    style = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Miter)
-                                )
-                            }
+                            )
                         }
                     }
                 }
