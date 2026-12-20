@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -23,20 +24,21 @@ val BebasNeueFont = FontFamily(Font(R.font.bebas_neue, FontWeight.Normal))
 val PermanentMarkerFont = FontFamily(Font(R.font.permanent_marker, FontWeight.Normal))
 val JetBrainsMonoFont = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
 
-// Strictly matched Dark Grey Gradient Theme (#2A2A2E to #1A1A1E) + Glossy Red accents (NO blue glow)
-val S5Red = Color(0xFFE51E2A)
-val S5RedBright = Color(0xFFFF424E)
-val S5RedDeep = Color(0xFF9C0E16)
-val S5Green = Color(0xFF22C55E)
-val S5Teal = Color(0xFF2E8B7A)
-val S5Purple = Color(0xFFB366E5)
-val S5TextYellowTop = Color(0xFFFDE03B)
-val S5TextYellowMid = Color(0xFFF2C212)
-val S5TextYellowBottom = Color(0xFFD69A04)
-val S5AudioGreenTop = Color(0xFF42C956)
-val S5AudioGreenMid = Color(0xFF2AA63E)
-val S5AudioGreenBottom = Color(0xFF1A822C)
-val S5AudioWaveGreen = Color(0xFF72FA85)
+// Minimal flat color palette copied from reference video (zero glossy gradients / zero neon clutter)
+val S5Red = Color(0xFFFFFFFF)        // Primary crisp white action accent (kept symbol name for compatibility)
+val S5RedBright = Color(0xFFFFFFFF)
+val S5RedDeep = Color(0xFFCCCCCC)
+val S5Green = Color(0xFFF5C400)      // Selection / active yellow accent from reference video
+val S5Teal = Color(0xFFAAAAAA)
+val S5Purple = Color(0xFF8E24AA)     // Text clip flat violet
+val S5TextYellowTop = Color(0xFF8E24AA)
+val S5TextYellowMid = Color(0xFF8E24AA)
+val S5TextYellowBottom = Color(0xFF8E24AA)
+val S5AudioGreenTop = Color(0xFFD4159A)     // Audio clip flat magenta-pink from reference video
+val S5AudioGreenMid = Color(0xFFD4159A)
+val S5AudioGreenBottom = Color(0xFFD4159A)
+val S5AudioWaveGreen = Color(0xFF7A0D5A)    // Audio waveform dark magenta from reference video
+val S5SelectionYellow = Color(0xFFF5C400)   // Selected clip border & trim handles
 
 data class S5Palette(
     val isDark: Boolean,
@@ -59,66 +61,67 @@ data class S5Palette(
     val redShadow: Color = S5RedDeep,
     val greenAccent: Color = S5Green
 ) {
+    // Solid flat fills (no gradient shader passes -> smooth 60fps UI)
     val backgroundBrush: Brush
-        get() = Brush.verticalGradient(listOf(bgTop, bgBottom))
+        get() = SolidColor(bgTop)
 
     val redGlossyBrush: Brush
-        get() = Brush.verticalGradient(listOf(redHighlight, redPrimary, redShadow))
+        get() = SolidColor(redPrimary)
 
     val clipBlockBrush: Brush
-        get() = Brush.verticalGradient(listOf(clipBlockTop, clipBlockBottom))
+        get() = SolidColor(clipBlockTop)
 }
 
 val DarkS5Palette = S5Palette(
     isDark = true,
-    bgTop = Color(0xFF1A1C20),
-    bgBottom = Color(0xFF111216),
-    barSurface = Color(0xFF1B1D22),
-    cardSurface = Color(0xFF23262C),
-    cardElevated = Color(0xFF2C3038),
-    borderSubtle = Color(0xFF383C46),
-    canvasBackdrop = Color(0xFF131418),
-    canvasCheckerDark = Color(0xFF000000),
-    canvasCheckerLight = Color(0xFF3A3C44),
-    textPrimary = Color(0xFFF5F5F7),
-    textSecondary = Color(0xFFC0C0C8),
-    textMuted = Color(0xFF7E828E),
-    clipBlockTop = Color(0xFFC7C9CE),
-    clipBlockBottom = Color(0xFF93969E)
+    bgTop = Color(0xFF000000),
+    bgBottom = Color(0xFF000000),
+    barSurface = Color(0xFF0F0F0F),
+    cardSurface = Color(0xFF1C1C1C),
+    cardElevated = Color(0xFF272727),
+    borderSubtle = Color(0xFF2C2C2C),
+    canvasBackdrop = Color(0xFF000000),
+    canvasCheckerDark = Color(0xFF0A0A0A),
+    canvasCheckerLight = Color(0xFF1E1E1E),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFFAAAAAA),
+    textMuted = Color(0xFF717171),
+    clipBlockTop = Color(0xFF272727),
+    clipBlockBottom = Color(0xFF272727)
 )
 
 val LightS5Palette = S5Palette(
     isDark = false,
-    bgTop = Color(0xFFF2F2F5),
-    bgBottom = Color(0xFFE2E3E8),
-    barSurface = Color(0xFFECECF0),
-    cardSurface = Color(0xFFFFFFFF),
-    cardElevated = Color(0xFFF7F7FA),
-    borderSubtle = Color(0xFFD0D2DA),
-    canvasBackdrop = Color(0xFFECECF0),
-    canvasCheckerDark = Color(0xFF141418),
-    canvasCheckerLight = Color(0xFF3A3C44),
-    textPrimary = Color(0xFF1A1A1E),
-    textSecondary = Color(0xFF4B4B55),
-    textMuted = Color(0xFF72727E),
-    clipBlockTop = Color(0xFFD5D7DC),
-    clipBlockBottom = Color(0xFFB4B7C0)
+    bgTop = Color(0xFFF2F2F2),
+    bgBottom = Color(0xFFF2F2F2),
+    barSurface = Color(0xFFFFFFFF),
+    cardSurface = Color(0xFFEAEAEA),
+    cardElevated = Color(0xFFF7F7F7),
+    borderSubtle = Color(0xFFD0D0D0),
+    canvasBackdrop = Color(0xFFE5E5E5),
+    canvasCheckerDark = Color(0xFF141414),
+    canvasCheckerLight = Color(0xFF2E2E2E),
+    textPrimary = Color(0xFF0F0F0F),
+    textSecondary = Color(0xFF555555),
+    textMuted = Color(0xFF7A7A7A),
+    clipBlockTop = Color(0xFFD5D5D5),
+    clipBlockBottom = Color(0xFFD5D5D5)
 )
 
 val LocalS5Palette = staticCompositionLocalOf { DarkS5Palette }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = S5Red,
-    onPrimary = Color.White,
-    secondary = S5Green,
-    onSecondary = Color.White,
-    background = Color(0xFF1A1A1E),
-    onBackground = Color(0xFFF5F5F7),
-    surface = Color(0xFF2A2A2E),
-    onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF35353C),
-    onSurfaceVariant = Color(0xFFC0C0C8),
-    outline = Color(0xFF45454E)
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF0F0F0F),
+    secondary = S5SelectionYellow,
+    onSecondary = Color(0xFF0F0F0F),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF0F0F0F),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF1C1C1C),
+    onSurfaceVariant = Color(0xFFAAAAAA),
+    outline = Color(0xFF2C2C2C)
 )
 
 private val LightColorScheme = lightColorScheme(

@@ -546,7 +546,7 @@ fun EditorScreen(
                                                 .testTag("control_keyframe_button")
                                         ) {
                                             KeyframePlusGlyph(
-                                                color = if (state.activeKeyframeId != null) S5Red else Color.White,
+                                                color = if (state.activeKeyframeId != null) Color(0xFFF5C400) else Color.White,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
@@ -587,6 +587,7 @@ fun EditorScreen(
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                                     onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
                                     onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
+                                    onToggleRowMuted = { viewModel.toggleTrackRowMuted(it) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
@@ -597,20 +598,20 @@ fun EditorScreen(
                 }
             }
 
-            // BAR 6 — FLOATING BOTTOM TOOLBAR (semi-translucent dark frosted overlay so timeline & white playhead show underneath)
+            // BAR 6 — FLOATING BOTTOM TOOLBAR (flat matte #0F0F0F matching reference video, white playhead runs behind)
             if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .zIndex(12f)
-                        .background(Color(0xFF14161A).copy(alpha = 0.88f))
+                        .background(Color(0xFF0F0F0F).copy(alpha = 0.94f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.10f))
+                            .background(Color(0xFF262626))
                     )
                     Row(
                         modifier = Modifier
@@ -1266,12 +1267,17 @@ private fun ExportPopupOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) S5Red else palette.cardElevated)
+                            .background(if (sel) Color(0xFFF5C400) else palette.cardElevated)
                             .clickable { exportMode = mode }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(mode, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            mode,
+                            color = if (sel) Color(0xFF0F0F0F) else palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

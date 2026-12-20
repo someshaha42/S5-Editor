@@ -132,56 +132,46 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .shadow(6.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(listOf(Color.White, Color(0xFFBFC2CA)))
-                            ),
+                            .background(palette.cardElevated),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
                             contentDescription = stringResource(R.string.cd_settings),
-                            tint = Color(0xFF232429),
-                            modifier = Modifier.size(22.dp)
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            // Hero Glossy Red 3D "+ Create New" card matching IMG-20261219-WA0297.jpg
+            // Flat high-contrast "+ Create New" card (zero shadow, zero gradient)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .height(112.dp)
-                    .shadow(14.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = S5Red)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.redGlossyBrush)
-                    .border(
-                        width = 1.5.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)
-                        ),
-                        shape = RoundedCornerShape(18.dp)
-                    )
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (palette.isDark) Color.White else Color(0xFF0F0F0F))
                     .clickable(onClick = onCreateProject)
                     .testTag("home_create_new_card"),
                 contentAlignment = Alignment.Center
             ) {
+                val ctaFg = if (palette.isDark) Color(0xFF0F0F0F) else Color.White
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.create_new),
-                        tint = Color.White,
-                        modifier = Modifier.size(46.dp)
+                        tint = ctaFg,
+                        modifier = Modifier.size(44.dp)
                     )
                     Text(
                         text = stringResource(R.string.create_new),
-                        color = Color.White,
+                        color = ctaFg,
                         fontFamily = InterFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
+                        fontSize = 17.sp
                     )
                 }
             }
@@ -351,12 +341,11 @@ private fun ProjectCardItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(4.dp, RoundedCornerShape(14.dp))
             .clip(RoundedCornerShape(14.dp))
             .background(palette.cardSurface)
             .border(
                 width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) S5Red else palette.borderSubtle.copy(alpha = 0.45f),
+                color = if (isSelected) Color(0xFFF5C400) else palette.borderSubtle,
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)

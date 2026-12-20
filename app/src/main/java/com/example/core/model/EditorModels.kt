@@ -328,6 +328,7 @@ data class AudioFxChain(
 @Serializable
 data class AudioSettings(
     val volume: Float = 1.0f,
+    val isMuted: Boolean = false,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
     val keepPitch: Boolean = true,

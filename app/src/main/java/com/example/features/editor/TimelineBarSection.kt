@@ -36,10 +36,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -110,11 +111,7 @@ import com.example.ui.theme.S5AudioGreenMid
 import com.example.ui.theme.S5AudioGreenTop
 import com.example.ui.theme.S5AudioWaveGreen
 import com.example.ui.theme.S5Red
-import com.example.ui.theme.S5RedBright
-import com.example.ui.theme.S5RedDeep
-import com.example.ui.theme.S5TextYellowBottom
-import com.example.ui.theme.S5TextYellowMid
-import com.example.ui.theme.S5TextYellowTop
+import com.example.ui.theme.S5SelectionYellow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -155,6 +152,7 @@ fun TimelineBarSection(
     onThumbnailClick: () -> Unit,
     onToggleRowHidden: (Int) -> Unit = {},
     onToggleRowLocked: (Int) -> Unit = {},
+    onToggleRowMuted: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -329,19 +327,12 @@ fun TimelineBarSection(
                     modifier = Modifier.fillMaxHeight(),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Start padding ensures 00:00 aligns dead-center under the fixed red playhead.
-                    // Recessed darker Thumbnail guard zone + crisp 3D vertical step wall right at x = 0 (00:00).
+                    // Flat guard zone left of 00:00 (zero gradient / zero shadow for smooth 60fps scrolling)
                     Box(
                         modifier = Modifier
                             .width(halfViewport)
                             .fillMaxHeight()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to Color.Black.copy(alpha = 0.24f),
-                                    0.88f to Color.Black.copy(alpha = 0.22f),
-                                    1f to Color.Black.copy(alpha = 0.36f)
-                                )
-                            )
+                            .background(if (palette.isDark) Color(0xFF0F0F0F) else palette.barSurface)
                     ) {
                         // Thumbnail Anchor Card sits neatly just to the left of the 00:00 wall
                         Box(
@@ -354,27 +345,12 @@ fun TimelineBarSection(
                                 Box(
                                     modifier = Modifier
                                         .size(thumbnailSize)
-                                        .shadow(
-                                            elevation = 10.dp,
-                                            shape = RoundedCornerShape(14.dp),
-                                            ambientColor = Color.Black,
-                                            spotColor = Color.Black
-                                        )
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color(0xFF1B1B1F), Color(0xFF0E0E11))
-                                            )
-                                        )
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (palette.isDark) Color(0xFF1C1C1C) else palette.cardSurface)
                                         .border(
-                                            width = 1.2.dp,
-                                            brush = Brush.verticalGradient(
-                                                listOf(
-                                                    Color.White.copy(alpha = 0.22f),
-                                                    Color.White.copy(alpha = 0.08f)
-                                                )
-                                            ),
-                                            shape = RoundedCornerShape(14.dp)
+                                            width = 1.dp,
+                                            color = palette.borderSubtle,
+                                            shape = RoundedCornerShape(10.dp)
                                         )
                                         .clickable(onClick = onThumbnailClick)
                                         .testTag("timeline_thumbnail_anchor"),
@@ -383,8 +359,8 @@ fun TimelineBarSection(
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = stringResource(R.string.thumbnail_label),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(26.dp)
+                                        tint = palette.textPrimary,
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 Spacer(Modifier.height(6.dp))
@@ -393,34 +369,18 @@ fun TimelineBarSection(
                                     color = palette.textSecondary,
                                     fontFamily = InterFont,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp
+                                    fontSize = 11.5.sp
                                 )
                             }
                         }
 
-                        // Soft vertical step drop-shadow fading into Thumbnail zone right at 00:00 wall
+                        // Crisp 1dp vertical hairline separating guard zone (x < 0) from timeline (x >= 0)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .width(14.dp)
+                                .width(1.dp)
                                 .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.44f)
-                                        )
-                                    )
-                                )
-                        )
-
-                        // Crisp 3D vertical wall edge highlight separating guard zone (x < 0) from timeline (x >= 0)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .width(1.5.dp)
-                                .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.22f))
+                                .background(palette.borderSubtle)
                         )
                     }
 
@@ -524,34 +484,25 @@ fun TimelineBarSection(
                                     )
                                 }
                             } else {
-                                // Recessed 3D dark track grooves ONLY for occupied rows, aligned FLUSH with
-                                // each clip's top and bottom edges and spanning seamlessly past the right edge.
-                                // Empty space below the last occupied row remains completely plain.
-                                val grooveBrush = if (palette.isDark) {
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.72f),
-                                        0.08f to Color.Black.copy(alpha = 0.46f),
-                                        0.50f to Color.Black.copy(alpha = 0.38f),
-                                        0.92f to Color.Black.copy(alpha = 0.46f),
-                                        1.00f to Color.Black.copy(alpha = 0.72f)
-                                    )
-                                } else {
-                                    Brush.verticalGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.18f),
-                                        0.10f to Color.Black.copy(alpha = 0.10f),
-                                        0.50f to Color.Black.copy(alpha = 0.08f),
-                                        0.90f to Color.Black.copy(alpha = 0.10f),
-                                        1.00f to Color.Black.copy(alpha = 0.18f)
-                                    )
-                                }
+                                // Flat dark track bands (zero gradients, zero shadows) matching reference video
+                                val grooveColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
+                                val dividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
                                 trackRows.indices.forEach { rIdx ->
                                     Box(
                                         modifier = Modifier
                                             .offset(y = rowStepDp * rIdx)
                                             .fillMaxWidth()
                                             .height(trackHeight)
-                                            .background(grooveBrush)
-                                    )
+                                            .background(grooveColor)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(dividerColor)
+                                        )
+                                    }
                                 }
 
                                 // Clean horizontal insertion line shown ONLY inside a gap between rows (or above top / below bottom)
@@ -568,9 +519,8 @@ fun TimelineBarSection(
                                             .fillMaxWidth()
                                             .height(3.dp)
                                             .zIndex(12f)
-                                            .shadow(4.dp, RoundedCornerShape(2.dp), ambientColor = Color.White, spotColor = S5Red)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color.White)
+                                            .background(S5SelectionYellow)
                                     )
                                 }
 
@@ -583,13 +533,12 @@ fun TimelineBarSection(
                                     Box(
                                         modifier = Modifier
                                             .offset(
-                                                x = markerX - 1.75.dp,
+                                                x = markerX - 1.5.dp,
                                                 y = (rowStepDp * vMarkerRow) - 4.dp
                                             )
-                                            .width(3.5.dp)
+                                            .width(3.dp)
                                             .height(trackHeight + 8.dp)
                                             .zIndex(12f)
-                                            .shadow(6.dp, RoundedCornerShape(2.dp), ambientColor = Color.White, spotColor = Color.Black)
                                             .clip(RoundedCornerShape(2.dp))
                                             .background(Color.White)
                                     )
@@ -608,17 +557,19 @@ fun TimelineBarSection(
                                         animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
                                         label = "timeline_row_y"
                                     )
-                                    // Existing layers stay 100% crisp (no dimming or ghost box overlays)
+                                    // Dim hidden or muted clips cleanly with zero extra shadows
+                                    val targetClipAlpha = when {
+                                        layer.isHidden -> 0.30f
+                                        layer.type == LayerType.AUDIO && layer.audio.isMuted -> 0.42f
+                                        isDraggingThis -> 0.85f
+                                        else -> 1f
+                                    }
                                     val animatedAlpha by animateFloatAsState(
-                                        targetValue = if (isDraggingThis) 0.85f else 1f,
+                                        targetValue = targetClipAlpha,
                                         animationSpec = tween(durationMillis = 120),
                                         label = "timeline_layer_alpha"
                                     )
-                                    val animatedScale by animateFloatAsState(
-                                        targetValue = if (isDraggingThis) 1.02f else 1f,
-                                        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
-                                        label = "timeline_layer_scale"
-                                    )
+                                    val animatedScale = if (isDraggingThis) 1.02f else 1f
 
                                     val effectiveStartUs = when {
                                         isDraggingThis -> dragCurrentStartUs ?: layer.startTimeUs
@@ -661,14 +612,10 @@ fun TimelineBarSection(
                                         else -> handleVisualW
                                     }
 
-                                    val barBackground = when {
-                                        isAudio -> Brush.verticalGradient(
-                                            listOf(S5AudioGreenTop, S5AudioGreenMid, S5AudioGreenBottom)
-                                        )
-                                        isText -> Brush.verticalGradient(
-                                            listOf(S5TextYellowTop, S5TextYellowMid, S5TextYellowBottom)
-                                        )
-                                        else -> palette.clipBlockBrush
+                                    val barBackgroundColor = when {
+                                        isAudio -> Color(0xFFD4159A)
+                                        isText -> Color(0xFF8E24AA)
+                                        else -> Color(0xFF272727)
                                     }
 
                                     Box(
@@ -700,20 +647,14 @@ fun TimelineBarSection(
                                                     alpha = animatedAlpha
                                                 }
                                                 .onGloballyPositioned { layerCoords = it }
-                                                .shadow(
-                                                    elevation = if (isDraggingThis) 16.dp else if (isSelected) 9.dp else 7.dp,
-                                                    shape = visibleShape,
-                                                    ambientColor = Color.Black,
-                                                    spotColor = Color.Black
-                                                )
                                                 .clip(visibleShape)
                                                 .drawWithContent {
                                                     drawContent()
-                                                    // Draw selection border strictly INSIDE the clip cutout bounds
+                                                    // Flat crisp yellow selection border strictly INSIDE clip bounds (exact video style)
                                                     if (isSelected || isDraggingThis) {
-                                                        val strokeW = 2.2.dp.toPx()
+                                                        val strokeW = 2.4.dp.toPx()
                                                         val halfS = strokeW / 2f
-                                                        val r = 8.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
+                                                        val r = 6.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
                                                         if (isClippedAtWall) {
                                                             val borderPath = Path().apply {
                                                                 moveTo(0f, halfS)
@@ -725,13 +666,13 @@ fun TimelineBarSection(
                                                             }
                                                             drawPath(
                                                                 path = borderPath,
-                                                                color = S5Red,
+                                                                color = S5SelectionYellow,
                                                                 style = Stroke(width = strokeW)
                                                             )
                                                         } else {
                                                             val innerR = (r - halfS).coerceAtLeast(1f)
                                                             drawRoundRect(
-                                                                color = S5Red,
+                                                                color = S5SelectionYellow,
                                                                 topLeft = Offset(halfS, halfS),
                                                                 size = Size(
                                                                     width = (size.width - strokeW).coerceAtLeast(0f),
@@ -1040,33 +981,28 @@ fun TimelineBarSection(
                                                     .offset(x = if (isClippedAtWall) startDp else 0.dp)
                                                     .width(widthDp)
                                                     .fillMaxHeight()
-                                                    .background(barBackground)
+                                                    .background(barBackgroundColor)
                                             ) {
-                                            // Track Background Content
+                                            // Flat native content matching reference video (ZERO icon badges inside clips!)
                                             when {
                                                 isAudio -> {
-                                                    // Translucent bright lime waveform rendered behind dark filename
+                                                    // Direct magenta audio waveform spanning full clip width
                                                     Canvas(
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .padding(
-                                                                start = if (widthDp >= 44.dp) 36.dp else 4.dp,
-                                                                end = if (widthDp >= 44.dp) 6.dp else 4.dp,
-                                                                top = 5.dp,
-                                                                bottom = 5.dp
-                                                            )
+                                                            .padding(vertical = 3.dp)
                                                     ) {
-                                                        val barCount = (size.width / 3.5.dp.toPx()).toInt().coerceAtLeast(8)
+                                                        val barCount = (size.width / 3.2.dp.toPx()).toInt().coerceAtLeast(8)
                                                         val step = size.width / barCount
                                                         val mid = size.height / 2f
                                                         for (i in 0 until barCount) {
-                                                            val envelope = 0.25f + 0.72f * abs(
+                                                            val envelope = 0.22f + 0.74f * abs(
                                                                 sin(i * 0.34f + layer.id.hashCode() * 0.01f)
                                                             ) * (0.65f + 0.35f * abs(sin(i * 0.87f)))
                                                             val half = mid * envelope
                                                             val x = i * step + step * 0.5f
                                                             drawLine(
-                                                                color = S5AudioWaveGreen.copy(alpha = 0.44f),
+                                                                color = S5AudioWaveGreen,
                                                                 start = Offset(x, mid - half),
                                                                 end = Offset(x, mid + half),
                                                                 strokeWidth = 2.dp.toPx(),
@@ -1074,8 +1010,25 @@ fun TimelineBarSection(
                                                             )
                                                         }
                                                     }
+                                                    if (widthDp >= 52.dp) {
+                                                        val contentStartPad = if (showLeftTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
+                                                        val contentEndPad = if (showRightTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
+                                                        Text(
+                                                            text = layer.name,
+                                                            color = Color.White,
+                                                            fontFamily = InterFont,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier
+                                                                .align(Alignment.CenterStart)
+                                                                .padding(start = contentStartPad, end = contentEndPad)
+                                                        )
+                                                    }
                                                 }
                                                 isVideo -> {
+                                                    // Direct full-bleed video thumbnail filmstrip (NO video icon)
                                                     TimelineVideoFilmstrip(
                                                         layer = layer,
                                                         widthDp = widthDp,
@@ -1083,85 +1036,31 @@ fun TimelineBarSection(
                                                     )
                                                 }
                                                 isImage -> {
+                                                    // Direct full-bleed image strip (NO photo icon)
                                                     TimelinePanoramicImageStrip(
                                                         layer = layer,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                 }
-                                            }
-
-                                            // Subtle glossy top sheen on colored Text / Audio bars
-                                            if (isText || isAudio) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(trackHeight * 0.45f)
-                                                        .align(Alignment.TopCenter)
-                                                        .background(
-                                                            Brush.verticalGradient(
-                                                                listOf(
-                                                                    Color.White.copy(alpha = 0.22f),
-                                                                    Color.Transparent
-                                                                )
-                                                            )
-                                                        )
-                                                )
-                                            }
-
-                                            // Main foreground row: Compact frosted 3D square icon badge + inline text
-                                            if (widthDp >= 36.dp && (!showLeftTrimHandle || visibleWidthDp >= 52.dp)) {
-                                                val contentStartPad = if (showLeftTrimHandle) handleInset + handleVisualW + 4.dp else 5.dp
-                                                val contentEndPad = when {
-                                                    showRightTrimHandle && widthDp >= 110.dp -> handleInset + handleVisualW + 40.dp
-                                                    showRightTrimHandle -> handleInset + handleVisualW + 4.dp
-                                                    isSelected && widthDp >= 88.dp -> 42.dp
-                                                    else -> 5.dp
-                                                }
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .padding(
-                                                            start = contentStartPad,
-                                                            end = contentEndPad
-                                                        ),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                                ) {
-                                                    TimelineLayerIconBadge(type = layer.type)
-
-                                                    if (isText && widthDp >= 72.dp) {
-                                                        val displayText = layer.textStyle?.text
-                                                            ?.takeIf { it.isNotBlank() }
-                                                            ?: layer.name
-                                                        Text(
-                                                            text = displayText,
-                                                            color = Color.White,
-                                                            fontFamily = InterFont,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 12.5.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            style = TextStyle(
-                                                                shadow = Shadow(
-                                                                    color = Color.Black.copy(alpha = 0.30f),
-                                                                    offset = Offset(0f, 1.5f),
-                                                                    blurRadius = 3f
-                                                                )
-                                                            ),
-                                                            modifier = Modifier.weight(1f, fill = false)
-                                                        )
-                                                    } else if (isAudio && widthDp >= 72.dp) {
-                                                        Text(
-                                                            text = layer.name,
-                                                            color = Color(0xFF101510),
-                                                            fontFamily = InterFont,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 12.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f, fill = false)
-                                                        )
-                                                    }
+                                                isText -> {
+                                                    // Direct text preview inside flat violet bar (NO text icon)
+                                                    val displayText = layer.textStyle?.text
+                                                        ?.takeIf { it.isNotBlank() }
+                                                        ?: layer.name
+                                                    val contentStartPad = if (showLeftTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
+                                                    val contentEndPad = if (showRightTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
+                                                    Text(
+                                                        text = displayText,
+                                                        color = Color.White,
+                                                        fontFamily = InterFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier
+                                                            .align(Alignment.CenterStart)
+                                                            .padding(start = contentStartPad, end = contentEndPad)
+                                                    )
                                                 }
                                             }
 
@@ -1352,14 +1251,14 @@ fun TimelineBarSection(
                                                                 .padding(start = handleInset, top = handleInset, bottom = handleInset)
                                                                 .width(handleVisualW)
                                                                 .fillMaxHeight()
-                                                                .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
-                                                                .background(Color.White),
+                                                                .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                                                                .background(S5SelectionYellow),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                                                 contentDescription = "Trim start",
-                                                                tint = Color(0xFF1A1A1E),
+                                                                tint = Color(0xFF0F0F0F),
                                                                 modifier = Modifier.size(chevronSize)
                                                             )
                                                         }
@@ -1454,14 +1353,14 @@ fun TimelineBarSection(
                                                                 .padding(end = handleInset, top = handleInset, bottom = handleInset)
                                                                 .width(handleVisualW)
                                                                 .fillMaxHeight()
-                                                                .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
-                                                                .background(Color.White),
+                                                                .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                                                                .background(S5SelectionYellow),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             Icon(
                                                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                                 contentDescription = "Trim end",
-                                                                tint = Color(0xFF1A1A1E),
+                                                                tint = Color(0xFF0F0F0F),
                                                                 modifier = Modifier.size(chevronSize)
                                                             )
                                                         }
@@ -1559,25 +1458,30 @@ fun TimelineBarSection(
             }
         }
 
-        // LEFT STICKY EYE + LOCK TRACK CONTROL RAIL (aligned row-by-row with occupied track rows)
+        // LEFT STICKY TRACK CONTROL RAIL (exact reference video rules):
+        // - AUDIO row: ONLY Volume/Mute speaker icon (no Hide/Eye icon!)
+        // - VIDEO row: BOTH Hide/Eye AND Volume/Mute speaker icons
+        // - PHOTO / PNG / TEXT / VECTOR row: Hide/Eye icon
         val railScrollOffsetDp = with(density) { vScroll.value.toDp() }
-        val railWidth = 58.dp
-        val railGrooveColor = if (palette.isDark) Color(0xFF1E2128) else Color(0xFFE7EAF0)
+        val railWidth = 64.dp
+        val railBgColor = if (palette.isDark) Color(0xFF0F0F0F) else palette.barSurface
+        val railRowColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
+        val railDividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .width(railWidth)
                 .fillMaxHeight()
                 .zIndex(20f)
-                .background(if (palette.isDark) Color(0xFF16181D) else palette.barSurface)
+                .background(railBgColor)
         ) {
-            // Subtle vertical hairline separating rail from Thumbnail / timeline
+            // Crisp flat hairline separating rail from Thumbnail / timeline
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .width(1.dp)
                     .fillMaxHeight()
-                    .background(Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.08f))
+                    .background(railDividerColor)
             )
 
             Box(
@@ -1588,54 +1492,71 @@ fun TimelineBarSection(
             ) {
                 trackRows.forEachIndexed { rowIndex, rowClips ->
                     val trackIdx = rowClips.firstOrNull()?.trackIndex ?: return@forEachIndexed
+                    val isAudioOnlyRow = rowClips.all { it.type == LayerType.AUDIO }
+                    val hasVideoRow = rowClips.any { it.type == LayerType.VIDEO }
                     val isRowHidden = rowClips.all { it.isHidden }
-                    val isRowLocked = rowClips.all { it.isLocked }
+                    val isRowMuted = rowClips.all { it.audio.isMuted }
                     val rowY = tracksInnerTopPad + (rowStepDp * rowIndex) - railScrollOffsetDp
-                    Row(
+                    Box(
                         modifier = Modifier
                             .offset(y = rowY)
                             .fillMaxWidth()
                             .height(trackHeight)
-                            .background(railGrooveColor.copy(alpha = 0.78f)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                            .background(railRowColor)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable {
-                                    latestOnPausePlayback()
-                                    onToggleRowHidden(trackIdx)
-                                }
-                                .testTag("track_rail_eye_$trackIdx"),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
-                                tint = if (isRowHidden) S5Red else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(17.dp)
-                            )
+                            if (!isAudioOnlyRow) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable {
+                                            latestOnPausePlayback()
+                                            onToggleRowHidden(trackIdx)
+                                        }
+                                        .testTag("track_rail_eye_$trackIdx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
+                                        tint = if (isRowHidden) Color(0xFF717171) else palette.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (isAudioOnlyRow || hasVideoRow) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable {
+                                            latestOnPausePlayback()
+                                            onToggleRowMuted(trackIdx)
+                                        }
+                                        .testTag("track_rail_mute_$trackIdx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isRowMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = if (isRowMuted) "Unmute track row" else "Mute track row",
+                                        tint = if (isRowMuted) Color(0xFF717171) else palette.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable {
-                                    latestOnPausePlayback()
-                                    onToggleRowLocked(trackIdx)
-                                }
-                                .testTag("track_rail_lock_$trackIdx"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isRowLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                contentDescription = if (isRowLocked) "Unlock track row" else "Lock track row",
-                                tint = if (isRowLocked) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.90f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(railDividerColor)
+                        )
                     }
                 }
             }

@@ -222,10 +222,9 @@ fun CanvasPreviewSection(
             // Aspect-ratio locked preview frame (fixed, un-transformed Canvas coordinate root)
             Box(
                 modifier = canvasModifier
-                    .shadow(10.dp, RoundedCornerShape(4.dp))
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (isTransparentExportPreview) Color.Transparent else palette.canvasCheckerDark)
-                    .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(4.dp))
                     .onSizeChanged { canvasIntSize = it }
                     .testTag("canvas_preview_frame"),
                 contentAlignment = Alignment.Center

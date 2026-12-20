@@ -523,11 +523,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleTrackRowHidden(trackIndex: Int) {
+        var shouldClearSelection = false
+        val currentSelectedId = _uiState.value.selectedLayerId
         updateActiveProject(pushUndo = true) { p ->
             val rowLayers = p.layers.filter { it.trackIndex == trackIndex }
             if (rowLayers.isEmpty()) return@updateActiveProject p
             val nextHidden = !rowLayers.all { it.isHidden }
+            if (nextHidden && rowLayers.any { it.id == currentSelectedId }) {
+                shouldClearSelection = true
+            }
             p.copy(layers = p.layers.map { if (it.trackIndex == trackIndex) it.copy(isHidden = nextHidden) else it })
+        }
+        if (shouldClearSelection) {
+            _uiState.update { it.copy(selectedLayerId = null) }
         }
     }
 
@@ -537,6 +545,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (rowLayers.isEmpty()) return@updateActiveProject p
             val nextLocked = !rowLayers.all { it.isLocked }
             p.copy(layers = p.layers.map { if (it.trackIndex == trackIndex) it.copy(isLocked = nextLocked) else it })
+        }
+    }
+
+    fun toggleTrackRowMuted(trackIndex: Int) {
+        updateActiveProject(pushUndo = true) { p ->
+            val rowLayers = p.layers.filter { it.trackIndex == trackIndex }
+            if (rowLayers.isEmpty()) return@updateActiveProject p
+            val nextMuted = !rowLayers.all { it.audio.isMuted }
+            p.copy(
+                layers = p.layers.map {
+                    if (it.trackIndex == trackIndex) it.copy(audio = it.audio.copy(isMuted = nextMuted)) else it
+                }
+            )
         }
     }
 

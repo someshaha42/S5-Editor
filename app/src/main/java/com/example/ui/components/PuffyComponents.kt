@@ -57,7 +57,7 @@ import com.example.ui.theme.S5RedDeep
 import kotlin.math.roundToInt
 
 /**
- * Glossy Red 3D pill button matching Top Bar "1080p Export" and Home "Create New Project".
+ * Flat crisp pill button (zero shadow, zero gradient) matching reference video top CTA ("Next >" / "Export").
  */
 @Composable
 fun GlossyRedPillButton(
@@ -69,20 +69,14 @@ fun GlossyRedPillButton(
     fontSize: Float = 13f
 ) {
     val palette = LocalS5Palette.current
+    val bgColor = if (palette.isDark) Color.White else Color(0xFF0F0F0F)
+    val fgColor = if (palette.isDark) Color(0xFF0F0F0F) else Color.White
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(height)
-            .shadow(6.dp, RoundedCornerShape(height / 2), ambientColor = Color.Black, spotColor = S5Red)
             .clip(RoundedCornerShape(height / 2))
-            .background(palette.redGlossyBrush)
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)
-                ),
-                shape = RoundedCornerShape(height / 2)
-            )
+            .background(bgColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
@@ -95,13 +89,13 @@ fun GlossyRedPillButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = fgColor,
                     modifier = Modifier.size(16.dp)
                 )
             }
             Text(
                 text = text,
-                color = Color.White,
+                color = fgColor,
                 fontFamily = InterFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = fontSize.sp,
@@ -112,8 +106,7 @@ fun GlossyRedPillButton(
 }
 
 /**
- * Puffy 3D embossed icon for Bottom Toolbar and Control Bar.
- * Sits cleanly above a flat dark surface — no blue glow.
+ * Lightweight flat icon badge for Bottom Toolbar (no shadow, no gradient overdraw).
  */
 @Composable
 fun PuffyIconBadge(
@@ -124,41 +117,25 @@ fun PuffyIconBadge(
     iconSize: Dp = 22.dp,
     isActive: Boolean = false
 ) {
-    val topColor = if (isActive) Color(0xFFFFFFFF) else Color(0xFFF6F7FA)
-    val midColor = if (isActive) Color(0xFFE0E3EA) else Color(0xFFD2D5DC)
-    val bottomColor = if (isActive) Color(0xFFC2C6D0) else Color(0xFFA2A6B0)
-    val corner = RoundedCornerShape((size.value * 0.28f).dp)
+    val palette = LocalS5Palette.current
     Box(
         modifier = modifier
             .size(size)
-            .shadow(
-                elevation = if (isActive) 8.dp else 5.dp,
-                shape = corner,
-                ambientColor = Color.Black,
-                spotColor = Color.Black
-            )
-            .clip(corner)
-            .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor)))
-            .border(
-                width = 1.2.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.25f))
-                ),
-                shape = corner
-            ),
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isActive) Color(0xFF272727) else Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isActive) S5Red else Color(0xFF1D1E22),
+            tint = if (isActive) Color(0xFFF5C400) else palette.textPrimary,
             modifier = Modifier.size(iconSize)
         )
     }
 }
 
 /**
- * Glossy 3D circular play/pause button matching Control Bar center hero control.
+ * Clean flat circular play/pause button (no shadow, no gradient).
  */
 @Composable
 fun PuffyPlayButton(
@@ -169,39 +146,27 @@ fun PuffyPlayButton(
 ) {
     Box(
         modifier = modifier
-            .size(52.dp)
-            .shadow(10.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFFFFFFFF), Color(0xFFD7DAE2), Color(0xFF9498A3))
-                )
-            )
-            .border(
-                width = 1.4.dp,
-                brush = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.25f))
-                ),
-                shape = CircleShape
-            )
+            .background(Color.White)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color(0xFF141518),
-            modifier = Modifier.size(30.dp)
+            tint = Color(0xFF0F0F0F),
+            modifier = Modifier.size(28.dp)
         )
     }
 }
 
 /**
- * Sleek red dashed Canvas-to-Timeline seam bar matching the redesigned editor layout:
- * - Left: Direct vertical drag splitter handle (⌃/⌄) — tap alone does NOTHING; hold & drag up/down
+ * Flat Canvas-to-Timeline seam bar matching the video's clean monochrome dark theme:
+ * - Left: Direct vertical drag splitter handle (⌃/⌄) — tap alone does NOTHING; drag up/down
  *   directly resizes the Canvas preview vs Timeline height live!
  * - Right: Fullscreen zoom button ([ ]) — launches the full-screen video player overlay.
- * - Option Panel mode: locked clean red dashed divider.
+ * - Option Panel mode: locked clean hairline divider.
  */
 @Composable
 fun RedBeadedSplitterBar(
@@ -213,7 +178,7 @@ fun RedBeadedSplitterBar(
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val barHeight = 32.dp
+    val barHeight = 30.dp
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var isDraggingSplitter by remember { mutableStateOf(false) }
     val latestOnDragDeltaPx by androidx.compose.runtime.rememberUpdatedState(onDragDeltaPx)
@@ -221,7 +186,7 @@ fun RedBeadedSplitterBar(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .background(Color(0xFF15161A))
+            .background(Color(0xFF0F0F0F))
             .then(
                 if (!isLocked) {
                     Modifier.pointerInput(Unit) {
@@ -242,21 +207,21 @@ fun RedBeadedSplitterBar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Horizontal red dashed divider line spanning the entire seam
+        // Clean flat horizontal dashed seam line (subtle grey, turns yellow while dragging)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(4.dp)
         ) {
             val cy = size.height / 2f
-            val dashW = 16.dp.toPx()
+            val dashW = 14.dp.toPx()
             val gapW = 10.dp.toPx()
-            val strokeH = if (isDraggingSplitter) 3.4.dp.toPx() else 2.6.dp.toPx()
+            val strokeH = if (isDraggingSplitter) 2.5.dp.toPx() else 1.5.dp.toPx()
             var x = 0f
             while (x < size.width) {
                 val endX = (x + dashW).coerceAtMost(size.width)
                 drawLine(
-                    color = if (isDraggingSplitter) Color(0xFFFF4D5A) else S5Red,
+                    color = if (isDraggingSplitter) Color(0xFFF5C400) else Color(0xFF333333),
                     start = Offset(x, cy),
                     end = Offset(endX, cy),
                     strokeWidth = strokeH,
@@ -279,23 +244,16 @@ fun RedBeadedSplitterBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 34.dp, height = 24.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(
-                            if (isDraggingSplitter) S5Red else Color(0xFF1F2229).copy(alpha = 0.94f)
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isDraggingSplitter) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(7.dp)
-                        ),
+                        .size(width = 34.dp, height = 22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isDraggingSplitter) Color(0xFFF5C400) else Color(0xFF1C1C1C)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.UnfoldMore,
                         contentDescription = stringResource(R.string.cd_splitter_toggle),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (isDraggingSplitter) Color(0xFF0F0F0F) else Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -317,7 +275,7 @@ fun RedBeadedSplitterBar(
                         modifier = Modifier
                             .size(width = 30.dp, height = 22.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF1B1D22).copy(alpha = 0.85f)),
+                            .background(Color(0xFF1C1C1C)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
