@@ -530,8 +530,8 @@ fun EditorScreen(
                                     onBeginLayerDrag = { viewModel.beginTimelineLayerDrag() },
                                     onSetLayerStart = { id, startUs -> viewModel.setLayerStartTime(id, startUs) },
                                     onSetLayerRange = { id, startUs, durUs -> viewModel.setLayerRange(id, startUs, durUs) },
-                                    onDropLayerOnTrackOrGap = { id, targetRow, insertAsNewRow, startUs ->
-                                        viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs)
+                                    onDropLayerOnTrackOrGap = { id, targetRow, insertAsNewRow, startUs, ripplePushFromUs ->
+                                        viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs, ripplePushFromUs)
                                     },
                                     onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },

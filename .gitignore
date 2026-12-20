@@ -47,6 +47,9 @@ secrets.properties
 .env.*
 !.env.example
 
+# Chat reference attachments (videos/screenshots uploaded in chat, unused by app)
+public/assets/aistudio/
+
 # ==========================================
 # IMPORTANT: REQUIRED OFFLINE RESOURCES
 # ARE INTENTIONALLY NOT IGNORED.

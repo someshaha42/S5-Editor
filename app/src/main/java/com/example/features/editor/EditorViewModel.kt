@@ -653,13 +653,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         layerId: String,
         targetVisualRow: Int,
         insertAsNewRow: Boolean,
-        newStartTimeUs: Long
+        newStartTimeUs: Long,
+        ripplePushFromTimeUs: Long? = null
     ) {
         val current = _uiState.value.activeProject ?: return
         val targetLayer = current.layers.firstOrNull { it.id == layerId } ?: return
         val minVisibleUs = 250_000L.coerceAtMost(targetLayer.durationUs)
         val minStartUs = -(targetLayer.durationUs - minVisibleUs).coerceAtLeast(0L)
         val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(minStartUs))
+
+        fun applyRippleInsert(existingOthers: List<EditorLayer>, inserted: EditorLayer): List<EditorLayer> {
+            val pivotUs = ripplePushFromTimeUs ?: return (existingOthers + inserted).sortedBy { it.startTimeUs }
+            val sortedOthers = existingOthers.sortedBy { it.startTimeUs }
+            var cursorEndUs = inserted.endTimeUs
+            val result = ArrayList<EditorLayer>(sortedOthers.size + 1)
+            result.add(inserted)
+            for (other in sortedOthers) {
+                if (other.startTimeUs >= pivotUs - 50_000L) {
+                    val placed = if (other.startTimeUs < cursorEndUs) {
+                        other.copy(startTimeUs = cursorEndUs)
+                    } else {
+                        other
+                    }
+                    cursorEndUs = maxOf(cursorEndUs, placed.endTimeUs)
+                    result.add(placed)
+                } else {
+                    result.add(other)
+                }
+            }
+            return result.sortedBy { it.startTimeUs }
+        }
 
         val fullRows = current.layers
             .groupBy { it.trackIndex }
@@ -669,8 +692,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val wasSoloRow = origRowIdx >= 0 && fullRows[origRowIdx].value.size == 1
 
         val updatedLayers = if (!insertAsNewRow && origRowIdx == targetVisualRow) {
-            // Stayed on the same track row (horizontal move or same-row wall-to-wall docking)
-            current.layers.map { if (it.id == layerId) movedLayer else it }
+            // Stayed on the same track row (horizontal move, dock, or gap ripple-insert)
+            if (ripplePushFromTimeUs != null) {
+                val targetKey = fullRows[origRowIdx].key
+                val otherRowLayers = current.layers.filter { it.trackIndex != targetKey }
+                val rowOthers = fullRows[origRowIdx].value.filterNot { it.id == layerId }
+                val updatedRow = applyRippleInsert(rowOthers, movedLayer.copy(trackIndex = targetKey))
+                otherRowLayers + updatedRow
+            } else {
+                current.layers.map { if (it.id == layerId) movedLayer else it }
+            }
         } else {
             val grouped = fullRows
                 .map { entry ->
@@ -693,13 +724,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     -1
                 }
-                if (destIdx >= 0) {
-                    grouped[destIdx].second.add(movedLayer)
-                } else if (grouped.isEmpty()) {
-                    grouped.add(Int.MIN_VALUE to mutableListOf(movedLayer))
-                } else {
-                    val safeIdx = targetVisualRow.coerceIn(0, grouped.lastIndex)
-                    grouped[safeIdx].second.add(movedLayer)
+                val resolvedDestIdx = when {
+                    destIdx >= 0 -> destIdx
+                    grouped.isEmpty() -> {
+                        grouped.add(Int.MIN_VALUE to mutableListOf(movedLayer))
+                        -1
+                    }
+                    else -> targetVisualRow.coerceIn(0, grouped.lastIndex)
+                }
+                if (resolvedDestIdx >= 0) {
+                    val destOthers = grouped[resolvedDestIdx].second
+                    val merged = applyRippleInsert(destOthers, movedLayer)
+                    grouped[resolvedDestIdx] = grouped[resolvedDestIdx].first to merged.toMutableList()
                 }
             }
 
