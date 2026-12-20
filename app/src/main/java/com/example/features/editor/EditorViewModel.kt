@@ -343,6 +343,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectLayer(layerId: String?, toggleIfSame: Boolean = false) {
+        if (_uiState.value.playback.isPlaying) stopPlayback()
         val currentSelected = _uiState.value.selectedLayerId
         val nextId = if (toggleIfSame && layerId != null && layerId == currentSelected) {
             null
@@ -366,6 +367,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleAudioQuickPopup() {
+        if (_uiState.value.playback.isPlaying) stopPlayback()
         _uiState.update { it.copy(showAudioQuickPopup = !it.showAudioQuickPopup) }
     }
 
@@ -1080,6 +1082,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Option Panel Mode ----
 
     fun openOptionPanel(panel: OptionPanelType) {
+        if (_uiState.value.playback.isPlaying) stopPlayback()
         val layer = _uiState.value.selectedLayer
         if (panel in listOf(OptionPanelType.OPACITY, OptionPanelType.CROP, OptionPanelType.FILTER, OptionPanelType.SPEED, OptionPanelType.VOLUME) && layer == null) {
             showToast("Select a layer first")

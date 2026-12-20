@@ -149,6 +149,7 @@ fun TimelineBarSection(
     onSetLayerRange: (String, Long, Long) -> Unit,
     onDropLayerOnTrackOrGap: (String, Int, Boolean, Long, Long?) -> Unit,
     onEndLayerDrag: () -> Unit,
+    onPausePlayback: () -> Unit,
     onThumbnailClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -175,6 +176,7 @@ fun TimelineBarSection(
     val latestOnSetLayerRange by rememberUpdatedState(onSetLayerRange)
     val latestOnDropLayerOnTrackOrGap by rememberUpdatedState(onDropLayerOnTrackOrGap)
     val latestOnEndLayerDrag by rememberUpdatedState(onEndLayerDrag)
+    val latestOnPausePlayback by rememberUpdatedState(onPausePlayback)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Active gesture state for gap insertion line & wall-to-wall docking
@@ -238,6 +240,9 @@ fun TimelineBarSection(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
+                            if (latestIsPlaying) {
+                                latestOnPausePlayback()
+                            }
                             if (pressed.size >= 2) {
                                 isPinchZooming = true
                                 val dx = abs(pressed[0].position.x - pressed[1].position.x)

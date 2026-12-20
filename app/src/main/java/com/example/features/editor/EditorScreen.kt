@@ -63,6 +63,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -534,6 +537,7 @@ fun EditorScreen(
                                         viewModel.dropLayerOnTrackOrGap(id, targetRow, insertAsNewRow, startUs, ripplePushFromUs)
                                     },
                                     onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
+                                    onPausePlayback = { viewModel.stopPlayback() },
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -558,6 +562,16 @@ fun EditorScreen(
                                 .fillMaxWidth()
                                 .height(74.dp)
                                 .background(palette.barSurface)
+                                .pointerInput(state.playback.isPlaying) {
+                                    if (!state.playback.isPlaying) return@pointerInput
+                                    awaitEachGesture {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (event.changes.none { it.pressed }) break
+                                            viewModel.stopPlayback()
+                                        }
+                                    }
+                                }
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceEvenly
