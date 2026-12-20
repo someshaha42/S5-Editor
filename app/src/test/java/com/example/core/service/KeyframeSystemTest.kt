@@ -140,4 +140,27 @@ class KeyframeSystemTest {
         assertEquals(kf.id, TimelineTrackingService.findKeyframeAt(track, 2_025_000L)?.id)
         assertNull(TimelineTrackingService.findKeyframeAt(track, 2_120_000L))
     }
+
+    @Test
+    fun timelineTracking_horizontalEdgeTouchActivatesAndReleasesAcrossZoomLevels() {
+        val (tracks, kf) = KeyframeTimelineService.upsertKeyframe(
+            emptyMap(), "clip_1", 2_000_000L, TransformState(positionX = 50f), isAutomatic = false
+        )
+        val track = tracks["clip_1"]
+
+        // Default zoom (68 dp/sec): touching near left/right outer diamond tips activates immediately
+        val tolDefault = TimelineTrackingService.playheadTouchToleranceUs(68f)
+        assertTrue(tolDefault > TimelineTrackingService.SAME_TIMESTAMP_TOLERANCE_US)
+        assertEquals(kf.id, TimelineTrackingService.findKeyframeAt(track, 2_000_000L - tolDefault, tolDefault)?.id)
+        assertEquals(kf.id, TimelineTrackingService.findKeyframeAt(track, 2_000_000L + tolDefault, tolDefault)?.id)
+        // Leaving either outer tip deactivates immediately
+        assertNull(TimelineTrackingService.findKeyframeAt(track, 2_000_000L - tolDefault - 1_000L, tolDefault))
+        assertNull(TimelineTrackingService.findKeyframeAt(track, 2_000_000L + tolDefault + 1_000L, tolDefault))
+
+        // Higher zoom (200 dp/sec): tolerance scales down proportionally to match visual diamond edge
+        val tolZoomedIn = TimelineTrackingService.playheadTouchToleranceUs(200f)
+        assertTrue(tolZoomedIn < tolDefault)
+        assertEquals(kf.id, TimelineTrackingService.findKeyframeAt(track, 2_000_000L + tolZoomedIn, tolZoomedIn)?.id)
+        assertNull(TimelineTrackingService.findKeyframeAt(track, 2_000_000L + tolZoomedIn + 1_000L, tolZoomedIn))
+    }
 }

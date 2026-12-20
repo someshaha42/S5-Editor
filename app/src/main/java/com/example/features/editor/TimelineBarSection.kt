@@ -1335,12 +1335,13 @@ fun TimelineBarSection(
                                             }
                                         }
 
-                                        // KEYFRAME VERTICAL DIAMOND MARKERS — tall sleek rhombus vertically centered
-                                        // on the Clip's horizontal center line:
-                                        //   - Inactive: 17x28dp pure White diamond with crisp dark outline.
-                                        //   - Active (at playhead): 25x42dp vivid Red diamond with crisp white outline.
+                                        // KEYFRAME VERTICAL DIAMOND MARKERS — slightly wider diamond (same height)
+                                        // vertically centered on the Clip's horizontal center line:
+                                        //   - Inactive: 23x28dp pure White diamond with crisp dark outline.
+                                        //   - Active (touching playhead line anywhere horizontally): 35x42dp vivid Red diamond with crisp white outline.
                                         // Tap-and-hold enables smooth horizontal X-only repositioning without moving the clip.
-                                        val markerHitWidth = 34.dp
+                                        val kfTouchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(pxPerSec)
+                                        val markerHitWidth = 40.dp
                                         keyframes.forEach { kf ->
                                             key(kf.id) {
                                                 val isDraggingThisKf = draggingKfId == kf.id && draggingKfLayerId == layer.id
@@ -1351,9 +1352,17 @@ fun TimelineBarSection(
                                                 }
                                                 val relUs = (displayTimestampUs - effectiveStartUs).coerceIn(0L, effectiveDurationUs)
                                                 val kfOffsetDp = ((relUs / 1_000_000f) * pxPerSec).dp
-                                                val isActiveAtPlayhead = abs(displayTimestampUs - currentTimeUs) <= TimelineTrackingService.SAME_TIMESTAMP_TOLERANCE_US
-                                                val targetW = if (isActiveAtPlayhead) 25.dp else 17.dp
-                                                val targetH = if (isActiveAtPlayhead) 42.dp else 28.dp
+                                                val isActiveAtPlayhead = abs(displayTimestampUs - currentTimeUs) <= kfTouchToleranceUs
+                                                val targetW = if (isActiveAtPlayhead) {
+                                                    TimelineTrackingService.KEYFRAME_ACTIVE_WIDTH_DP.dp
+                                                } else {
+                                                    TimelineTrackingService.KEYFRAME_INACTIVE_WIDTH_DP.dp
+                                                }
+                                                val targetH = if (isActiveAtPlayhead) {
+                                                    TimelineTrackingService.KEYFRAME_ACTIVE_HEIGHT_DP.dp
+                                                } else {
+                                                    TimelineTrackingService.KEYFRAME_INACTIVE_HEIGHT_DP.dp
+                                                }
                                                 val animW by animateDpAsState(targetValue = targetW, animationSpec = tween(100), label = "kfW")
                                                 val animH by animateDpAsState(targetValue = targetH, animationSpec = tween(100), label = "kfH")
                                                 val latestKf by rememberUpdatedState(kf)
@@ -1671,13 +1680,16 @@ fun TimelineBarSection(
         )
 
         // ACTIVE RED KEYFRAME PLAYHEAD OVERLAY (non-interactive)
-        // Renders active vertical red diamonds cleanly ON TOP of the white playhead line so the
-        // marker is never split in half by the playhead stroke, matching the exact reference design.
+        // Renders active wider red diamonds cleanly ON TOP of the white playhead line so the
+        // marker is never split in half or clipped when the playhead touches its left/right corner.
+        val overlayTouchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(pxPerSec)
         val overlayScrollOffsetDp = with(density) { vScroll.value.toDp() }
+        val activeDiamondW = TimelineTrackingService.KEYFRAME_ACTIVE_WIDTH_DP.dp
+        val activeDiamondH = TimelineTrackingService.KEYFRAME_ACTIVE_HEIGHT_DP.dp
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .width(34.dp)
+                .width(76.dp)
                 .fillMaxHeight()
                 .padding(top = rulerHeight + 6.dp)
                 .zIndex(23f)
@@ -1687,43 +1699,40 @@ fun TimelineBarSection(
                 val rowY = tracksInnerTopPad + (rowStepDp * rowIndex) - overlayScrollOffsetDp + 2.dp
                 rowClips.forEach { layer ->
                     val kfs = project.keyframeTracks[layer.id]?.keyframes.orEmpty()
-                    val activeKf = kfs.firstOrNull { kf ->
-                        val isDraggingThis = draggingKfId == kf.id && draggingKfLayerId == layer.id
-                        val t = if (isDraggingThis && draggingKfTimeUs != null) draggingKfTimeUs!! else kf.timestampUs
-                        abs(t - currentTimeUs) <= TimelineTrackingService.SAME_TIMESTAMP_TOLERANCE_US
-                    }
-                    if (activeKf != null) {
+                    kfs.forEach { activeKf ->
                         val isDraggingActive = draggingKfId == activeKf.id && draggingKfLayerId == layer.id
                         val activeTimestampUs = if (isDraggingActive && draggingKfTimeUs != null) draggingKfTimeUs!! else activeKf.timestampUs
-                        val activeOffsetXDp = (((activeTimestampUs - currentTimeUs) / 1_000_000f) * pxPerSec).dp
-                        val activeScale = if (isDraggingActive) 1.12f else 1f
-                        Canvas(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .offset(x = activeOffsetXDp, y = rowY + (trackHeight - 42.dp) / 2f)
-                                .size(width = 25.dp, height = 42.dp)
-                                .graphicsLayer {
-                                    scaleX = activeScale
-                                    scaleY = activeScale
+                        if (abs(activeTimestampUs - currentTimeUs) <= overlayTouchToleranceUs) {
+                            val activeOffsetXDp = (((activeTimestampUs - currentTimeUs) / 1_000_000f) * pxPerSec).dp
+                            val activeScale = if (isDraggingActive) 1.12f else 1f
+                            Canvas(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .offset(x = activeOffsetXDp, y = rowY + (trackHeight - activeDiamondH) / 2f)
+                                    .size(width = activeDiamondW, height = activeDiamondH)
+                                    .graphicsLayer {
+                                        scaleX = activeScale
+                                        scaleY = activeScale
+                                    }
+                            ) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val rx = size.width * TimelineTrackingService.KEYFRAME_DIAMOND_RX_FACTOR
+                                val ry = size.height * 0.48f
+                                val diamond = Path().apply {
+                                    moveTo(cx, cy - ry)
+                                    lineTo(cx + rx, cy)
+                                    lineTo(cx, cy + ry)
+                                    lineTo(cx - rx, cy)
+                                    close()
                                 }
-                        ) {
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
-                            val rx = size.width * 0.46f
-                            val ry = size.height * 0.48f
-                            val diamond = Path().apply {
-                                moveTo(cx, cy - ry)
-                                lineTo(cx + rx, cy)
-                                lineTo(cx, cy + ry)
-                                lineTo(cx - rx, cy)
-                                close()
+                                drawPath(path = diamond, color = S5KeyframeRed)
+                                drawPath(
+                                    path = diamond,
+                                    color = Color.White,
+                                    style = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Miter)
+                                )
                             }
-                            drawPath(path = diamond, color = S5KeyframeRed)
-                            drawPath(
-                                path = diamond,
-                                color = Color.White,
-                                style = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Miter)
-                            )
                         }
                     }
                 }

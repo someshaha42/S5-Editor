@@ -105,10 +105,42 @@ object TwoFingerGestureService {
 object TimelineTrackingService {
     const val SAME_TIMESTAMP_TOLERANCE_US = 33_000L // ~1 frame at 30fps
 
-    fun findKeyframeAt(track: KeyframeTrack?, timestampUs: Long): KeyframeData? {
+    const val PLAYHEAD_WIDTH_DP = 2.5f
+    const val KEYFRAME_INACTIVE_WIDTH_DP = 23f
+    const val KEYFRAME_INACTIVE_HEIGHT_DP = 28f
+    const val KEYFRAME_ACTIVE_WIDTH_DP = 35f
+    const val KEYFRAME_ACTIVE_HEIGHT_DP = 42f
+    const val KEYFRAME_DIAMOND_RX_FACTOR = 0.46f
+    const val KEYFRAME_INACTIVE_STROKE_DP = 1.5f
+
+    /**
+     * Exact horizontal half-span (in dp) where the vertical white playhead line
+     * first makes contact with either outer left/right tip of the inactive diamond marker.
+     */
+    const val KEYFRAME_TOUCH_HALF_SPAN_DP =
+        (KEYFRAME_INACTIVE_WIDTH_DP * KEYFRAME_DIAMOND_RX_FACTOR) +
+            (KEYFRAME_INACTIVE_STROKE_DP / 2f) +
+            (PLAYHEAD_WIDTH_DP / 2f)
+
+    /**
+     * Converts the visual horizontal edge-touch span between the playhead line and a
+     * keyframe diamond marker into microseconds for the current timeline zoom level.
+     */
+    fun playheadTouchToleranceUs(pxPerSec: Float): Long {
+        val safePxPerSec = pxPerSec.coerceAtLeast(1f)
+        return ((KEYFRAME_TOUCH_HALF_SPAN_DP / safePxPerSec) * 1_000_000f)
+            .toLong()
+            .coerceAtLeast(SAME_TIMESTAMP_TOLERANCE_US)
+    }
+
+    fun findKeyframeAt(
+        track: KeyframeTrack?,
+        timestampUs: Long,
+        toleranceUs: Long = SAME_TIMESTAMP_TOLERANCE_US
+    ): KeyframeData? {
         if (track == null) return null
         return track.keyframes.minByOrNull { abs(it.timestampUs - timestampUs) }
-            ?.takeIf { abs(it.timestampUs - timestampUs) <= SAME_TIMESTAMP_TOLERANCE_US }
+            ?.takeIf { abs(it.timestampUs - timestampUs) <= toleranceUs }
     }
 
     fun findPreviousKeyframe(track: KeyframeTrack?, timestampUs: Long): KeyframeData? {
@@ -295,8 +327,12 @@ object AutomaticKeyframeService {
 }
 
 object KeyframeSelectionService {
-    fun selectActiveAt(track: KeyframeTrack?, timestampUs: Long): KeyframeData? =
-        TimelineTrackingService.findKeyframeAt(track, timestampUs)
+    fun selectActiveAt(
+        track: KeyframeTrack?,
+        timestampUs: Long,
+        toleranceUs: Long = TimelineTrackingService.SAME_TIMESTAMP_TOLERANCE_US
+    ): KeyframeData? =
+        TimelineTrackingService.findKeyframeAt(track, timestampUs, toleranceUs)
 
     fun navigatePrevious(track: KeyframeTrack?, timestampUs: Long): KeyframeData? =
         TimelineTrackingService.findPreviousKeyframe(track, timestampUs)

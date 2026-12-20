@@ -328,8 +328,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun zoomTimeline(scaleFactor: Float) {
-        _uiState.update {
-            it.copy(timelineZoomPxPerSec = (it.timelineZoomPxPerSec * scaleFactor).coerceIn(3f, 400f))
+        _uiState.update { state ->
+            val nextZoom = (state.timelineZoomPxPerSec * scaleFactor).coerceIn(3f, 400f)
+            val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(nextZoom)
+            val selectedTrack = state.activeProject?.keyframeTracks?.get(state.selectedLayerId)
+            val activeKf = TimelineTrackingService.findKeyframeAt(
+                selectedTrack,
+                state.playback.currentTimeUs,
+                touchToleranceUs
+            )
+            state.copy(
+                timelineZoomPxPerSec = nextZoom,
+                activeKeyframeId = activeKf?.id
+            )
         }
     }
 
@@ -364,10 +375,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             layerId
         }
         val project = _uiState.value.activeProject
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(_uiState.value.timelineZoomPxPerSec)
         val activeKf = if (project != null && nextId != null) {
             KeyframeSelectionService.selectActiveAt(
                 project.keyframeTracks[nextId],
-                _uiState.value.playback.currentTimeUs
+                _uiState.value.playback.currentTimeUs,
+                touchToleranceUs
             )
         } else null
         _uiState.update {
@@ -962,9 +975,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val project = state.activeProject ?: return
         val currentTimeUs = state.playback.currentTimeUs
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
         val existingAtPlayhead = TimelineTrackingService.findKeyframeAt(
             project.keyframeTracks[layer.id],
-            currentTimeUs
+            currentTimeUs,
+            touchToleranceUs
         )
 
         if (existingAtPlayhead != null) {
@@ -1012,8 +1027,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val layerId = state.selectedLayerId ?: return
         val project = state.activeProject ?: return
         val layer = project.layers.firstOrNull { it.id == layerId } ?: return
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
         val kfId = state.activeKeyframeId
-            ?: TimelineTrackingService.findKeyframeAt(project.keyframeTracks[layerId], state.playback.currentTimeUs)?.id
+            ?: TimelineTrackingService.findKeyframeAt(
+                project.keyframeTracks[layerId],
+                state.playback.currentTimeUs,
+                touchToleranceUs
+            )?.id
             ?: return
         val currentVisualTransform = transformStateService.get(layerId, layer.baseTransform)
         val nextTracks = KeyframeTimelineService.deleteKeyframe(project.keyframeTracks, layerId, kfId)
@@ -1066,8 +1086,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         replaceProject(updatedProject)
         syncLiveTransformsAt(updatedProject, state.playback.currentTimeUs)
 
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
         val selectedTrack = updatedProject.keyframeTracks[state.selectedLayerId]
-        val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, state.playback.currentTimeUs)
+        val activeKf = TimelineTrackingService.findKeyframeAt(
+            selectedTrack,
+            state.playback.currentTimeUs,
+            touchToleranceUs
+        )
         _uiState.update { it.copy(activeKeyframeId = activeKf?.id) }
     }
 
@@ -1100,10 +1125,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Playback & Scrubbing ----
 
     fun scrubTo(timeUs: Long) {
-        val project = _uiState.value.activeProject ?: return
+        val state = _uiState.value
+        val project = state.activeProject ?: return
         val clamped = timeUs.coerceIn(0L, project.endingPointUs)
-        val selectedTrack = project.keyframeTracks[_uiState.value.selectedLayerId]
-        val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, clamped)
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
+        val selectedTrack = project.keyframeTracks[state.selectedLayerId]
+        val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, clamped, touchToleranceUs)
         _uiState.update {
             it.copy(
                 playback = it.playback.copy(
@@ -1144,14 +1171,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 lastNanos = now
                 val currentProject = _uiState.value.activeProject ?: break
                 val endUs = currentProject.endingPointUs
-                val nextUs = _uiState.value.playback.currentTimeUs + deltaUs
+                val curState = _uiState.value
+                val nextUs = curState.playback.currentTimeUs + deltaUs
                 if (nextUs >= endUs) {
                     scrubTo(endUs)
                     stopPlayback()
                     break
                 } else {
-                    val selectedTrack = currentProject.keyframeTracks[_uiState.value.selectedLayerId]
-                    val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, nextUs)
+                    val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(curState.timelineZoomPxPerSec)
+                    val selectedTrack = currentProject.keyframeTracks[curState.selectedLayerId]
+                    val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, nextUs, touchToleranceUs)
                     _uiState.update {
                         it.copy(
                             playback = it.playback.copy(currentTimeUs = nextUs, durationUs = endUs),

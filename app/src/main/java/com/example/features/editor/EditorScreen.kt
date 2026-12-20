@@ -572,9 +572,11 @@ fun EditorScreen(
                                             )
                                         }
                                         val selectedTrackAtPlayhead = project.keyframeTracks[state.selectedLayerId]
+                                        val kfTouchToleranceUs = com.example.core.service.TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
                                         val isAtExistingKeyframe = com.example.core.service.TimelineTrackingService.findKeyframeAt(
                                             selectedTrackAtPlayhead,
-                                            state.playback.currentTimeUs
+                                            state.playback.currentTimeUs,
+                                            kfTouchToleranceUs
                                         ) != null
                                         IconButton(
                                             onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
@@ -586,9 +588,9 @@ fun EditorScreen(
                                                 color = palette.textPrimary,
                                                 isRemoveMode = isAtExistingKeyframe,
                                                 modifier = if (isAtExistingKeyframe) {
-                                                    Modifier.size(width = 38.dp, height = 44.dp)
+                                                    Modifier.size(width = 42.dp, height = 44.dp)
                                                 } else {
-                                                    Modifier.size(width = 26.dp, height = 34.dp)
+                                                    Modifier.size(width = 30.dp, height = 34.dp)
                                                 }
                                             )
                                         }
@@ -863,9 +865,9 @@ private fun KeyframePlusGlyph(
         val cy = h / 2f
 
         if (isRemoveMode) {
-            // Active Remove State: tall bold vivid Red vertical diamond with crisp white border
-            // and wide horizontal white Minus (-) bar crossing across the full middle width.
-            val rx = w * 0.38f
+            // Active Remove State: slightly wider vivid Red vertical diamond (same height)
+            // with crisp white border and wide horizontal white Minus (-) bar across full middle width.
+            val rx = w * 0.40f
             val ry = h * 0.45f
             val diamond = Path().apply {
                 moveTo(cx, cy - ry)
@@ -891,8 +893,8 @@ private fun KeyframePlusGlyph(
                 cap = StrokeCap.Butt
             )
         } else {
-            // Normal Add State: sleek tall vertical diamond outline with '+' inside.
-            val rx = w * 0.44f
+            // Normal Add State: slightly wider vertical diamond outline (same height) with '+' inside.
+            val rx = w * 0.43f
             val ry = h * 0.45f
             val diamond = Path().apply {
                 moveTo(cx, cy - ry)
