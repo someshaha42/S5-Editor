@@ -526,12 +526,16 @@ private fun LayerObjectNode(
                 val safe = SelectionService.sanitizeTransform(
                     liveTransformsState.value[layer.id] ?: layer.baseTransform
                 )
+                val zScale = (1f + safe.positionZ / 1000f).coerceIn(0.15f, 4.0f)
                 transformOrigin = TransformOrigin.Center
                 translationX = safe.positionX
                 translationY = safe.positionY
-                scaleX = safe.scaleX * (if (safe.flipX) -1f else 1f)
-                scaleY = safe.scaleY * (if (safe.flipY) -1f else 1f)
+                scaleX = safe.scaleX * zScale * (if (safe.flipX) -1f else 1f)
+                scaleY = safe.scaleY * zScale * (if (safe.flipY) -1f else 1f)
+                rotationX = safe.rotationXDeg
+                rotationY = safe.rotationYDeg
                 rotationZ = safe.rotationDeg
+                cameraDistance = 14f * density
                 alpha = safe.opacity
             },
         contentAlignment = Alignment.Center

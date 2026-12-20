@@ -103,16 +103,22 @@ object SelectionService {
     fun sanitizeTransform(transform: TransformState): TransformState {
         val safeX = if (transform.positionX.isFinite()) transform.positionX else 0f
         val safeY = if (transform.positionY.isFinite()) transform.positionY else 0f
+        val safeZ = if (transform.positionZ.isFinite()) transform.positionZ.coerceIn(-850f, 3000f) else 0f
         val safeScaleX = if (transform.scaleX.isFinite()) transform.scaleX.coerceIn(MIN_SCALE, MAX_SCALE) else 1f
         val safeScaleY = if (transform.scaleY.isFinite()) transform.scaleY.coerceIn(MIN_SCALE, MAX_SCALE) else 1f
         val safeRot = if (transform.rotationDeg.isFinite()) transform.rotationDeg else 0f
+        val safeRotX = if (transform.rotationXDeg.isFinite()) transform.rotationXDeg else 0f
+        val safeRotY = if (transform.rotationYDeg.isFinite()) transform.rotationYDeg else 0f
         val safeOpacity = if (transform.opacity.isFinite()) transform.opacity.coerceIn(0f, 1f) else 1f
         return transform.copy(
             positionX = safeX,
             positionY = safeY,
+            positionZ = safeZ,
             scaleX = safeScaleX,
             scaleY = safeScaleY,
             rotationDeg = safeRot,
+            rotationXDeg = safeRotX,
+            rotationYDeg = safeRotY,
             opacity = safeOpacity
         )
     }

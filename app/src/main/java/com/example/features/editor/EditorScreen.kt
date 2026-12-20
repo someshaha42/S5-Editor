@@ -27,8 +27,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Upload
@@ -336,7 +336,7 @@ fun EditorScreen(
                 val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL
                 val canvasWeight = when {
                     state.isFullscreenPreview -> 1f
-                    isOptionMode && state.activeOptionPanel == OptionPanelType.CURVE_GRAPH -> 0.50f
+                    isOptionMode && (state.activeOptionPanel == OptionPanelType.CURVE_GRAPH || state.activeOptionPanel == OptionPanelType.TRANSFORM) -> 0.50f
                     isOptionMode -> 0.58f
                     else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
                 }
@@ -413,6 +413,11 @@ fun EditorScreen(
                             onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
                             onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
                             onUpdateStepCurve = { viewModel.updateStepCurve(it) },
+                            onSelectTransformTab = { viewModel.selectTransformTab(it) },
+                            onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
+                            onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
+                            onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
+                            onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight((1f - canvasWeight).coerceAtLeast(0.24f))
@@ -582,8 +587,8 @@ fun EditorScreen(
                     BottomToolItem(Icons.Rounded.MusicNote, stringResource(R.string.tool_audio), "tool_audio") {
                         viewModel.openOptionPanel(OptionPanelType.AUDIO)
                     }
-                    BottomToolItem(Icons.Rounded.Mic, stringResource(R.string.tool_rec), "tool_rec") {
-                        viewModel.openOptionPanel(OptionPanelType.REC)
+                    BottomToolItem(Icons.Rounded.OpenWith, stringResource(R.string.tool_transform), "tool_transform") {
+                        viewModel.openOptionPanel(OptionPanelType.TRANSFORM)
                     }
                     BottomToolItem(Icons.Rounded.TextFields, stringResource(R.string.tool_text), "tool_text") {
                         viewModel.openOptionPanel(OptionPanelType.TEXT)

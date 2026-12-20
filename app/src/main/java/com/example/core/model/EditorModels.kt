@@ -75,15 +75,32 @@ enum class KeyframeGraphTab(val label: String) {
 data class TransformState(
     val positionX: Float = 0f,
     val positionY: Float = 0f,
+    val positionZ: Float = 0f,
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
     val rotationDeg: Float = 0f,
+    val rotationXDeg: Float = 0f,
+    val rotationYDeg: Float = 0f,
     val anchorX: Float = 0.5f,
     val anchorY: Float = 0.5f,
     val opacity: Float = 1f,
     val flipX: Boolean = false,
     val flipY: Boolean = false
 )
+
+enum class TransformToolTab(val label: String) {
+    MOVE("Move"),
+    ROTATE("Rotate"),
+    SCALE("Scale")
+}
+
+enum class TransformMoveAxis { XY, Z }
+
+enum class TransformRotationAxis(val label: String) {
+    X("X"),
+    Y("Y"),
+    Z("Z")
+}
 
 enum class ChangedProperty {
     POSITION, SCALE, ROTATION, OPACITY, FLIP, ALL
@@ -93,6 +110,7 @@ enum class TransformSource {
     ONE_FINGER_DRAG,
     TWO_FINGER_PINCH_ROTATE,
     OPACITY_PANEL,
+    TRANSFORM_PANEL,
     FLIP_CONTROL,
     PLAYBACK_EVAL,
     SCRUB_EVAL,
@@ -527,7 +545,7 @@ data class SpeedGraphEditorState(
 enum class OptionPanelType(val title: String) {
     MEDIA("Media"),
     AUDIO("Audio"),
-    REC("REC"),
+    TRANSFORM("Transform"),
     TEXT("Text"),
     CROP("Crop"),
     OPACITY("Opacity"),

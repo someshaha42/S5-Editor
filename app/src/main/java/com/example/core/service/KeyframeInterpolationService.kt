@@ -36,12 +36,23 @@ object KeyframeInterpolationService {
         return TransformState(
             positionX = lerp(start.positionX, end.positionX, p),
             positionY = lerp(start.positionY, end.positionY, p),
+            positionZ = lerp(start.positionZ, end.positionZ, p),
             scaleX = lerp(start.scaleX, end.scaleX, p).coerceAtLeast(0.05f),
             scaleY = lerp(start.scaleY, end.scaleY, p).coerceAtLeast(0.05f),
             rotationDeg = if (abs(end.rotationDeg - start.rotationDeg) > 360f) {
                 lerp(start.rotationDeg, end.rotationDeg, p)
             } else {
                 lerpAngleShortest(start.rotationDeg, end.rotationDeg, p)
+            },
+            rotationXDeg = if (abs(end.rotationXDeg - start.rotationXDeg) > 360f) {
+                lerp(start.rotationXDeg, end.rotationXDeg, p)
+            } else {
+                lerpAngleShortest(start.rotationXDeg, end.rotationXDeg, p)
+            },
+            rotationYDeg = if (abs(end.rotationYDeg - start.rotationYDeg) > 360f) {
+                lerp(start.rotationYDeg, end.rotationYDeg, p)
+            } else {
+                lerpAngleShortest(start.rotationYDeg, end.rotationYDeg, p)
             },
             anchorX = lerp(start.anchorX, end.anchorX, p),
             anchorY = lerp(start.anchorY, end.anchorY, p),

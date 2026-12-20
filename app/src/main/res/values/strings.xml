@@ -14,7 +14,7 @@
     <string name="thumbnail_label">Thumbnail</string>
     <string name="tool_media">Media</string>
     <string name="tool_audio">Audio</string>
-    <string name="tool_rec">REC</string>
+    <string name="tool_transform">Transform</string>
     <string name="tool_text">Text</string>
     <string name="tool_crop">Crop</string>
     <string name="tool_opacity">Opacity</string>

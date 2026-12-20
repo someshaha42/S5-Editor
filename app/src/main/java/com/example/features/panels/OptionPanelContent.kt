@@ -41,6 +41,10 @@ import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.OptionPanelType
 import com.example.core.model.StepCurveData
 import com.example.core.model.TextStyleSettings
+import com.example.core.model.TransformMoveAxis
+import com.example.core.model.TransformRotationAxis
+import com.example.core.model.TransformState
+import com.example.core.model.TransformToolTab
 import com.example.features.editor.S5UiState
 import com.example.features.panels.tools.AudioPanelBody
 import com.example.features.panels.tools.CropPanelBody
@@ -48,9 +52,9 @@ import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.FilterPanelBody
 import com.example.features.panels.tools.MediaPanelBody
 import com.example.features.panels.tools.OpacityPanelBody
-import com.example.features.panels.tools.RecPanelBody
 import com.example.features.panels.tools.SpeedPanelBody
 import com.example.features.panels.tools.TextPanelBody
+import com.example.features.panels.tools.TransformPanelBody
 import com.example.features.panels.tools.VolumePanelBody
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.LocalS5Palette
@@ -88,6 +92,11 @@ fun OptionPanelSection(
     onUpdateBezierHandles: (BezierControlPoint, BezierControlPoint) -> Unit = { _, _ -> },
     onUpdateBounceCurve: (BounceCurveData) -> Unit = {},
     onUpdateStepCurve: (StepCurveData) -> Unit = {},
+    onSelectTransformTab: (TransformToolTab) -> Unit = {},
+    onSelectTransformMoveAxis: (TransformMoveAxis) -> Unit = {},
+    onSelectTransformRotationAxis: (TransformRotationAxis) -> Unit = {},
+    onToggleTransformScaleLinked: () -> Unit = {},
+    onUpdateDraftTransform: (TransformState) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -191,7 +200,7 @@ fun OptionPanelSection(
         }
 
         // Body dispatched to each tool's dedicated file
-        val bodyPaddingMod = if (panel == OptionPanelType.CURVE_GRAPH) {
+        val bodyPaddingMod = if (panel == OptionPanelType.CURVE_GRAPH || panel == OptionPanelType.TRANSFORM) {
             Modifier
         } else {
             Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
@@ -217,7 +226,18 @@ fun OptionPanelSection(
                     onOpenEq = onOpenEq,
                     onOpenAudioFx = onOpenAudioFx
                 )
-                OptionPanelType.REC -> RecPanelBody(onRecordedAudio = { name -> onAddAudio(name, null) })
+                OptionPanelType.TRANSFORM -> TransformPanelBody(
+                    transform = state.draftTransform,
+                    activeTab = state.transformTab,
+                    moveAxis = state.transformMoveAxis,
+                    rotationAxis = state.transformRotationAxis,
+                    isScaleLinked = state.isTransformScaleLinked,
+                    onSelectTab = onSelectTransformTab,
+                    onSelectMoveAxis = onSelectTransformMoveAxis,
+                    onSelectRotationAxis = onSelectTransformRotationAxis,
+                    onToggleScaleLinked = onToggleTransformScaleLinked,
+                    onUpdateTransform = onUpdateDraftTransform
+                )
                 OptionPanelType.TEXT -> TextPanelBody(
                     style = state.draftText,
                     focusTrigger = state.focusTextInputTrigger,

@@ -41,8 +41,11 @@ import com.example.core.model.SpeedGraphPreset
 import com.example.core.model.StepCurveData
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.ThemeMode
+import com.example.core.model.TransformMoveAxis
+import com.example.core.model.TransformRotationAxis
 import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
+import com.example.core.model.TransformToolTab
 import com.example.core.service.AutomaticKeyframeService
 import com.example.core.service.BezierCurveService
 import com.example.core.service.KeyframeGraphService
@@ -123,7 +126,13 @@ data class S5UiState(
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
     val draftEraserMask: EraserMaskData = EraserMaskData(),
     val draftAudioFx: AudioFxChain = AudioFxChain(),
-    val draftEqBands: List<Float> = List(10) { 0f }
+    val draftEqBands: List<Float> = List(10) { 0f },
+    // Transform Option Panel state
+    val draftTransform: TransformState = TransformState(),
+    val transformTab: TransformToolTab = TransformToolTab.MOVE,
+    val transformMoveAxis: TransformMoveAxis = TransformMoveAxis.XY,
+    val transformRotationAxis: TransformRotationAxis = TransformRotationAxis.Z,
+    val isTransformScaleLinked: Boolean = true
 ) {
     val activeProject: EditorProject?
         get() = projects.firstOrNull { it.id == activeProjectId }
@@ -145,6 +154,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var snapshotBeforeTimelineDrag: EditorProject? = null
     private var snapshotBeforeKeyframeDrag: EditorProject? = null
     private var snapshotBeforeCurveGraph: EditorProject? = null
+    private var snapshotBeforeTransformPanel: EditorProject? = null
+    private var originalTransformForPanel: TransformState? = null
     private var keyframeDragDirty: Boolean = false
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
@@ -1252,12 +1263,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val layer = _uiState.value.selectedLayer
-        if (panel in listOf(OptionPanelType.OPACITY, OptionPanelType.CROP, OptionPanelType.FILTER, OptionPanelType.SPEED, OptionPanelType.VOLUME) && layer == null) {
+        if (panel in listOf(
+                OptionPanelType.OPACITY,
+                OptionPanelType.CROP,
+                OptionPanelType.FILTER,
+                OptionPanelType.SPEED,
+                OptionPanelType.VOLUME,
+                OptionPanelType.TRANSFORM
+            ) && layer == null
+        ) {
             showToast("Select a layer first")
             return
         }
         val currentState = _uiState.value
         val activeProject = currentState.activeProject
+        val currentLiveTransform = layer?.let { transformStateService.get(it.id, it.baseTransform) } ?: TransformState()
+        if (panel == OptionPanelType.TRANSFORM) {
+            snapshotBeforeTransformPanel = activeProject
+            originalTransformForPanel = currentLiveTransform
+        }
         val targetBgLayer = activeProject?.let { p ->
             val t = currentState.playback.currentTimeUs
             val visibleNonAudio = p.layers.filter {
@@ -1272,7 +1296,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeOptionPanel = panel,
                 isLayoutAdjustMode = false,
                 showAudioQuickPopup = false,
-                draftOpacity = layer?.let { l -> transformStateService.get(l.id, l.baseTransform).opacity } ?: 1f,
+                draftOpacity = currentLiveTransform.opacity,
+                draftTransform = currentLiveTransform,
+                transformTab = TransformToolTab.MOVE,
+                transformMoveAxis = TransformMoveAxis.XY,
+                transformRotationAxis = TransformRotationAxis.Z,
+                isTransformScaleLinked = true,
                 draftFadeIn = layer?.fadeInSec ?: 0f,
                 draftFadeOut = layer?.fadeOutSec ?: 0f,
                 draftFilter = layer?.filter ?: FilterSettings(),
@@ -1309,6 +1338,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val layer = _uiState.value.selectedLayer ?: return
         val current = transformStateService.get(layer.id, layer.baseTransform)
         transformStateService.set(layer.id, current.copy(opacity = clamped))
+    }
+
+    // ---- Transform Panel Live Controls ----
+
+    fun selectTransformTab(tab: TransformToolTab) {
+        _uiState.update { it.copy(transformTab = tab) }
+    }
+
+    fun selectTransformMoveAxis(axis: TransformMoveAxis) {
+        _uiState.update { it.copy(transformMoveAxis = axis) }
+    }
+
+    fun selectTransformRotationAxis(axis: TransformRotationAxis) {
+        _uiState.update { it.copy(transformRotationAxis = axis) }
+    }
+
+    fun toggleTransformScaleLinked() {
+        _uiState.update { it.copy(isTransformScaleLinked = !it.isTransformScaleLinked) }
+    }
+
+    fun updateDraftTransform(transform: TransformState) {
+        val sanitized = SelectionService.sanitizeTransform(transform)
+        _uiState.update { it.copy(draftTransform = sanitized) }
+        val layer = _uiState.value.selectedLayer ?: return
+        if (layer.isLocked) return
+        transformStateService.set(layer.id, sanitized)
     }
 
     fun updateDraftFade(fadeIn: Float, fadeOut: Float) {
@@ -1519,11 +1574,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         showToast("Graph applied")
                     }
                 }
+                OptionPanelType.TRANSFORM -> {
+                    val before = snapshotBeforeTransformPanel
+                    snapshotBeforeTransformPanel = null
+                    originalTransformForPanel = null
+                    if (layer != null) {
+                        val finalTransform = SelectionService.sanitizeTransform(state.draftTransform)
+                        if (before != null) historyService.pushSnapshot(before)
+                        applyTransformAndAutoKeyframe(layer.id, finalTransform, TransformSource.TRANSFORM_PANEL)
+                        refreshHistoryFlags()
+                        persistProjects()
+                        showToast("Transform applied")
+                    }
+                }
                 else -> Unit
             }
         } else if (!applyChanges && panel == OptionPanelType.OPACITY && layer != null) {
             // Revert live opacity preview
             transformStateService.set(layer.id, layer.baseTransform)
+        } else if (!applyChanges && panel == OptionPanelType.TRANSFORM && layer != null) {
+            val orig = originalTransformForPanel ?: layer.baseTransform
+            snapshotBeforeTransformPanel = null
+            originalTransformForPanel = null
+            transformStateService.set(layer.id, orig)
         } else if (!applyChanges && panel == OptionPanelType.CURVE_GRAPH) {
             val seg = state.graphEditor.segment
             val orig = state.graphEditor.originalInterpolation
