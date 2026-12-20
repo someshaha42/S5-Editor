@@ -294,13 +294,11 @@ fun TimelineBarSection(
         // Exact scrollable span matches endingPointUs so the longest layer's right edge stops flush
         // against the single white center playhead line (never overscrolls into empty space).
         val timelineContentWidth: Dp = (durationSec * pxPerSec).dp
-        val thumbnailSize = 68.dp
-        val thumbnailGap = 14.dp
-        val rulerHeight = 28.dp
-        val trackHeight = 36.dp
-        val trackSpacing = 8.dp
+        val rulerHeight = 26.dp
+        val trackHeight = 40.dp
+        val trackSpacing = 0.dp
         val tracksTopInset = rulerHeight + 4.dp
-        val tracksInnerTopPad = 8.dp
+        val tracksInnerTopPad = 0.dp
         val tracksInnerBottomPad = 96.dp
         val rowStepDp = trackHeight + trackSpacing
 
@@ -327,61 +325,42 @@ fun TimelineBarSection(
                     modifier = Modifier.fillMaxHeight(),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Flat guard zone left of 00:00 (zero gradient / zero shadow for smooth 60fps scrolling)
-                    Box(
+                    // Seamless left scroll spacer so 00:00 starts centered under the playhead.
+                    // NO separate thumbnail panel, NO middle column, NO vertical divider wall!
+                    Column(
                         modifier = Modifier
                             .width(halfViewport)
                             .fillMaxHeight()
-                            .background(if (palette.isDark) Color(0xFF0F0F0F) else palette.barSurface)
+                            .background(if (palette.isDark) Color(0xFF000000) else palette.bgTop)
                     ) {
-                        // Thumbnail Anchor Card sits neatly just to the left of the 00:00 wall
+                        Spacer(Modifier.height(rulerHeight + 4.dp))
+                        val rowBandColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
+                        val rowDividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
+                        val leftScrollOffsetDp = with(density) { vScroll.value.toDp() }
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = rulerHeight + 36.dp, end = thumbnailGap),
-                            contentAlignment = Alignment.TopEnd
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clipToBounds()
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            trackRows.indices.forEach { rIdx ->
                                 Box(
                                     modifier = Modifier
-                                        .size(thumbnailSize)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (palette.isDark) Color(0xFF1C1C1C) else palette.cardSurface)
-                                        .border(
-                                            width = 1.dp,
-                                            color = palette.borderSubtle,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable(onClick = onThumbnailClick)
-                                        .testTag("timeline_thumbnail_anchor"),
-                                    contentAlignment = Alignment.Center
+                                        .offset(y = (rowStepDp * rIdx) - leftScrollOffsetDp)
+                                        .fillMaxWidth()
+                                        .height(trackHeight)
+                                        .background(rowBandColor)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = stringResource(R.string.thumbnail_label),
-                                        tint = palette.textPrimary,
-                                        modifier = Modifier.size(24.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(rowDividerColor)
                                     )
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = stringResource(R.string.thumbnail_label),
-                                    color = palette.textSecondary,
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.5.sp
-                                )
                             }
                         }
-
-                        // Crisp 1dp vertical hairline separating guard zone (x < 0) from timeline (x >= 0)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(palette.borderSubtle)
-                        )
                     }
 
                 // Main Time Ruler Row + Vertically Scrollable Layer Tracks (origin x = 0 is 00:00).
@@ -809,35 +788,17 @@ fun TimelineBarSection(
                                                                     visualOffsetY = rawDyPx.coerceIn(minDragY, maxDragY)
 
                                                                     val centerY = startRowIdx * rowStepPx + trackHeightPx / 2f + visualOffsetY
-                                                                    var matchedGap: Int? = null
-                                                                    when {
-                                                                        centerY < edgeMarginPx -> matchedGap = 0
-                                                                        centerY > (rowCount - 1) * rowStepPx + trackHeightPx * 0.80f -> matchedGap = rowCount
-                                                                        else -> {
-                                                                            for (g in 1 until rowCount) {
-                                                                                val gapCenter = g * rowStepPx - trackSpacingPx / 2f
-                                                                                if (abs(centerY - gapCenter) <= trackSpacingPx * 1.15f) {
-                                                                                    matchedGap = g
-                                                                                    break
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                    val matchedGap = (centerY / rowStepPx).roundToInt().coerceIn(0, rowCount)
 
-                                                                    // Dropping a solo row into the gap immediately above or below itself is a no-op
-                                                                    if (matchedGap != null && isOriginSolo && (matchedGap == startRowIdx || matchedGap == startRowIdx + 1)) {
+                                                                    // Dropping a row directly above or below itself is a no-op
+                                                                    if (matchedGap == startRowIdx || matchedGap == startRowIdx + 1) {
                                                                         hoveredTargetIdx = startRowIdx.coerceIn(0, rowCount - 1)
                                                                         hoveredInsertAsNewRow = false
                                                                         newGapIdx = null
-                                                                    } else if (matchedGap != null) {
+                                                                    } else {
                                                                         hoveredTargetIdx = matchedGap
                                                                         hoveredInsertAsNewRow = true
                                                                         newGapIdx = matchedGap
-                                                                    } else {
-                                                                        val rowIdx = (centerY / rowStepPx).toInt().coerceIn(0, rowCount - 1)
-                                                                        hoveredTargetIdx = rowIdx
-                                                                        hoveredInsertAsNewRow = false
-                                                                        newGapIdx = null
                                                                     }
                                                                 }
 
@@ -1458,13 +1419,13 @@ fun TimelineBarSection(
             }
         }
 
-        // LEFT STICKY TRACK CONTROL RAIL (exact reference video rules):
-        // - AUDIO row: ONLY Volume/Mute speaker icon (no Hide/Eye icon!)
+        // LEFT ROW CONTROLS (seamless part of the SAME continuous full-width horizontal row!)
+        // Zero vertical divider, zero separate card box, zero middle column — matches reference screenshot.
+        // - AUDIO row: ONLY Volume/Mute speaker icon
         // - VIDEO row: BOTH Hide/Eye AND Volume/Mute speaker icons
         // - PHOTO / PNG / TEXT / VECTOR row: Hide/Eye icon
         val railScrollOffsetDp = with(density) { vScroll.value.toDp() }
-        val railWidth = 64.dp
-        val railBgColor = if (palette.isDark) Color(0xFF0F0F0F) else palette.barSurface
+        val railWidth = 68.dp
         val railRowColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
         val railDividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
         Box(
@@ -1472,92 +1433,77 @@ fun TimelineBarSection(
                 .align(Alignment.TopStart)
                 .width(railWidth)
                 .fillMaxHeight()
+                .padding(top = rulerHeight + 8.dp)
                 .zIndex(20f)
-                .background(railBgColor)
+                .clipToBounds()
         ) {
-            // Crisp flat hairline separating rail from Thumbnail / timeline
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(railDividerColor)
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = rulerHeight + 8.dp)
-                    .clipToBounds()
-            ) {
-                trackRows.forEachIndexed { rowIndex, rowClips ->
-                    val trackIdx = rowClips.firstOrNull()?.trackIndex ?: return@forEachIndexed
-                    val isAudioOnlyRow = rowClips.all { it.type == LayerType.AUDIO }
-                    val hasVideoRow = rowClips.any { it.type == LayerType.VIDEO }
-                    val isRowHidden = rowClips.all { it.isHidden }
-                    val isRowMuted = rowClips.all { it.audio.isMuted }
-                    val rowY = tracksInnerTopPad + (rowStepDp * rowIndex) - railScrollOffsetDp
-                    Box(
+            trackRows.forEachIndexed { rowIndex, rowClips ->
+                val trackIdx = rowClips.firstOrNull()?.trackIndex ?: return@forEachIndexed
+                val isAudioOnlyRow = rowClips.all { it.type == LayerType.AUDIO }
+                val hasVideoRow = rowClips.any { it.type == LayerType.VIDEO }
+                val isRowHidden = rowClips.all { it.isHidden }
+                val isRowMuted = rowClips.all { it.audio.isMuted }
+                val rowY = tracksInnerTopPad + (rowStepDp * rowIndex) - railScrollOffsetDp
+                Box(
+                    modifier = Modifier
+                        .offset(y = rowY)
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .background(railRowColor)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .offset(y = rowY)
-                            .fillMaxWidth()
-                            .height(trackHeight)
-                            .background(railRowColor)
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            if (!isAudioOnlyRow) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable {
-                                            latestOnPausePlayback()
-                                            onToggleRowHidden(trackIdx)
-                                        }
-                                        .testTag("track_rail_eye_$trackIdx"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
-                                        tint = if (isRowHidden) Color(0xFF717171) else palette.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            if (isAudioOnlyRow || hasVideoRow) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable {
-                                            latestOnPausePlayback()
-                                            onToggleRowMuted(trackIdx)
-                                        }
-                                        .testTag("track_rail_mute_$trackIdx"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isRowMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = if (isRowMuted) "Unmute track row" else "Mute track row",
-                                        tint = if (isRowMuted) Color(0xFF717171) else palette.textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                        if (!isAudioOnlyRow) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 30.dp, height = trackHeight)
+                                    .clickable {
+                                        latestOnPausePlayback()
+                                        onToggleRowHidden(trackIdx)
+                                    }
+                                    .testTag("track_rail_eye_$trackIdx"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
+                                    tint = if (isRowHidden) Color(0xFF717171) else Color(0xFFDADADA),
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(railDividerColor)
-                        )
+                        if (isAudioOnlyRow || hasVideoRow) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 30.dp, height = trackHeight)
+                                    .clickable {
+                                        latestOnPausePlayback()
+                                        onToggleRowMuted(trackIdx)
+                                    }
+                                    .testTag("track_rail_mute_$trackIdx"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isRowMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (isRowMuted) "Unmute track row" else "Mute track row",
+                                    tint = if (isRowMuted) Color(0xFF717171) else Color(0xFFDADADA),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(railDividerColor)
+                    )
                 }
             }
         }
@@ -1578,11 +1524,10 @@ fun TimelineBarSection(
 }
 
 private fun groupLayersIntoRows(layers: List<EditorLayer>): List<List<EditorLayer>> {
+    // Core rule: One media item = One independent full-width horizontal layer row.
     return layers
-        .groupBy { it.trackIndex }
-        .entries
-        .sortedByDescending { it.key }
-        .map { it.value.sortedBy { l -> l.startTimeUs } }
+        .sortedWith(compareByDescending<EditorLayer> { it.trackIndex }.thenBy { it.startTimeUs })
+        .map { listOf(it) }
 }
 
 private fun overlapsAny(startUs: Long, durationUs: Long, others: List<EditorLayer>): Boolean {

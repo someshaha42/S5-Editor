@@ -161,7 +161,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Navigation & Projects ----
 
     fun openProject(projectId: String) {
-        val project = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        val rawProject = _uiState.value.projects.firstOrNull { it.id == projectId } ?: return
+        val normalizedLayers = ensureUniqueTrackRows(rawProject.layers)
+        val project = if (normalizedLayers != rawProject.layers) {
+            rawProject.copy(layers = normalizedLayers)
+        } else {
+            rawProject
+        }
+        if (project !== rawProject) {
+            _uiState.update { st ->
+                st.copy(projects = st.projects.map { if (it.id == project.id) project else it })
+            }
+        }
         historyService.clear()
         val firstLayer = project.layers.lastOrNull()
         _uiState.update {
@@ -589,12 +600,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             isBaseLayer = false
         )
         updateActiveProject(pushUndo = true) { p ->
-            p.copy(
-                layers = p.layers.flatMap { if (it.id == layer.id) listOf(left, right) else listOf(it) }
-            )
+            val nextTrackIdx = (p.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+            val independentRight = right.copy(trackIndex = nextTrackIdx)
+            val nextLayers = p.layers.flatMap {
+                if (it.id == layer.id) listOf(left, independentRight) else listOf(it)
+            }
+            p.copy(layers = ensureUniqueTrackRows(nextLayers))
         }
         selectLayer(right.id)
         showToast("Layer split")
+    }
+
+    private fun ensureUniqueTrackRows(layers: List<EditorLayer>): List<EditorLayer> {
+        if (layers.isEmpty()) return layers
+        val distinctTrackIds = layers.map { it.trackIndex }.distinct()
+        if (distinctTrackIds.size == layers.size) return layers
+        val sortedAsc = layers.sortedWith(compareBy<EditorLayer> { it.trackIndex }.thenBy { it.startTimeUs })
+        return sortedAsc.mapIndexed { idx, layer -> layer.copy(trackIndex = idx) }
     }
 
     fun beginTimelineLayerDrag() {
@@ -725,64 +747,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return result.sortedBy { it.startTimeUs }
         }
 
-        val fullRows = current.layers
-            .groupBy { it.trackIndex }
-            .entries
-            .sortedByDescending { it.key }
-        val origRowIdx = fullRows.indexOfFirst { entry -> entry.value.any { it.id == layerId } }
-        val wasSoloRow = origRowIdx >= 0 && fullRows[origRowIdx].value.size == 1
+        val ordered = current.layers
+            .sortedByDescending { it.trackIndex }
+            .toMutableList()
+        val origRowIdx = ordered.indexOfFirst { it.id == layerId }
+        if (origRowIdx < 0) return
 
-        val updatedLayers = if (!insertAsNewRow && origRowIdx == targetVisualRow) {
-            // Stayed on the same track row (horizontal move, dock, or gap ripple-insert)
-            if (ripplePushFromTimeUs != null) {
-                val targetKey = fullRows[origRowIdx].key
-                val otherRowLayers = current.layers.filter { it.trackIndex != targetKey }
-                val rowOthers = fullRows[origRowIdx].value.filterNot { it.id == layerId }
-                val updatedRow = applyRippleInsert(rowOthers, movedLayer.copy(trackIndex = targetKey))
-                otherRowLayers + updatedRow
-            } else {
-                current.layers.map { if (it.id == layerId) movedLayer else it }
-            }
+        val updatedLayers = if (origRowIdx == targetVisualRow && !insertAsNewRow) {
+            ordered.map { if (it.id == layerId) movedLayer else it }
         } else {
-            val grouped = fullRows
-                .map { entry ->
-                    entry.key to entry.value.filterNot { it.id == layerId }.toMutableList()
-                }
-                .filter { (_, clips) -> clips.isNotEmpty() }
-                .toMutableList()
-
-            if (insertAsNewRow) {
-                val adjustedInsertIdx = if (wasSoloRow && origRowIdx < targetVisualRow) {
-                    targetVisualRow - 1
-                } else {
-                    targetVisualRow
-                }.coerceIn(0, grouped.size)
-                grouped.add(adjustedInsertIdx, Int.MIN_VALUE to mutableListOf(movedLayer))
+            ordered.removeAt(origRowIdx)
+            val adjustedIdx = if (origRowIdx < targetVisualRow) {
+                targetVisualRow - 1
             } else {
-                val targetTrackKey = fullRows.getOrNull(targetVisualRow)?.key
-                val destIdx = if (targetTrackKey != null) {
-                    grouped.indexOfFirst { it.first == targetTrackKey }
-                } else {
-                    -1
-                }
-                val resolvedDestIdx = when {
-                    destIdx >= 0 -> destIdx
-                    grouped.isEmpty() -> {
-                        grouped.add(Int.MIN_VALUE to mutableListOf(movedLayer))
-                        -1
-                    }
-                    else -> targetVisualRow.coerceIn(0, grouped.lastIndex)
-                }
-                if (resolvedDestIdx >= 0) {
-                    val destOthers = grouped[resolvedDestIdx].second
-                    val merged = applyRippleInsert(destOthers, movedLayer)
-                    grouped[resolvedDestIdx] = grouped[resolvedDestIdx].first to merged.toMutableList()
-                }
-            }
-
-            grouped.flatMapIndexed { visualIdx, (_, rowClips) ->
-                val newTrackIdx = grouped.lastIndex - visualIdx
-                rowClips.sortedBy { it.startTimeUs }.map { it.copy(trackIndex = newTrackIdx) }
+                targetVisualRow
+            }.coerceIn(0, ordered.size)
+            ordered.add(adjustedIdx, movedLayer)
+            ordered.mapIndexed { visualIdx, item ->
+                item.copy(trackIndex = ordered.lastIndex - visualIdx)
             }
         }
 
