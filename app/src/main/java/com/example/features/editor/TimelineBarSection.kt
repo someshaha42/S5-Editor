@@ -254,6 +254,7 @@ fun TimelineBarSection(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
+                            if (pressed.any { it.isConsumed }) continue
                             if (latestIsPlaying) {
                                 latestOnPausePlayback()
                                 blockScrubUntilRelease = true
@@ -1140,6 +1141,7 @@ fun TimelineBarSection(
                                                                         requireUnconsumed = false,
                                                                         pass = PointerEventPass.Initial
                                                                     )
+                                                                    if (down.isConsumed) return@awaitEachGesture
                                                                     val curLayer = latestLayer
                                                                     if (curLayer.isLocked) return@awaitEachGesture
                                                                     down.consume()
@@ -1241,6 +1243,7 @@ fun TimelineBarSection(
                                                                         requireUnconsumed = false,
                                                                         pass = PointerEventPass.Initial
                                                                     )
+                                                                    if (down.isConsumed) return@awaitEachGesture
                                                                     val curLayer = latestLayer
                                                                     if (curLayer.isLocked) return@awaitEachGesture
                                                                     down.consume()

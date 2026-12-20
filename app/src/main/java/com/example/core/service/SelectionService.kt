@@ -84,7 +84,9 @@ object SelectionService {
         val baselineP1X: Float = metrics.centroidX - (cos(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
         val baselineP1Y: Float = metrics.centroidY - (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
         val baselineP2X: Float = metrics.centroidX + (cos(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
-        val baselineP2Y: Float = metrics.centroidY + (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f)
+        val baselineP2Y: Float = metrics.centroidY + (sin(Math.toRadians(metrics.angleDeg.toDouble())).toFloat() * metrics.distance * 0.5f),
+        val prevAngleDeg: Float = metrics.angleDeg,
+        val accumulatedRotationDeltaDeg: Float = 0f
     )
 
     data class LayerHitTarget(
@@ -348,12 +350,31 @@ object SelectionService {
     }
 
     /**
-     * Strictly TWO-FINGER Zoom + Rotation ONLY — ZERO Position Translation!
+     * Advances the continuous angle unwrap tracker for an active two-finger gesture so
+     * rotation accumulates smoothly past ±180°, ±360°, ±720°+ with zero snap-back.
+     */
+    fun advanceTwoFingerBaseline(
+        baseline: TwoFingerBaseline,
+        currP1X: Float,
+        currP1Y: Float,
+        currP2X: Float,
+        currP2Y: Float
+    ): TwoFingerBaseline {
+        val latest = computeTwoFingerMetrics(currP1X, currP1Y, currP2X, currP2Y)
+        val stepDeltaDeg = unwrapAngleDeltaDeg(baseline.prevAngleDeg, latest.angleDeg)
+        val nextAccumulated = baseline.accumulatedRotationDeltaDeg + stepDeltaDeg
+        return baseline.copy(
+            prevAngleDeg = latest.angleDeg,
+            accumulatedRotationDeltaDeg = if (nextAccumulated.isFinite()) nextAccumulated else baseline.accumulatedRotationDeltaDeg
+        )
+    }
+
+    /**
+     * Strictly TWO-FINGER Zoom + Continuous 360°+ Rotation ONLY — ZERO Position Translation!
      *
-     * Computes scale (from inter-finger distance ratio) and rotation (from Finger 1 -> Finger 2
-     * angular difference) directly from the immutable [baseline].
-     * Centroid translation is completely disabled: [positionX] and [positionY] remain strictly
-     * locked to [baseline.baselineTransform] with zero drift, jump, or unwanted movement.
+     * Computes scale (from inter-finger distance ratio) and continuous unwrapped rotation
+     * (from incremental Finger 1 -> Finger 2 angular deltas) while keeping [positionX] and
+     * [positionY] strictly locked to the fixed anchor point in [baseline.baselineTransform].
      */
     fun computeTwoFingerAnchoredTransform(
         baseline: TwoFingerBaseline,
@@ -368,7 +389,8 @@ object SelectionService {
         val baseDist = baseline.metrics.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
         val latestDist = latest.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
         val rawZoom = (latestDist / baseDist).coerceIn(0.05f, 20f)
-        val angleDeltaDeg = unwrapAngleDeltaDeg(baseline.metrics.angleDeg, latest.angleDeg)
+        val stepDeltaDeg = unwrapAngleDeltaDeg(baseline.prevAngleDeg, latest.angleDeg)
+        val totalAngleDeltaDeg = baseline.accumulatedRotationDeltaDeg + stepDeltaDeg
 
         val baseT = sanitizeTransform(baseline.baselineTransform)
         val minZoom = max(MIN_SCALE / baseT.scaleX, MIN_SCALE / baseT.scaleY)
@@ -384,7 +406,7 @@ object SelectionService {
                 positionY = baseT.positionY,
                 scaleX = nextScaleX,
                 scaleY = nextScaleY,
-                rotationDeg = baseT.rotationDeg + angleDeltaDeg
+                rotationDeg = baseT.rotationDeg + totalAngleDeltaDeg
             )
         )
     }

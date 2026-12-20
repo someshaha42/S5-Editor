@@ -68,6 +68,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -131,6 +133,18 @@ fun EditorScreen(
     val palette = LocalS5Palette.current
     var showResolutionMenu by remember { mutableStateOf(false) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
+    val canvasGestureBridge = rememberCanvasGestureBridge()
+    var rootLayoutCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+
+    val visibleCanvasLayers = remember(project.layers, state.playback.currentTimeUs) {
+        project.layers
+            .filter { !it.isHidden && it.type != com.example.core.model.LayerType.AUDIO && state.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
+            .sortedBy { it.trackIndex }
+    }
+    val canvasGesturesEnabled = !state.isEyedropperActive &&
+        !state.isFullscreenPreview &&
+        state.activeOverlay == OverlayScreen.NONE &&
+        !state.showExportSheet
 
     BackHandler {
         when {
@@ -149,6 +163,22 @@ fun EditorScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
             .imePadding()
+            .onGloballyPositioned { rootLayoutCoords = it }
+            .continuousCanvasGestureTracking(
+                bridge = canvasGestureBridge,
+                rootCoordinatesProvider = { rootLayoutCoords },
+                gesturesEnabled = canvasGesturesEnabled,
+                visibleLayers = visibleCanvasLayers,
+                selectedLayerId = state.selectedLayerId,
+                transformStateService = viewModel.transformStateService,
+                onSelectLayer = { viewModel.selectLayer(it) },
+                onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
+                onBeginGesture = { id, source -> viewModel.beginGestureSession(id, source) },
+                onUpdateGestureTransform = { id, transform, source ->
+                    viewModel.updateGestureTransformLive(id, transform, source)
+                },
+                onEndGesture = { viewModel.endGestureSession() }
+            )
     ) {
             val activeCanvasBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
                 state.draftCanvasBackground
@@ -369,6 +399,7 @@ fun EditorScreen(
                         isPlaying = state.playback.isPlaying,
                         draftText = if (state.activeOptionPanel == OptionPanelType.TEXT) state.draftText else null,
                         onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
+                        gestureBridge = canvasGestureBridge,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(canvasWeight)
@@ -623,6 +654,7 @@ fun EditorScreen(
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
                                         if (event.changes.none { it.pressed }) break
+                                        if (event.changes.any { it.isConsumed }) continue
                                         viewModel.stopPlayback()
                                     }
                                 }

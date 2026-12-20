@@ -272,4 +272,76 @@ class SelectionServiceTest {
         assertEquals(12f, result.positionX, 0f)
         assertEquals(-34f, result.positionY, 0f)
     }
+
+    @Test
+    fun continuousRotation_exceeds360DegreesAndPersistsAcrossGestures() {
+        val baseT = TransformState(positionX = 20f, positionY = -10f, scaleX = 1f, scaleY = 1f, rotationDeg = 0f)
+        val p1 = SelectionService.Point2D(100f, 300f)
+        val angles = listOf(0f, 90f, 180f, 270f, 360f, 450f, 540f, 630f, 720f)
+        fun p2At(deg: Float): SelectionService.Point2D {
+            val rad = Math.toRadians(deg.toDouble())
+            return SelectionService.Point2D(
+                x = p1.x + (kotlin.math.cos(rad) * 100.0).toFloat(),
+                y = p1.y + (kotlin.math.sin(rad) * 100.0).toFloat()
+            )
+        }
+
+        val startP2 = p2At(angles.first())
+        val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, startP2.x, startP2.y)
+        var baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, startP2.x, startP2.y)
+        var latestTransform = baseT
+
+        for (deg in angles.drop(1)) {
+            val currP2 = p2At(deg)
+            latestTransform = SelectionService.computeTwoFingerAnchoredTransform(
+                baseline, p1.x, p1.y, currP2.x, currP2.y, canvas, objSize
+            )
+            baseline = SelectionService.advanceTwoFingerBaseline(baseline, p1.x, p1.y, currP2.x, currP2.y)
+            assertEquals(deg, latestTransform.rotationDeg, 0.2f)
+            assertEquals(20f, latestTransform.positionX, 0f)
+            assertEquals(-10f, latestTransform.positionY, 0f)
+        }
+
+        // Start a second gesture from persisted 720° angle — must NOT reset to 0°
+        val g2Start = p2At(0f)
+        val g2End = p2At(45f)
+        val g2Metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, g2Start.x, g2Start.y)
+        val g2Baseline = SelectionService.TwoFingerBaseline("obj", 3L, 4L, latestTransform, g2Metrics, p1.x, p1.y, g2Start.x, g2Start.y)
+        val afterSecondGesture = SelectionService.computeTwoFingerAnchoredTransform(
+            g2Baseline, p1.x, p1.y, g2End.x, g2End.y, canvas, objSize
+        )
+        assertEquals(765f, afterSecondGesture.rotationDeg, 0.2f)
+        assertEquals(20f, afterSecondGesture.positionX, 0f)
+        assertEquals(-10f, afterSecondGesture.positionY, 0f)
+    }
+
+    @Test
+    fun continuousRotation_counterClockwiseBeyondMinus360() {
+        val baseT = TransformState(positionX = -5f, positionY = 15f, scaleX = 1.2f, scaleY = 1.2f, rotationDeg = 30f)
+        val p1 = SelectionService.Point2D(200f, 300f)
+        fun p2At(deg: Float): SelectionService.Point2D {
+            val rad = Math.toRadians(deg.toDouble())
+            return SelectionService.Point2D(
+                x = p1.x + (kotlin.math.cos(rad) * 120.0).toFloat(),
+                y = p1.y + (kotlin.math.sin(rad) * 120.0).toFloat()
+            )
+        }
+
+        val startP2 = p2At(0f)
+        val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, startP2.x, startP2.y)
+        var baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, startP2.x, startP2.y)
+        var latestTransform = baseT
+
+        for (step in listOf(-90f, -180f, -270f, -360f, -450f)) {
+            val currP2 = p2At(step)
+            latestTransform = SelectionService.computeTwoFingerAnchoredTransform(
+                baseline, p1.x, p1.y, currP2.x, currP2.y, canvas, objSize
+            )
+            baseline = SelectionService.advanceTwoFingerBaseline(baseline, p1.x, p1.y, currP2.x, currP2.y)
+        }
+
+        assertEquals(-420f, latestTransform.rotationDeg, 0.2f)
+        assertEquals(-5f, latestTransform.positionX, 0f)
+        assertEquals(15f, latestTransform.positionY, 0f)
+    }
 }
