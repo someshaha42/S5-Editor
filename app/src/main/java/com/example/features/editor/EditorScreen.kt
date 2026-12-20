@@ -199,9 +199,9 @@ fun EditorScreen(
                                 .border(
                                     width = 1.dp,
                                     color = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
-                                        Color.White
+                                        palette.selectionBorder
                                     } else {
-                                        palette.borderSubtle.copy(alpha = 0.6f)
+                                        palette.borderSubtle
                                     },
                                     shape = RoundedCornerShape(10.dp)
                                 )
@@ -431,7 +431,7 @@ fun EditorScreen(
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
                                             .height(1.dp)
-                                            .background(Color.Black.copy(alpha = 0.55f))
+                                            .background(palette.divider)
                                     )
                                     // Left 3 controls: Undo, Redo, Delete
                                     Row(
@@ -451,7 +451,7 @@ fun EditorScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.Undo,
                                                 stringResource(R.string.cd_undo),
-                                                tint = if (state.canUndo) Color.White else palette.textMuted,
+                                                tint = if (state.canUndo) palette.textPrimary else palette.textMuted,
                                                 modifier = Modifier.size(25.dp)
                                             )
                                         }
@@ -465,7 +465,7 @@ fun EditorScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.Redo,
                                                 stringResource(R.string.cd_redo),
-                                                tint = if (state.canRedo) Color.White else palette.textMuted,
+                                                tint = if (state.canRedo) palette.textPrimary else palette.textMuted,
                                                 modifier = Modifier.size(25.dp)
                                             )
                                         }
@@ -478,13 +478,13 @@ fun EditorScreen(
                                             Icon(
                                                 Icons.Outlined.Delete,
                                                 stringResource(R.string.cd_delete_layer),
-                                                tint = Color.White,
+                                                tint = palette.textPrimary,
                                                 modifier = Modifier.size(25.dp)
                                             )
                                         }
                                     }
 
-                                    // Center Play/Pause + crisp white 00:00 readout strictly aligned above the white playhead
+                                    // Center Play/Pause + crisp soft-white 00:00 readout strictly aligned above the playhead
                                     Column(
                                         modifier = Modifier
                                             .align(Alignment.Center)
@@ -502,13 +502,13 @@ fun EditorScreen(
                                             Icon(
                                                 imageVector = if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                 contentDescription = stringResource(R.string.cd_play_pause),
-                                                tint = Color.White,
+                                                tint = palette.textPrimary,
                                                 modifier = Modifier.size(34.dp)
                                             )
                                         }
                                         Text(
                                             text = formatShortTimeUs(state.playback.currentTimeUs),
-                                            color = Color.White,
+                                            color = palette.textPrimary,
                                             fontFamily = JetBrainsMonoFont,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 11.5.sp,
@@ -535,7 +535,7 @@ fun EditorScreen(
                                                 .testTag("control_split_button")
                                         ) {
                                             SplitClipGlyph(
-                                                color = Color.White,
+                                                color = palette.textPrimary,
                                                 modifier = Modifier.size(23.dp)
                                             )
                                         }
@@ -546,7 +546,7 @@ fun EditorScreen(
                                                 .testTag("control_keyframe_button")
                                         ) {
                                             KeyframePlusGlyph(
-                                                color = if (state.activeKeyframeId != null) Color(0xFFF5C400) else Color.White,
+                                                color = if (state.activeKeyframeId != null) palette.effectAccent else palette.textPrimary,
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
@@ -557,7 +557,7 @@ fun EditorScreen(
                                                 .testTag("control_curve_button")
                                         ) {
                                             CurveGraphGlyph(
-                                                color = Color.White,
+                                                color = palette.textPrimary,
                                                 modifier = Modifier.size(23.dp)
                                             )
                                         }
@@ -605,13 +605,13 @@ fun EditorScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .zIndex(12f)
-                        .background(Color(0xFF0F0F0F).copy(alpha = 0.94f))
+                        .background(palette.toolbarSurface)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(Color(0xFF262626))
+                            .background(palette.divider)
                     )
                     Row(
                         modifier = Modifier
@@ -736,10 +736,11 @@ fun EditorScreen(
                         .padding(top = 62.dp)
                         .zIndex(30f)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color.Black.copy(alpha = 0.85f))
+                        .background(palette.cardElevated)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text(msg, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(msg, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -898,6 +899,7 @@ private fun FullscreenPlayerOverlay(
     onScrubTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalS5Palette.current
     val context = LocalContext.current
     val endingUs = project.endingPointUs.coerceAtLeast(1_000_000L)
     var isScrubbing by remember { mutableStateOf(false) }
@@ -934,29 +936,24 @@ private fun FullscreenPlayerOverlay(
                 onClick = onBack,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(palette.barSurface.copy(alpha = 0.82f))
+                    .border(1.dp, palette.borderSubtle, CircleShape)
                     .testTag("fullscreen_back_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.cd_close),
-                    tint = Color.White
+                    tint = palette.textPrimary
                 )
             }
         }
 
-        // Bottom gradient playback & seek bar
+        // Bottom flat charcoal playback & seek bar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.32f to Color.Black.copy(alpha = 0.62f),
-                        1f to Color.Black.copy(alpha = 0.90f)
-                    )
-                )
+                .background(palette.barSurface.copy(alpha = 0.90f))
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -966,8 +963,8 @@ private fun FullscreenPlayerOverlay(
                     modifier = Modifier
                         .padding(bottom = 10.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1A1C22))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .background(palette.cardSurface)
+                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
                         .padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -975,7 +972,7 @@ private fun FullscreenPlayerOverlay(
                         modifier = Modifier
                             .size(width = 112.dp, height = 64.dp)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(Color(0xFF0E0F12)),
+                            .background(palette.canvasBackdrop),
                         contentAlignment = Alignment.Center
                     ) {
                         val uriStr = previewLayer?.mediaUri
@@ -992,7 +989,7 @@ private fun FullscreenPlayerOverlay(
                         } else if (previewLayer?.type == LayerType.TEXT) {
                             Text(
                                 text = previewLayer.textStyle?.text.orEmpty().ifBlank { previewLayer.name },
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontSize = 11.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -1002,7 +999,7 @@ private fun FullscreenPlayerOverlay(
                             Icon(
                                 imageVector = Icons.Rounded.Videocam,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.6f),
+                                tint = palette.textSecondary,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1010,7 +1007,7 @@ private fun FullscreenPlayerOverlay(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = formatShortTimeUs(displayTimeUs),
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontFamily = JetBrainsMonoFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
@@ -1032,9 +1029,9 @@ private fun FullscreenPlayerOverlay(
                     isScrubbing = false
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = S5Red,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                    thumbColor = palette.textPrimary,
+                    activeTrackColor = palette.textPrimary,
+                    inactiveTrackColor = palette.borderSubtle
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1049,14 +1046,14 @@ private fun FullscreenPlayerOverlay(
             ) {
                 Text(
                     text = formatShortTimeUs(displayTimeUs),
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontFamily = JetBrainsMonoFont,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = formatShortTimeUs(endingUs),
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = palette.textSecondary,
                     fontFamily = JetBrainsMonoFont,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
@@ -1078,7 +1075,7 @@ private fun FullscreenPlayerOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Replay10,
                         contentDescription = "Back 10 seconds",
-                        tint = Color.White,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -1087,7 +1084,7 @@ private fun FullscreenPlayerOverlay(
                     modifier = Modifier
                         .size(60.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
+                        .background(palette.textPrimary)
                         .clickable { onTogglePlayPause() }
                         .testTag("fullscreen_play_pause"),
                     contentAlignment = Alignment.Center
@@ -1095,7 +1092,7 @@ private fun FullscreenPlayerOverlay(
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = Color(0xFF14161A),
+                        tint = palette.onPrimaryAction,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -1109,7 +1106,7 @@ private fun FullscreenPlayerOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Forward10,
                         contentDescription = "Forward 10 seconds",
-                        tint = Color.White,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -1170,7 +1167,7 @@ private fun ExportPopupOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f))
+            .background(palette.scrim)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center
     ) {
@@ -1201,14 +1198,14 @@ private fun ExportPopupOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) Color.White else palette.cardElevated)
+                                .background(if (sel) palette.textPrimary else palette.cardElevated)
                                 .clickable { onSelectResolution(res) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = res.label,
-                                color = if (sel) Color(0xFF1A1A1E) else palette.textPrimary,
+                                color = if (sel) palette.onPrimaryAction else palette.textPrimary,
                                 fontFamily = JetBrainsMonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
@@ -1224,12 +1221,12 @@ private fun ExportPopupOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) Color.White else palette.cardElevated)
+                                .background(if (sel) palette.textPrimary else palette.cardElevated)
                                 .clickable { fpsIdx = i }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("$fps", color = if (sel) Color(0xFF1A1A1E) else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("$fps", color = if (sel) palette.onPrimaryAction else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -1239,7 +1236,11 @@ private fun ExportPopupOverlay(
                 Slider(
                     value = quality,
                     onValueChange = { quality = it },
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White)
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
+                    )
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Low", color = palette.textMuted, fontSize = 12.sp)
@@ -1267,14 +1268,14 @@ private fun ExportPopupOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) Color(0xFFF5C400) else palette.cardElevated)
+                            .background(if (sel) palette.textPrimary else palette.cardElevated)
                             .clickable { exportMode = mode }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             mode,
-                            color = if (sel) Color(0xFF0F0F0F) else palette.textPrimary,
+                            color = if (sel) palette.onPrimaryAction else palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1285,12 +1286,12 @@ private fun ExportPopupOverlay(
             if (isExporting || message != null) {
                 LinearProgressIndicator(
                     progress = { progress },
-                    color = S5Green,
+                    color = palette.effectAccent,
                     trackColor = palette.cardElevated,
                     modifier = Modifier.fillMaxWidth()
                 )
                 message?.let {
-                    Text(it, color = S5Green, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(it, color = palette.effectAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -1314,7 +1315,7 @@ private fun ExportPopupOverlay(
             Button(
                 onClick = { onRunExport(selectedResolution.label, fpsList[fpsIdx], exportMode, estMb) },
                 enabled = !isExporting,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF1A1A1E)),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.textPrimary, contentColor = palette.onPrimaryAction),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {

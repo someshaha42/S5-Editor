@@ -109,7 +109,7 @@ fun CurveGraphEditorOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
+            .background(palette.scrim)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
             .clickable(onClick = onDismiss),
@@ -153,8 +153,8 @@ fun CurveGraphEditorOverlay(
                     .fillMaxWidth()
                     .height(240.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF14151A))
-                    .border(1.dp, Color(0xFF2D2F38), RoundedCornerShape(14.dp))
+                    .background(palette.canvasBackdrop)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
                     .pointerInput(state.draftCurve) {
                         detectDragGestures(
                             onDragStart = { offset ->
@@ -194,8 +194,8 @@ fun CurveGraphEditorOverlay(
                     for (i in 0..3) {
                         val x = pad + (w / 3f) * i
                         val y = pad + (h / 3f) * i
-                        drawLine(Color(0xFF2F323E), Offset(x, pad), Offset(x, pad + h), 1.5f)
-                        drawLine(Color(0xFF2F323E), Offset(pad, y), Offset(pad + w, y), 1.5f)
+                        drawLine(palette.divider, Offset(x, pad), Offset(x, pad + h), 1.5f)
+                        drawLine(palette.divider, Offset(pad, y), Offset(pad + w, y), 1.5f)
                     }
 
                     val p0 = Offset(pad, pad + h)
@@ -307,10 +307,10 @@ fun CurveGraphEditorOverlay(
                     onClick = onConfirm,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(S5Green)
+                        .background(palette.textPrimary)
                         .testTag("curve_confirm_button")
                 ) {
-                    Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = Color.White)
+                    Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = palette.onPrimaryAction)
                 }
             }
         }
@@ -391,12 +391,12 @@ fun SpeedGraphEditorScreen(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(S5Green)
+                    .background(palette.textPrimary)
                     .clickable(onClick = onApply)
                     .testTag("speed_graph_apply_top"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = Color.White)
+                Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = palette.onPrimaryAction)
             }
         }
 
@@ -415,7 +415,7 @@ fun SpeedGraphEditorScreen(
                     .fillMaxWidth()
                     .height(68.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black),
+                    .background(palette.canvasBackdrop),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 repeat(4) {
@@ -484,7 +484,8 @@ fun SpeedGraphEditorScreen(
                     Button(
                         onClick = onToggleAddPointMode,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.isAddPointMode) S5Green else S5Red
+                            containerColor = if (state.isAddPointMode) palette.effectAccent else palette.textPrimary,
+                            contentColor = palette.onPrimaryAction
                         ),
                         modifier = Modifier.testTag("speed_graph_add_point")
                     ) {
@@ -500,7 +501,7 @@ fun SpeedGraphEditorScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF14151A))
+                    .background(palette.canvasBackdrop)
                     .pointerInput(state.isAddPointMode, state.draftGraph) {
                         detectTapGestures { offset ->
                             val pad = 28f
@@ -560,13 +561,13 @@ fun SpeedGraphEditorScreen(
                     // Grid lines
                     for (i in 0..4) {
                         val x = pad + (w / 4f) * i
-                        drawLine(Color(0xFF2B2D36), Offset(x, pad), Offset(x, pad + h), 1.2f)
+                        drawLine(palette.divider, Offset(x, pad), Offset(x, pad + h), 1.2f)
                     }
                     for (i in 0..3) {
                         val y = pad + (h / 3f) * i
                         val isDefault1x = i == 2
                         drawLine(
-                            color = if (isDefault1x) Color.White.copy(alpha = 0.35f) else Color(0xFF2B2D36),
+                            color = if (isDefault1x) palette.textSecondary.copy(alpha = 0.55f) else palette.divider,
                             start = Offset(pad, y),
                             end = Offset(pad + w, y),
                             strokeWidth = if (isDefault1x) 2f else 1.2f,
@@ -619,14 +620,14 @@ fun SpeedGraphEditorScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) S5Red else palette.cardSurface)
-                        .border(1.dp, if (selected) S5Red else palette.borderSubtle, RoundedCornerShape(12.dp))
+                        .background(if (selected) palette.textPrimary else palette.cardSurface)
+                        .border(1.dp, if (selected) palette.textPrimary else palette.borderSubtle, RoundedCornerShape(12.dp))
                         .clickable { onSelectPreset(preset) }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = preset.label,
-                        color = if (selected) Color.White else palette.textPrimary,
+                        color = if (selected) palette.onPrimaryAction else palette.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -651,7 +652,7 @@ fun SpeedGraphEditorScreen(
             }
             Button(
                 onClick = onApply,
-                colors = ButtonDefaults.buttonColors(containerColor = S5Red),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.textPrimary, contentColor = palette.onPrimaryAction),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.Check, null)

@@ -304,7 +304,7 @@ fun CanvasBackgroundPanelBody(
                         .clip(CircleShape)
                         .border(
                             width = if (isCheckerSelected) 2.5.dp else 1.dp,
-                            color = if (isCheckerSelected) Color.White else palette.borderSubtle,
+                            color = if (isCheckerSelected) palette.selectionBorder else palette.borderSubtle,
                             shape = CircleShape
                         )
                 )
@@ -331,7 +331,7 @@ fun CanvasBackgroundPanelBody(
                         .background(palette.cardElevated)
                         .border(
                             width = if (isImageSelected) 2.5.dp else 1.dp,
-                            color = if (isImageSelected) Color.White else palette.borderSubtle,
+                            color = if (isImageSelected) palette.selectionBorder else palette.borderSubtle,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -370,7 +370,7 @@ fun CanvasBackgroundPanelBody(
                             .clip(CircleShape)
                             .border(
                                 width = if (isBlurSelected) 2.5.dp else 1.dp,
-                                color = if (isBlurSelected) Color.White else palette.borderSubtle,
+                                color = if (isBlurSelected) palette.selectionBorder else palette.borderSubtle,
                                 shape = CircleShape
                             )
                     ) {
@@ -403,7 +403,7 @@ fun CanvasBackgroundPanelBody(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(palette.borderSubtle.copy(alpha = 0.45f))
+                .background(palette.divider)
         )
 
         // Row 2: COLOR section
@@ -431,7 +431,7 @@ fun CanvasBackgroundPanelBody(
                         .background(if (isEyedropperActive) palette.cardSurface else palette.cardElevated)
                         .border(
                             width = if (isEyedropperActive) 2.5.dp else 1.dp,
-                            color = if (isEyedropperActive) Color.White else palette.borderSubtle,
+                            color = if (isEyedropperActive) palette.selectionBorder else palette.borderSubtle,
                             shape = RoundedCornerShape(6.dp)
                         )
                         .clickable(onClick = onToggleEyedropper)
@@ -501,7 +501,7 @@ fun CanvasBackgroundPanelBody(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .border(2.5.dp, Color.White)
+                                    .border(2.5.dp, palette.selectionBorder)
                             )
                         }
                     }
@@ -515,7 +515,7 @@ fun CanvasBackgroundPanelBody(
                                 .fillMaxHeight()
                                 .background(Color(colorArgb))
                                 .then(
-                                    if (isSelected) Modifier.border(2.5.dp, Color.White)
+                                    if (isSelected) Modifier.border(2.5.dp, palette.selectionBorder)
                                     else Modifier
                                 )
                                 .clickable {
@@ -606,7 +606,11 @@ private fun CustomColorPickerDialog(
                         value = hue,
                         onValueChange = { hue = it },
                         valueRange = 0f..360f,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = previewColor)
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.textPrimary,
+                            activeTrackColor = previewColor,
+                            inactiveTrackColor = palette.borderSubtle
+                        )
                     )
                 }
                 Column {
@@ -615,7 +619,11 @@ private fun CustomColorPickerDialog(
                         value = sat,
                         onValueChange = { sat = it },
                         valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = S5Red)
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.textPrimary,
+                            activeTrackColor = palette.textPrimary,
+                            inactiveTrackColor = palette.borderSubtle
+                        )
                     )
                 }
                 Column {
@@ -624,7 +632,11 @@ private fun CustomColorPickerDialog(
                         value = value,
                         onValueChange = { value = it },
                         valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = S5Red)
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.textPrimary,
+                            activeTrackColor = palette.textPrimary,
+                            inactiveTrackColor = palette.borderSubtle
+                        )
                     )
                 }
             }

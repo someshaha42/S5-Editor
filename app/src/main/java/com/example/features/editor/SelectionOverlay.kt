@@ -17,14 +17,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.model.TransformState
 import com.example.core.service.SelectionService
+import com.example.ui.theme.LocalS5Palette
 
 private val BoundaryStrokeWidth = 1.25.dp
 private val CornerDotRadius = 5.dp
 
 /**
  * Minimal selection boundary:
- * - One thin, crisp white rectangular outline aligned directly to the object's four edges (zero gap).
- * - Four identical, empty, solid white circular points positioned precisely at the four corners.
+ * - One thin, crisp soft-white rectangular outline aligned directly to the object's four edges (zero gap).
+ * - Four identical, empty, solid soft-white circular points positioned precisely at the four corners.
  */
 @Composable
 fun SelectionOverlay(
@@ -35,9 +36,11 @@ fun SelectionOverlay(
     fallbackTransform: TransformState,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalS5Palette.current
     val density = LocalDensity.current
     val strokeWidthPx = with(density) { BoundaryStrokeWidth.toPx() }
     val cornerRadiusPx = with(density) { CornerDotRadius.toPx() }
+    val outlineColor = palette.selectionBorder
 
     val boundaryStroke = remember(strokeWidthPx) {
         Stroke(
@@ -76,27 +79,27 @@ fun SelectionOverlay(
 
         drawPath(
             path = outlinePath,
-            color = Color.White,
+            color = outlineColor,
             style = boundaryStroke
         )
 
         drawCircle(
-            color = Color.White,
+            color = outlineColor,
             radius = cornerRadiusPx,
             center = Offset(corners.topLeft.x, corners.topLeft.y)
         )
         drawCircle(
-            color = Color.White,
+            color = outlineColor,
             radius = cornerRadiusPx,
             center = Offset(corners.topRight.x, corners.topRight.y)
         )
         drawCircle(
-            color = Color.White,
+            color = outlineColor,
             radius = cornerRadiusPx,
             center = Offset(corners.bottomRight.x, corners.bottomRight.y)
         )
         drawCircle(
-            color = Color.White,
+            color = outlineColor,
             radius = cornerRadiusPx,
             center = Offset(corners.bottomLeft.x, corners.bottomLeft.y)
         )

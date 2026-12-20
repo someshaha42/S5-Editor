@@ -116,7 +116,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(18.dp))
                 .background(palette.cardSurface)
-                .border(1.dp, palette.borderSubtle.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -137,7 +137,7 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.4f))
+            HorizontalDivider(color = palette.divider)
 
             // Allow unlimited video layers
             SettingsToggleRow(
@@ -183,8 +183,9 @@ fun SettingsScreen(
                     onValueChange = { v -> onUpdateSettings { it.copy(defaultPhotoDurationSec = v) } },
                     valueRange = 1f..10f,
                     colors = SliderDefaults.colors(
-                        thumbColor = S5Red,
-                        activeTrackColor = S5Red
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
                     )
                 )
             }
@@ -215,8 +216,9 @@ fun SettingsScreen(
                     onValueChange = { v -> onUpdateSettings { it.copy(defaultTransitionDurationSec = v) } },
                     valueRange = 0.2f..4f,
                     colors = SliderDefaults.colors(
-                        thumbColor = S5Red,
-                        activeTrackColor = S5Red
+                        thumbColor = palette.textPrimary,
+                        activeTrackColor = palette.textPrimary,
+                        inactiveTrackColor = palette.borderSubtle
                     )
                 )
             }
@@ -230,7 +232,7 @@ fun SettingsScreen(
                 onCheckedChange = { v -> onUpdateSettings { it.copy(linkElementsToFrame = v) } }
             )
 
-            HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.4f))
+            HorizontalDivider(color = palette.divider)
 
             // Theme dropdown: Dark / Light / System Default
             Row(
@@ -334,10 +336,11 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = palette.onPrimaryAction,
                 checkedTrackColor = accentColor,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = palette.borderSubtle
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = palette.cardElevated,
+                uncheckedBorderColor = palette.borderSubtle
             )
         )
     }

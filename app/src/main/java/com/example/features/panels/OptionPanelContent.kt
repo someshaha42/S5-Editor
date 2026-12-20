@@ -183,7 +183,7 @@ fun OptionPanelSection(
                                 .background(if (isSelected) palette.cardElevated else Color.Transparent)
                                 .then(
                                     if (isSelected) {
-                                        Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        Modifier.border(1.dp, palette.selectionBorder, RoundedCornerShape(8.dp))
                                     } else {
                                         Modifier
                                     }
@@ -530,8 +530,8 @@ private fun RecPanelBody(
             modifier = Modifier
                 .size(72.dp)
                 .clip(CircleShape)
-                .background(if (isRecording) S5Red else palette.cardElevated)
-                .border(2.dp, S5Red, CircleShape)
+                .background(if (isRecording) palette.effectAccent else palette.cardElevated)
+                .border(2.dp, if (isRecording) palette.effectAccent else palette.textPrimary, CircleShape)
                 .clickable {
                     if (!hasMicPermission) {
                         micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -547,7 +547,7 @@ private fun RecPanelBody(
             Icon(
                 imageVector = Icons.Rounded.Mic,
                 contentDescription = "Record voiceover",
-                tint = Color.White,
+                tint = if (isRecording) palette.onPrimaryAction else palette.textPrimary,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -653,11 +653,12 @@ private fun TextPanelBody(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) S5Red else palette.cardSurface)
+                        .background(if (selected) palette.textPrimary else palette.cardSurface)
+                        .border(1.dp, if (selected) palette.textPrimary else palette.borderSubtle, RoundedCornerShape(10.dp))
                         .clickable { onUpdate(style.copy(fontName = fontName)) }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(fontName, color = if (selected) Color.White else palette.textPrimary, fontFamily = ff, fontSize = 14.sp)
+                    Text(fontName, color = if (selected) palette.onPrimaryAction else palette.textPrimary, fontFamily = ff, fontSize = 14.sp)
                 }
             }
         }
@@ -691,7 +692,7 @@ private fun TextPanelBody(
                     selected = style.animation == anim,
                     onClick = { onUpdate(style.copy(animation = anim)) },
                     label = { Text(anim.label) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Red, selectedLabelColor = Color.White)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.textPrimary, selectedLabelColor = palette.onPrimaryAction)
                 )
             }
             TextCaseMode.entries.forEach { cm ->
@@ -746,13 +747,14 @@ private fun CropPanelBody(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) Color.White else palette.cardSurface)
+                        .background(if (selected) palette.textPrimary else palette.cardSurface)
+                        .border(1.dp, if (selected) palette.textPrimary else palette.borderSubtle, RoundedCornerShape(12.dp))
                         .clickable { onUpdate(crop.copy(preset = preset)) }
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = preset,
-                        color = if (selected) Color(0xFF1A1A1E) else palette.textPrimary,
+                        color = if (selected) palette.onPrimaryAction else palette.textPrimary,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -800,7 +802,13 @@ private fun FilterPanelBody(
             Switch(
                 checked = filter.blackAndWhite,
                 onCheckedChange = { onUpdate(filter.copy(blackAndWhite = it)) },
-                colors = SwitchDefaults.colors(checkedTrackColor = S5Red)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.onPrimaryAction,
+                    checkedTrackColor = palette.textPrimary,
+                    uncheckedThumbColor = palette.textSecondary,
+                    uncheckedTrackColor = palette.cardElevated,
+                    uncheckedBorderColor = palette.borderSubtle
+                )
             )
         }
     }
@@ -832,7 +840,13 @@ private fun SpeedPanelBody(
             Switch(
                 checked = keepPitch,
                 onCheckedChange = { onUpdate(speed, it, pitch) },
-                colors = SwitchDefaults.colors(checkedTrackColor = S5Red)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.onPrimaryAction,
+                    checkedTrackColor = palette.textPrimary,
+                    uncheckedThumbColor = palette.textSecondary,
+                    uncheckedTrackColor = palette.cardElevated,
+                    uncheckedBorderColor = palette.borderSubtle
+                )
             )
         }
         if (!keepPitch) {
@@ -923,7 +937,11 @@ private fun CompactLabeledSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = S5Red, activeTrackColor = S5Red)
+            colors = SliderDefaults.colors(
+                thumbColor = palette.textPrimary,
+                activeTrackColor = palette.textPrimary,
+                inactiveTrackColor = palette.borderSubtle
+            )
         )
     }
 }

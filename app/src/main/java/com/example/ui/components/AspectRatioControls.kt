@@ -140,7 +140,7 @@ fun AspectRatioSelectorButton(
                     .background(palette.cardSurface)
                     .border(
                         width = 1.dp,
-                        color = if (expanded) Color.White else palette.borderSubtle.copy(alpha = 0.6f),
+                        color = if (expanded) palette.selectionBorder else palette.borderSubtle,
                         shape = RoundedCornerShape(10.dp)
                     )
                     .padding(start = 7.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
@@ -184,8 +184,8 @@ fun AspectRatioSelectorButton(
             ) {
                 AspectRatioPreset.entries.forEach { preset ->
                     val isSelected = preset == currentPreset
-                    val bgColor = if (isSelected) Color.White else palette.cardSurface.copy(alpha = 0.72f)
-                    val fgColor = if (isSelected) Color(0xFF1A1A1E) else palette.textPrimary
+                    val bgColor = if (isSelected) palette.textPrimary else palette.cardSurface
+                    val fgColor = if (isSelected) palette.onPrimaryAction else palette.textPrimary
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))

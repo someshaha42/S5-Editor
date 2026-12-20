@@ -39,6 +39,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,9 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -66,11 +64,9 @@ import com.example.core.model.EditorProject
 import com.example.core.model.formatShortTimeUs
 import com.example.features.editor.S5UiState
 import com.example.features.editor.SortOrder
-import com.example.ui.components.GlossyRedPillButton
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
-import com.example.ui.theme.S5Red
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -146,19 +142,20 @@ fun HomeScreen(
                 }
             }
 
-            // Flat high-contrast "+ Create New" card (zero shadow, zero gradient)
+            // Single top "+ Create New" CTA card using centralized soft-white primary surface
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .height(112.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (palette.isDark) Color.White else Color(0xFF0F0F0F))
+                    .background(palette.textPrimary)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
                     .clickable(onClick = onCreateProject)
                     .testTag("home_create_new_card"),
                 contentAlignment = Alignment.Center
             ) {
-                val ctaFg = if (palette.isDark) Color(0xFF0F0F0F) else Color.White
+                val ctaFg = palette.onPrimaryAction
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -232,7 +229,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
                                 contentDescription = "Delete selected projects",
-                                tint = S5Red
+                                tint = palette.textPrimary
                             )
                         }
                     }
@@ -256,7 +253,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(sortedProjects, key = { it.id }) { project ->
@@ -278,19 +275,6 @@ fun HomeScreen(
                 }
             }
         }
-
-        // Bottom centered Glossy Red "+ Create New Project" pill button
-        GlossyRedPillButton(
-            text = stringResource(R.string.create_new_project),
-            icon = Icons.Rounded.Add,
-            height = 48.dp,
-            fontSize = 15f,
-            onClick = onCreateProject,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 20.dp)
-                .testTag("home_create_new_pill")
-        )
     }
 
     if (renamingProject != null) {
@@ -303,14 +287,21 @@ fun HomeScreen(
                     value = renameText,
                     onValueChange = { renameText = it },
                     singleLine = true,
-                    label = { Text("Project name") }
+                    label = { Text("Project name", color = palette.textSecondary) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedBorderColor = palette.textPrimary,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        cursorColor = palette.textPrimary
+                    )
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     renamingProject?.let { onRenameProject(it.id, renameText) }
                     renamingProject = null
-                }) { Text("Save", color = S5Red) }
+                }) { Text("Save", color = palette.textPrimary) }
             },
             dismissButton = {
                 TextButton(onClick = { renamingProject = null }) {
@@ -342,10 +333,10 @@ private fun ProjectCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.cardSurface)
+            .background(if (isSelected) palette.cardElevated else palette.cardSurface)
             .border(
                 width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) Color(0xFFF5C400) else palette.borderSubtle,
+                color = if (isSelected) palette.selectionBorder else palette.borderSubtle,
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
@@ -353,14 +344,13 @@ private fun ProjectCardItem(
             .testTag("project_item_card"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Thumbnail square
+        // Thumbnail square (flat dark charcoal placeholder matching reference system)
         Box(
             modifier = Modifier
                 .size(72.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.verticalGradient(listOf(Color(0xFF7B7E86), Color(0xFF565960)))
-                ),
+                .background(palette.cardElevated)
+                .border(1.dp, palette.divider, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             when {
@@ -426,7 +416,7 @@ private fun ProjectCardItem(
             Icon(
                 imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = if (isSelected) "Selected" else "Not selected",
-                tint = if (isSelected) S5Red else palette.textMuted,
+                tint = if (isSelected) palette.textPrimary else palette.textMuted,
                 modifier = Modifier.size(26.dp)
             )
         } else {
@@ -452,7 +442,7 @@ private fun ProjectCardItem(
                         onClick = { showMenu = false; onDuplicate() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete", color = S5Red) },
+                        text = { Text("Delete", color = palette.textPrimary) },
                         onClick = { showMenu = false; onDelete() }
                     )
                 }

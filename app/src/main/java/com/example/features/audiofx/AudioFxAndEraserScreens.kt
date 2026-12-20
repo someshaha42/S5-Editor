@@ -173,8 +173,8 @@ fun AudioFxScreen(
                     onUpdateFx(fx.copy(lowPass = fx.lowPass.copy(resonance = it)))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !fx.lowPass.slope24Db, onClick = { onUpdateFx(fx.copy(lowPass = fx.lowPass.copy(slope24Db = false))) }, label = { Text("12 dB/oct") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Green, selectedLabelColor = Color.White))
-                    FilterChip(selected = fx.lowPass.slope24Db, onClick = { onUpdateFx(fx.copy(lowPass = fx.lowPass.copy(slope24Db = true))) }, label = { Text("24 dB/oct") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Green, selectedLabelColor = Color.White))
+                    FilterChip(selected = !fx.lowPass.slope24Db, onClick = { onUpdateFx(fx.copy(lowPass = fx.lowPass.copy(slope24Db = false))) }, label = { Text("12 dB/oct") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.effectAccent, selectedLabelColor = palette.onPrimaryAction))
+                    FilterChip(selected = fx.lowPass.slope24Db, onClick = { onUpdateFx(fx.copy(lowPass = fx.lowPass.copy(slope24Db = true))) }, label = { Text("24 dB/oct") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.effectAccent, selectedLabelColor = palette.onPrimaryAction))
                 }
             }
 
@@ -240,8 +240,8 @@ fun AudioFxScreen(
                     onUpdateFx(fx.copy(echo = fx.echo.copy(feedback = it)))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !fx.echo.pingPong, onClick = { onUpdateFx(fx.copy(echo = fx.echo.copy(pingPong = false))) }, label = { Text("Ping-pong Off") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Green, selectedLabelColor = Color.White))
-                    FilterChip(selected = fx.echo.pingPong, onClick = { onUpdateFx(fx.copy(echo = fx.echo.copy(pingPong = true))) }, label = { Text("On") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Green, selectedLabelColor = Color.White))
+                    FilterChip(selected = !fx.echo.pingPong, onClick = { onUpdateFx(fx.copy(echo = fx.echo.copy(pingPong = false))) }, label = { Text("Ping-pong Off") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.effectAccent, selectedLabelColor = palette.onPrimaryAction))
+                    FilterChip(selected = fx.echo.pingPong, onClick = { onUpdateFx(fx.copy(echo = fx.echo.copy(pingPong = true))) }, label = { Text("On") }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.effectAccent, selectedLabelColor = palette.onPrimaryAction))
                 }
             }
 
@@ -292,7 +292,13 @@ private fun FxCard(
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggleEnabled,
-                colors = SwitchDefaults.colors(checkedTrackColor = S5Green)
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.onPrimaryAction,
+                    checkedTrackColor = palette.effectAccent,
+                    uncheckedThumbColor = palette.textSecondary,
+                    uncheckedTrackColor = palette.cardElevated,
+                    uncheckedBorderColor = palette.borderSubtle
+                )
             )
         }
         if (expanded) {
@@ -321,7 +327,11 @@ private fun FxSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = S5Green),
+            colors = SliderDefaults.colors(
+                thumbColor = palette.textPrimary,
+                activeTrackColor = palette.effectAccent,
+                inactiveTrackColor = palette.borderSubtle
+            ),
             modifier = Modifier.weight(0.50f)
         )
         Text(
@@ -427,9 +437,9 @@ fun EqualizerScreen(
                                 val usable = (size.height - pad * 2).coerceAtLeast(1f)
                                 val frac = (db + 12f) / 24f
                                 val thumbY = pad + (1f - frac) * usable
-                                drawLine(Color.Gray.copy(alpha = 0.4f), Offset(cx, pad), Offset(cx, pad + usable), 6f, cap = StrokeCap.Round)
-                                drawLine(S5Purple, Offset(cx, pad + usable), Offset(cx, thumbY), 6f, cap = StrokeCap.Round)
-                                drawCircle(Color.White, radius = 14f, center = Offset(cx, thumbY))
+                                drawLine(palette.borderSubtle, Offset(cx, pad), Offset(cx, pad + usable), 6f, cap = StrokeCap.Round)
+                                drawLine(palette.textClip, Offset(cx, pad + usable), Offset(cx, thumbY), 6f, cap = StrokeCap.Round)
+                                drawCircle(palette.textPrimary, radius = 14f, center = Offset(cx, thumbY))
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -489,7 +499,7 @@ fun EraserMaskScreen(
                 .weight(1f)
                 .padding(16.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF2B2B31))
+                .background(palette.cardElevated)
                 .pointerInput(brushSize, brushOpacity, brushHardness, isRestoreMode, mask) {
                     var activePoints = mutableListOf<MaskStrokePoint>()
                     detectDragGestures(
@@ -569,21 +579,21 @@ fun EraserMaskScreen(
                     onClick = { isRestoreMode = true },
                     label = { Text("Restore") },
                     leadingIcon = { Icon(Icons.Rounded.Restore, null, Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Purple, selectedLabelColor = Color.White)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.textClip, selectedLabelColor = palette.textPrimary)
                 )
                 FilterChip(
                     selected = !isRestoreMode,
                     onClick = { isRestoreMode = false },
                     label = { Text("Erase") },
                     leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Purple, selectedLabelColor = Color.White)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.textClip, selectedLabelColor = palette.textPrimary)
                 )
                 FilterChip(
                     selected = mask.inverted,
                     onClick = { onUpdateMask(mask.copy(inverted = !mask.inverted)) },
                     label = { Text("Invert") },
                     leadingIcon = { Icon(Icons.Rounded.InvertColors, null, Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = S5Red, selectedLabelColor = Color.White)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = palette.textPrimary, selectedLabelColor = palette.onPrimaryAction)
                 )
             }
         }

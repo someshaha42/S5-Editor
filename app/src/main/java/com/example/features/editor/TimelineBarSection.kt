@@ -331,11 +331,11 @@ fun TimelineBarSection(
                         modifier = Modifier
                             .width(halfViewport)
                             .fillMaxHeight()
-                            .background(if (palette.isDark) Color(0xFF000000) else palette.bgTop)
+                            .background(palette.bgTop)
                     ) {
                         Spacer(Modifier.height(rulerHeight + 4.dp))
-                        val rowBandColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
-                        val rowDividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
+                        val rowBandColor = palette.rowSurface
+                        val rowDividerColor = palette.divider
                         val leftScrollOffsetDp = with(density) { vScroll.value.toDp() }
                         Box(
                             modifier = Modifier
@@ -451,21 +451,21 @@ fun TimelineBarSection(
                                         .height(trackHeight)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(palette.clipBlockBrush)
-                                        .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(8.dp)),
+                                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "Add media clip",
-                                        color = Color(0xFF232429),
+                                        color = palette.textSecondary,
                                         fontFamily = InterFont,
                                         fontWeight = FontWeight.Medium,
                                         fontSize = 11.5.sp
                                     )
                                 }
                             } else {
-                                // Flat dark track bands (zero gradients, zero shadows) matching reference video
-                                val grooveColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
-                                val dividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
+                                // Flat dark charcoal track bands matching reference design system
+                                val grooveColor = palette.rowSurface
+                                val dividerColor = palette.divider
                                 trackRows.indices.forEach { rIdx ->
                                     Box(
                                         modifier = Modifier
@@ -519,7 +519,7 @@ fun TimelineBarSection(
                                             .height(trackHeight + 8.dp)
                                             .zIndex(12f)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color.White)
+                                            .background(palette.playhead)
                                     )
                                 }
 
@@ -592,9 +592,9 @@ fun TimelineBarSection(
                                     }
 
                                     val barBackgroundColor = when {
-                                        isAudio -> Color(0xFFD4159A)
-                                        isText -> Color(0xFF8E24AA)
-                                        else -> Color(0xFF272727)
+                                        isAudio -> palette.audioClip
+                                        isText -> palette.textClip
+                                        else -> palette.cardElevated
                                     }
 
                                     Box(
@@ -963,7 +963,7 @@ fun TimelineBarSection(
                                                             val half = mid * envelope
                                                             val x = i * step + step * 0.5f
                                                             drawLine(
-                                                                color = S5AudioWaveGreen,
+                                                                color = palette.audioWave,
                                                                 start = Offset(x, mid - half),
                                                                 end = Offset(x, mid + half),
                                                                 strokeWidth = 2.dp.toPx(),
@@ -976,7 +976,7 @@ fun TimelineBarSection(
                                                         val contentEndPad = if (showRightTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
                                                         Text(
                                                             text = layer.name,
-                                                            color = Color.White,
+                                                            color = palette.textPrimary,
                                                             fontFamily = InterFont,
                                                             fontWeight = FontWeight.SemiBold,
                                                             fontSize = 11.5.sp,
@@ -1012,7 +1012,7 @@ fun TimelineBarSection(
                                                     val contentEndPad = if (showRightTrimHandle) handleInset + handleVisualW + 6.dp else 8.dp
                                                     Text(
                                                         text = displayText,
-                                                        color = Color.White,
+                                                        color = palette.textPrimary,
                                                         fontFamily = InterFont,
                                                         fontWeight = FontWeight.SemiBold,
                                                         fontSize = 12.sp,
@@ -1068,8 +1068,8 @@ fun TimelineBarSection(
                                                         .offset(x = kfOffsetDp - 5.dp, y = trackHeight - 14.dp)
                                                         .size(10.dp)
                                                         .rotate(45f)
-                                                        .background(if (kf.isAutomatic) Color(0xFFFFD54F) else S5Red)
-                                                        .border(1.dp, Color.White)
+                                                        .background(if (kf.isAutomatic) palette.effectAccent else palette.textPrimary)
+                                                        .border(1.dp, palette.canvasBackdrop)
                                                 )
                                             }
 
@@ -1219,7 +1219,7 @@ fun TimelineBarSection(
                                                             Icon(
                                                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                                                 contentDescription = "Trim start",
-                                                                tint = Color(0xFF0F0F0F),
+                                                                tint = palette.onPrimaryAction,
                                                                 modifier = Modifier.size(chevronSize)
                                                             )
                                                         }
@@ -1321,7 +1321,7 @@ fun TimelineBarSection(
                                                             Icon(
                                                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                                 contentDescription = "Trim end",
-                                                                tint = Color(0xFF0F0F0F),
+                                                                tint = palette.onPrimaryAction,
                                                                 modifier = Modifier.size(chevronSize)
                                                             )
                                                         }
@@ -1426,8 +1426,8 @@ fun TimelineBarSection(
         // - PHOTO / PNG / TEXT / VECTOR row: Hide/Eye icon
         val railScrollOffsetDp = with(density) { vScroll.value.toDp() }
         val railWidth = 68.dp
-        val railRowColor = if (palette.isDark) Color(0xFF141414) else Color(0xFFE7E7E7)
-        val railDividerColor = if (palette.isDark) Color(0xFF262626) else Color(0xFFD2D2D2)
+        val railRowColor = palette.rowSurface
+        val railDividerColor = palette.divider
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -1472,7 +1472,7 @@ fun TimelineBarSection(
                                 Icon(
                                     imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                     contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
-                                    tint = if (isRowHidden) Color(0xFF717171) else Color(0xFFDADADA),
+                                    tint = if (isRowHidden) palette.textMuted else palette.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1491,7 +1491,7 @@ fun TimelineBarSection(
                                 Icon(
                                     imageVector = if (isRowMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = if (isRowMuted) "Unmute track row" else "Mute track row",
-                                    tint = if (isRowMuted) Color(0xFF717171) else Color(0xFFDADADA),
+                                    tint = if (isRowMuted) palette.textMuted else palette.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1516,7 +1516,7 @@ fun TimelineBarSection(
                 .width(2.5.dp)
                 .fillMaxHeight()
                 .zIndex(22f)
-                .background(Color.White)
+                .background(palette.playhead)
                 .testTag("fixed_center_playhead")
         )
 

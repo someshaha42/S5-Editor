@@ -69,8 +69,8 @@ fun GlossyRedPillButton(
     fontSize: Float = 13f
 ) {
     val palette = LocalS5Palette.current
-    val bgColor = if (palette.isDark) Color.White else Color(0xFF0F0F0F)
-    val fgColor = if (palette.isDark) Color(0xFF0F0F0F) else Color.White
+    val bgColor = palette.textPrimary
+    val fgColor = palette.onPrimaryAction
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -122,13 +122,13 @@ fun PuffyIconBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (isActive) Color(0xFF272727) else Color.Transparent),
+            .background(if (isActive) palette.cardElevated else Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isActive) Color(0xFFF5C400) else palette.textPrimary,
+            tint = if (isActive) palette.textPrimary else palette.textSecondary,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -144,18 +144,19 @@ fun PuffyPlayButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalS5Palette.current
     Box(
         modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(Color.White)
+            .background(palette.textPrimary)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color(0xFF0F0F0F),
+            tint = palette.onPrimaryAction,
             modifier = Modifier.size(28.dp)
         )
     }
@@ -178,6 +179,7 @@ fun RedBeadedSplitterBar(
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalS5Palette.current
     val barHeight = 30.dp
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var isDraggingSplitter by remember { mutableStateOf(false) }
@@ -186,7 +188,7 @@ fun RedBeadedSplitterBar(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .background(Color(0xFF0F0F0F))
+            .background(palette.barSurface)
             .then(
                 if (!isLocked) {
                     Modifier.pointerInput(Unit) {
@@ -207,7 +209,7 @@ fun RedBeadedSplitterBar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Clean flat horizontal dashed seam line (subtle grey, turns yellow while dragging)
+        // Clean flat horizontal dashed seam line (subtle charcoal border, highlights soft-white while dragging)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -221,7 +223,7 @@ fun RedBeadedSplitterBar(
             while (x < size.width) {
                 val endX = (x + dashW).coerceAtMost(size.width)
                 drawLine(
-                    color = if (isDraggingSplitter) Color(0xFFF5C400) else Color(0xFF333333),
+                    color = if (isDraggingSplitter) palette.selectionBorder else palette.borderSubtle,
                     start = Offset(x, cy),
                     end = Offset(endX, cy),
                     strokeWidth = strokeH,
@@ -246,13 +248,14 @@ fun RedBeadedSplitterBar(
                     modifier = Modifier
                         .size(width = 34.dp, height = 22.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isDraggingSplitter) Color(0xFFF5C400) else Color(0xFF1C1C1C)),
+                        .background(if (isDraggingSplitter) palette.textPrimary else palette.cardElevated)
+                        .border(1.dp, if (isDraggingSplitter) palette.textPrimary else palette.borderSubtle, RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.UnfoldMore,
                         contentDescription = stringResource(R.string.cd_splitter_toggle),
-                        tint = if (isDraggingSplitter) Color(0xFF0F0F0F) else Color.White,
+                        tint = if (isDraggingSplitter) palette.onPrimaryAction else palette.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -275,13 +278,14 @@ fun RedBeadedSplitterBar(
                         modifier = Modifier
                             .size(width = 30.dp, height = 22.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF1C1C1C)),
+                            .background(palette.cardElevated)
+                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(6.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Fullscreen,
                             contentDescription = stringResource(R.string.cd_fullscreen),
-                            tint = Color.White,
+                            tint = palette.textPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
