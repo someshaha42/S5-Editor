@@ -58,7 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,7 +65,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -143,7 +141,7 @@ fun TimelineBarSection(
     onBeginLayerDrag: () -> Unit,
     onSetLayerStart: (String, Long) -> Unit,
     onSetLayerRange: (String, Long, Long) -> Unit,
-    onDropLayerAt: (String, Int, Long) -> Unit,
+    onDropLayerOnTrackOrGap: (String, Int, Boolean, Long) -> Unit,
     onEndLayerDrag: () -> Unit,
     onThumbnailClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -168,18 +166,16 @@ fun TimelineBarSection(
     val latestOnToggleSelectLayer by rememberUpdatedState(onToggleSelectLayer)
     val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
     val latestOnBeginLayerDrag by rememberUpdatedState(onBeginLayerDrag)
-    val latestOnSetLayerStart by rememberUpdatedState(onSetLayerStart)
     val latestOnSetLayerRange by rememberUpdatedState(onSetLayerRange)
-    val latestOnDropLayerAt by rememberUpdatedState(onDropLayerAt)
+    val latestOnDropLayerOnTrackOrGap by rememberUpdatedState(onDropLayerOnTrackOrGap)
     val latestOnEndLayerDrag by rememberUpdatedState(onEndLayerDrag)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
-    // Active gesture state for translucent ghost drop-target preview & wall-to-wall docking
+    // Active gesture state for gap insertion line & wall-to-wall docking
     var draggingLayerId by remember { mutableStateOf<String?>(null) }
     var dragVisualOffsetX by remember { mutableFloatStateOf(0f) }
     var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragTargetRowIndex by remember { mutableStateOf<Int?>(null) }
-    var dragDockedNeighborId by remember { mutableStateOf<String?>(null) }
+    var dragInsertGapIndex by remember { mutableStateOf<Int?>(null) }
     var activeTrimLayerId by remember { mutableStateOf<String?>(null) }
     var activeTrimStartUs by remember { mutableStateOf(0L) }
     var activeTrimDurationUs by remember { mutableStateOf(0L) }
@@ -213,9 +209,9 @@ fun TimelineBarSection(
         }
     }
 
-    // Top layer in Timeline = Front in Canvas
-    val orderedLayers = remember(project.layers) {
-        project.layers.sortedByDescending { it.trackIndex }
+    // Top row in Timeline = Front in Canvas; multiple non-overlapping clips can share a row
+    val trackRows = remember(project.layers) {
+        groupLayersIntoRows(project.layers)
     }
 
     BoxWithConstraints(
@@ -259,7 +255,7 @@ fun TimelineBarSection(
         val thumbnailGap = 14.dp
         val rulerHeight = 28.dp
         val trackHeight = 50.dp
-        val trackSpacing = 8.dp
+        val trackSpacing = 16.dp
 
         // Scrollable Timeline Content moving smoothly UNDER the fixed center playhead
         Box(
@@ -372,15 +368,19 @@ fun TimelineBarSection(
 
                     val rowStepDp = trackHeight + trackSpacing
                     val rowStepPx = with(density) { rowStepDp.toPx() }
+                    val trackHeightPx = with(density) { trackHeight.toPx() }
+                    val trackSpacingPx = with(density) { trackSpacing.toPx() }
+                    val verticalUnlockPx = with(density) { 22.dp.toPx() }
                     val snapThresholdPx = with(density) { 10.dp.toPx() }
-                    val wallDockThresholdPx = with(density) { 18.dp.toPx() }
-                    val totalTracksHeight = if (orderedLayers.isEmpty()) {
+                    val wallDockThresholdPx = with(density) { 22.dp.toPx() }
+                    val edgeMarginPx = with(density) { 4.dp.toPx() }
+                    val totalTracksHeight = if (trackRows.isEmpty()) {
                         trackHeight
                     } else {
-                        trackHeight * orderedLayers.size + trackSpacing * (orderedLayers.size - 1)
+                        trackHeight * trackRows.size + trackSpacing * (trackRows.size - 1)
                     }
 
-                    // Stacked fixed-height tracks with spring row animation & translucent drop-target preview
+                    // Stacked fixed-height multi-clip track rows with spring row animation & clean gap insertion line
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -390,14 +390,14 @@ fun TimelineBarSection(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(vScroll, enabled = draggingLayerId == null && activeTrimLayerId == null)
-                                .padding(bottom = 16.dp)
+                                .padding(top = 12.dp, bottom = 20.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(totalTracksHeight)
                             ) {
-                            if (orderedLayers.isEmpty()) {
+                            if (trackRows.isEmpty()) {
                                 Box(
                                     modifier = Modifier
                                         .width(220.dp)
@@ -416,70 +416,47 @@ fun TimelineBarSection(
                                     )
                                 }
                             } else {
-                                // Subtle dashed drop-zone highlight band on the hovered target row (different row from dragged layer)
-                                val activeDragId = draggingLayerId
-                                val hoveredRowIdx = dragTargetRowIndex
-                                if (activeDragId != null && hoveredRowIdx != null) {
-                                    val draggedOriginIdx = orderedLayers.indexOfFirst { it.id == activeDragId }
-                                    if (hoveredRowIdx != draggedOriginIdx && hoveredRowIdx in orderedLayers.indices) {
-                                        val zoneY = rowStepDp * hoveredRowIdx
-                                        Box(
-                                            modifier = Modifier
-                                                .offset(y = zoneY)
-                                                .fillMaxWidth()
-                                                .height(trackHeight)
-                                                .zIndex(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color.White.copy(alpha = 0.08f))
-                                        ) {
-                                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                                drawRoundRect(
-                                                    color = Color.White.copy(alpha = 0.55f),
-                                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                                                    style = Stroke(
-                                                        width = 1.5.dp.toPx(),
-                                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                                                    )
-                                                )
-                                            }
-                                        }
+                                // Clean horizontal insertion line shown ONLY inside a gap between rows (or above top / below bottom)
+                                val gapIdx = dragInsertGapIndex
+                                if (draggingLayerId != null && gapIdx != null) {
+                                    val lineCenterY = when {
+                                        gapIdx <= 0 -> -(trackSpacing / 2)
+                                        gapIdx >= trackRows.size -> totalTracksHeight + (trackSpacing / 2)
+                                        else -> (rowStepDp * gapIdx) - (trackSpacing / 2)
                                     }
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(y = lineCenterY - 1.5.dp)
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .zIndex(8f)
+                                            .shadow(4.dp, RoundedCornerShape(2.dp), ambientColor = Color.White, spotColor = S5Red)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color.White)
+                                    )
                                 }
 
-                                orderedLayers.forEachIndexed { rowIndex, layer ->
+                                trackRows.forEachIndexed { rowIndex, rowClips ->
+                                    rowClips.forEach { layer ->
                                     key(layer.id) {
                                     val keyframes = project.keyframeTracks[layer.id]?.keyframes.orEmpty()
                                     val isSelected = layer.id == selectedLayerId
                                     val isDraggingThis = draggingLayerId == layer.id
                                     val isTrimmingThis = activeTrimLayerId == layer.id
-                                    val draggedOriginIdx = if (draggingLayerId != null) {
-                                        orderedLayers.indexOfFirst { it.id == draggingLayerId }
-                                    } else -1
-                                    val isDropTargetLayer = !isDraggingThis &&
-                                        draggingLayerId != null &&
-                                        dragTargetRowIndex == rowIndex &&
-                                        dragTargetRowIndex != draggedOriginIdx
-                                    val isDockedNeighbor = !isDraggingThis &&
-                                        draggingLayerId != null &&
-                                        dragDockedNeighborId == layer.id
 
                                     val animatedRowY by animateDpAsState(
                                         targetValue = rowStepDp * rowIndex,
                                         animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
                                         label = "timeline_row_y"
                                     )
+                                    // Existing layers stay 100% crisp (no dimming or ghost box overlays)
                                     val animatedAlpha by animateFloatAsState(
-                                        targetValue = when {
-                                            isDraggingThis -> 0.72f
-                                            isDropTargetLayer -> 0.34f
-                                            isDockedNeighbor -> 0.52f
-                                            else -> 1f
-                                        },
-                                        animationSpec = tween(durationMillis = 130),
+                                        targetValue = if (isDraggingThis) 0.85f else 1f,
+                                        animationSpec = tween(durationMillis = 120),
                                         label = "timeline_layer_alpha"
                                     )
                                     val animatedScale by animateFloatAsState(
-                                        targetValue = if (isDraggingThis) 1.03f else 1f,
+                                        targetValue = if (isDraggingThis) 1.02f else 1f,
                                         animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
                                         label = "timeline_layer_scale"
                                     )
@@ -535,24 +512,16 @@ fun TimelineBarSection(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(barBackground)
                                                 .border(
-                                                    width = when {
-                                                        isSelected || isDraggingThis -> 2.2.dp
-                                                        isDropTargetLayer || isDockedNeighbor -> 1.8.dp
-                                                        else -> 1.dp
-                                                    },
-                                                    color = when {
-                                                        isSelected || isDraggingThis -> S5Red
-                                                        isDropTargetLayer || isDockedNeighbor -> Color.White.copy(alpha = 0.85f)
-                                                        else -> Color.White.copy(alpha = 0.25f)
-                                                    },
+                                                    width = if (isSelected || isDraggingThis) 2.2.dp else 1.dp,
+                                                    color = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f),
                                                     shape = RoundedCornerShape(10.dp)
                                                 )
                                                 // Unified Gesture Controller:
                                                 //   - Short tap -> toggle select/deselect (NO popup menu!)
                                                 //   - Quick swipe -> falls through to horizontalScroll to scrub timeline
-                                                //   - Long-press (~240ms) -> ghosted translucent drag; hovering over another
-                                                //     row dims that row as drop preview; releasing cascades it down smoothly;
-                                                //     dragging near a neighbor's edge docks flush wall-to-wall!
+                                                //   - Long-press (~240ms) -> horizontal drag locks flat (no wobble) with
+                                                //     wall-to-wall same-row docking; dragging past vertical dead-zone
+                                                //     into a row gap displays a clean horizontal insertion line!
                                                 .pointerInput(layer.id) {
                                                     awaitEachGesture {
                                                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -601,20 +570,25 @@ fun TimelineBarSection(
                                                         latestOnSelectLayer(grabbedLayer.id)
                                                         latestOnBeginLayerDrag()
 
-                                                        val orderedAtStart = latestProject.layers.sortedByDescending { it.trackIndex }
-                                                        val startRowIdx = orderedAtStart.indexOfFirst { it.id == grabbedLayer.id }
-                                                            .coerceAtLeast(0)
+                                                        val rowsAtStart = groupLayersIntoRows(latestProject.layers)
+                                                        val startRowIdx = rowsAtStart.indexOfFirst { row ->
+                                                            row.any { it.id == grabbedLayer.id }
+                                                        }.coerceAtLeast(0)
+                                                        val isOriginSolo = (rowsAtStart.getOrNull(startRowIdx)?.size ?: 1) == 1
+
                                                         val initialStartUs = grabbedLayer.startTimeUs
                                                         val durationUs = grabbedLayer.durationUs
                                                         val startRoot = layerCoords?.localToRoot(downLocalPos) ?: downLocalPos
                                                         var currentSnappedStartUs = initialStartUs
                                                         var hoveredTargetIdx = startRowIdx
+                                                        var hoveredInsertAsNewRow = false
+                                                        var verticalUnlocked = false
+                                                        var lastReportedGap: Int? = null
 
                                                         draggingLayerId = grabbedLayer.id
                                                         dragVisualOffsetX = 0f
                                                         dragVisualOffsetY = 0f
-                                                        dragTargetRowIndex = startRowIdx
-                                                        dragDockedNeighborId = null
+                                                        dragInsertGapIndex = null
 
                                                         try {
                                                             while (true) {
@@ -631,75 +605,153 @@ fun TimelineBarSection(
                                                                     .toLong()
                                                                     .coerceAtLeast(0L)
 
-                                                                // Determine which track row the finger is currently hovering over
-                                                                val orderedNow = latestProject.layers.sortedByDescending { it.trackIndex }
-                                                                val rowShift = (rawDyPx / rowStepPx).roundToInt()
-                                                                val newTargetIdx = (startRowIdx + rowShift)
-                                                                    .coerceIn(0, orderedNow.lastIndex.coerceAtLeast(0))
-                                                                if (newTargetIdx != hoveredTargetIdx) {
-                                                                    hoveredTargetIdx = newTargetIdx
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                }
-                                                                dragTargetRowIndex = hoveredTargetIdx
+                                                                val rowsNow = groupLayersIntoRows(latestProject.layers)
+                                                                val rowCount = rowsNow.size.coerceAtLeast(1)
 
-                                                                // Compute wall-to-wall docking (wider threshold against neighbor edges)
-                                                                // and standard magnetic snap to 0 / playhead
+                                                                // Vertical dead-zone keeps horizontal drags strictly flat with zero wobble
+                                                                if (!verticalUnlocked && abs(rawDyPx) >= verticalUnlockPx) {
+                                                                    verticalUnlocked = true
+                                                                }
+
+                                                                val visualOffsetY: Float
+                                                                val newGapIdx: Int?
+                                                                if (!verticalUnlocked) {
+                                                                    hoveredTargetIdx = startRowIdx.coerceIn(0, rowCount - 1)
+                                                                    hoveredInsertAsNewRow = false
+                                                                    newGapIdx = null
+                                                                    visualOffsetY = 0f
+                                                                } else {
+                                                                    val minDragY = -(startRowIdx * rowStepPx) - trackHeightPx * 0.65f
+                                                                    val maxDragY = ((rowCount - 1 - startRowIdx).coerceAtLeast(0)) * rowStepPx + trackHeightPx * 0.65f
+                                                                    visualOffsetY = rawDyPx.coerceIn(minDragY, maxDragY)
+
+                                                                    val centerY = startRowIdx * rowStepPx + trackHeightPx / 2f + visualOffsetY
+                                                                    var matchedGap: Int? = null
+                                                                    when {
+                                                                        centerY < edgeMarginPx -> matchedGap = 0
+                                                                        centerY > (rowCount - 1) * rowStepPx + trackHeightPx - edgeMarginPx -> matchedGap = rowCount
+                                                                        else -> {
+                                                                            for (g in 1 until rowCount) {
+                                                                                val gapCenter = g * rowStepPx - trackSpacingPx / 2f
+                                                                                if (abs(centerY - gapCenter) <= trackSpacingPx * 0.85f) {
+                                                                                    matchedGap = g
+                                                                                    break
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+
+                                                                    // Dropping a solo row into the gap immediately above or below itself is a no-op
+                                                                    if (matchedGap != null && isOriginSolo && (matchedGap == startRowIdx || matchedGap == startRowIdx + 1)) {
+                                                                        hoveredTargetIdx = startRowIdx.coerceIn(0, rowCount - 1)
+                                                                        hoveredInsertAsNewRow = false
+                                                                        newGapIdx = null
+                                                                    } else if (matchedGap != null) {
+                                                                        hoveredTargetIdx = matchedGap
+                                                                        hoveredInsertAsNewRow = true
+                                                                        newGapIdx = matchedGap
+                                                                    } else {
+                                                                        val rowIdx = (centerY / rowStepPx).toInt().coerceIn(0, rowCount - 1)
+                                                                        hoveredTargetIdx = rowIdx
+                                                                        hoveredInsertAsNewRow = false
+                                                                        newGapIdx = null
+                                                                    }
+                                                                }
+
+                                                                if (newGapIdx != lastReportedGap) {
+                                                                    lastReportedGap = newGapIdx
+                                                                    if (newGapIdx != null) {
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    }
+                                                                }
+                                                                dragInsertGapIndex = newGapIdx
+
+                                                                // Magnetic edge docking + alignment guides
                                                                 val wallThresholdUs = ((wallDockThresholdPx / secPx) * 1_000_000f)
                                                                     .toLong()
-                                                                    .coerceAtLeast(65_000L)
+                                                                    .coerceAtLeast(80_000L)
                                                                 val playheadThresholdUs = ((snapThresholdPx / secPx) * 1_000_000f)
                                                                     .toLong()
                                                                     .coerceAtLeast(40_000L)
 
+                                                                val rowOthers = if (!hoveredInsertAsNewRow) {
+                                                                    rowsNow.getOrNull(hoveredTargetIdx)
+                                                                        ?.filter { it.id != grabbedLayer.id }
+                                                                        ?.sortedBy { it.startTimeUs }
+                                                                        .orEmpty()
+                                                                } else {
+                                                                    emptyList()
+                                                                }
+
                                                                 var bestStartUs = rawStartUs
                                                                 var bestGuideUs: Long? = null
-                                                                var bestNeighborId: String? = null
                                                                 var bestDist = Long.MAX_VALUE
 
-                                                                // Edge-to-edge docking against every other layer's walls
-                                                                latestProject.layers.forEach { other ->
-                                                                    if (other.id == grabbedLayer.id) return@forEach
-                                                                    // Dragged LEFT wall docking against other's RIGHT wall (flush right side)
-                                                                    val distLeftToRight = abs(rawStartUs - other.endTimeUs)
-                                                                    if (distLeftToRight <= wallThresholdUs && distLeftToRight < bestDist) {
-                                                                        bestDist = distLeftToRight
+                                                                // 1) Stronger wall-to-wall docking against clips on the target row
+                                                                rowOthers.forEach { other ->
+                                                                    val dLeftToRight = abs(rawStartUs - other.endTimeUs)
+                                                                    if (dLeftToRight <= wallThresholdUs && dLeftToRight < bestDist) {
+                                                                        bestDist = dLeftToRight
                                                                         bestStartUs = other.endTimeUs
                                                                         bestGuideUs = other.endTimeUs
-                                                                        bestNeighborId = other.id
                                                                     }
-                                                                    // Dragged RIGHT wall docking against other's LEFT wall (flush left side)
-                                                                    val distRightToLeft = abs((rawStartUs + durationUs) - other.startTimeUs)
-                                                                    if (distRightToLeft <= wallThresholdUs && distRightToLeft < bestDist) {
-                                                                        bestDist = distRightToLeft
+                                                                    val dRightToLeft = abs((rawStartUs + durationUs) - other.startTimeUs)
+                                                                    if (dRightToLeft <= wallThresholdUs && dRightToLeft < bestDist) {
+                                                                        bestDist = dRightToLeft
                                                                         bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(0L)
                                                                         bestGuideUs = other.startTimeUs
-                                                                        bestNeighborId = other.id
-                                                                    }
-                                                                    // Aligning start-to-start with other layer when not hovering vertically over it
-                                                                    val distStartToStart = abs(rawStartUs - other.startTimeUs)
-                                                                    if (distStartToStart <= playheadThresholdUs && distStartToStart < bestDist) {
-                                                                        bestDist = distStartToStart
-                                                                        bestStartUs = other.startTimeUs
-                                                                        bestGuideUs = other.startTimeUs
-                                                                        bestNeighborId = other.id
                                                                     }
                                                                 }
 
-                                                                // Snap to playhead or timeline start 00:00 if closer
+                                                                // 2) Standard alignment snap to other rows' edges
+                                                                latestProject.layers.forEach { other ->
+                                                                    if (other.id == grabbedLayer.id) return@forEach
+                                                                    val dL = abs(rawStartUs - other.endTimeUs)
+                                                                    if (dL <= playheadThresholdUs && dL < bestDist) {
+                                                                        bestDist = dL
+                                                                        bestStartUs = other.endTimeUs
+                                                                        bestGuideUs = other.endTimeUs
+                                                                    }
+                                                                    val dR = abs((rawStartUs + durationUs) - other.startTimeUs)
+                                                                    if (dR <= playheadThresholdUs && dR < bestDist) {
+                                                                        bestDist = dR
+                                                                        bestStartUs = (other.startTimeUs - durationUs).coerceAtLeast(0L)
+                                                                        bestGuideUs = other.startTimeUs
+                                                                    }
+                                                                    val dS = abs(rawStartUs - other.startTimeUs)
+                                                                    if (dS <= playheadThresholdUs && dS < bestDist) {
+                                                                        bestDist = dS
+                                                                        bestStartUs = other.startTimeUs
+                                                                        bestGuideUs = other.startTimeUs
+                                                                    }
+                                                                }
+
+                                                                // 3) Snap to 00:00 or playhead
                                                                 listOf(0L, latestCurrentTimeUs).forEach { anchor ->
                                                                     val dStart = abs(rawStartUs - anchor)
                                                                     if (dStart <= playheadThresholdUs && dStart < bestDist) {
                                                                         bestDist = dStart
                                                                         bestStartUs = anchor
                                                                         bestGuideUs = anchor
-                                                                        bestNeighborId = null
                                                                     }
                                                                     val dEnd = abs((rawStartUs + durationUs) - anchor)
                                                                     if (dEnd <= playheadThresholdUs && dEnd < bestDist) {
                                                                         bestDist = dEnd
                                                                         bestStartUs = (anchor - durationUs).coerceAtLeast(0L)
                                                                         bestGuideUs = anchor
-                                                                        bestNeighborId = null
+                                                                    }
+                                                                }
+
+                                                                // 4) Guarantee zero overlap on the same row — dock flush against closest free wall
+                                                                if (rowOthers.isNotEmpty()) {
+                                                                    val (resolvedStartUs, seamGuideUs) = resolveNonOverlappingStart(
+                                                                        desiredStartUs = bestStartUs,
+                                                                        durationUs = durationUs,
+                                                                        others = rowOthers
+                                                                    )
+                                                                    bestStartUs = resolvedStartUs
+                                                                    if (seamGuideUs != null) {
+                                                                        bestGuideUs = seamGuideUs
                                                                     }
                                                                 }
 
@@ -707,21 +759,22 @@ fun TimelineBarSection(
                                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 }
                                                                 snapGuideTimeUs = bestGuideUs
-                                                                dragDockedNeighborId = bestNeighborId
                                                                 currentSnappedStartUs = bestStartUs
 
                                                                 dragVisualOffsetX = ((bestStartUs - initialStartUs) / 1_000_000f) * secPx
-                                                                val maxUpPx = -(startRowIdx * rowStepPx)
-                                                                val maxDownPx = ((orderedNow.lastIndex - startRowIdx).coerceAtLeast(0)) * rowStepPx
-                                                                dragVisualOffsetY = rawDyPx.coerceIn(maxUpPx, maxDownPx)
+                                                                dragVisualOffsetY = visualOffsetY
                                                             }
                                                         } finally {
-                                                            latestOnDropLayerAt(grabbedLayer.id, hoveredTargetIdx, currentSnappedStartUs)
+                                                            latestOnDropLayerOnTrackOrGap(
+                                                                grabbedLayer.id,
+                                                                hoveredTargetIdx,
+                                                                hoveredInsertAsNewRow,
+                                                                currentSnappedStartUs
+                                                            )
                                                             draggingLayerId = null
                                                             dragVisualOffsetX = 0f
                                                             dragVisualOffsetY = 0f
-                                                            dragTargetRowIndex = null
-                                                            dragDockedNeighborId = null
+                                                            dragInsertGapIndex = null
                                                             snapGuideTimeUs = null
                                                             latestOnEndLayerDrag()
                                                         }
@@ -1069,6 +1122,7 @@ fun TimelineBarSection(
                                     }
                                     }
                                 }
+                                }
                             }
                             }
                         }
@@ -1150,6 +1204,59 @@ fun TimelineBarSection(
         }
 
     }
+}
+
+private fun groupLayersIntoRows(layers: List<EditorLayer>): List<List<EditorLayer>> {
+    return layers
+        .groupBy { it.trackIndex }
+        .entries
+        .sortedByDescending { it.key }
+        .map { it.value.sortedBy { l -> l.startTimeUs } }
+}
+
+private fun overlapsAny(startUs: Long, durationUs: Long, others: List<EditorLayer>): Boolean {
+    val endUs = startUs + durationUs
+    return others.any { o -> startUs < o.endTimeUs && endUs > o.startTimeUs }
+}
+
+/**
+ * Resolves a non-overlapping start time on a shared track row.
+ * Returns (resolvedStartUs, seamGuideTimeUs) where seamGuideTimeUs is non-null
+ * whenever the clip was snapped flush wall-to-wall against an existing clip.
+ */
+private fun resolveNonOverlappingStart(
+    desiredStartUs: Long,
+    durationUs: Long,
+    others: List<EditorLayer>
+): Pair<Long, Long?> {
+    val clampedDesired = desiredStartUs.coerceAtLeast(0L)
+    if (!overlapsAny(clampedDesired, durationUs, others)) {
+        return clampedDesired to null
+    }
+
+    var bestStart = (others.lastOrNull()?.endTimeUs ?: clampedDesired).coerceAtLeast(0L)
+    var bestSeam: Long? = others.lastOrNull()?.endTimeUs
+    var bestDist = Long.MAX_VALUE
+
+    fun consider(candidateStart: Long, seamUs: Long?) {
+        if (candidateStart < 0L) return
+        if (!overlapsAny(candidateStart, durationUs, others)) {
+            val d = abs(candidateStart - clampedDesired)
+            if (d < bestDist) {
+                bestDist = d
+                bestStart = candidateStart
+                bestSeam = seamUs
+            }
+        }
+    }
+
+    consider(0L, 0L)
+    others.forEach { other ->
+        consider(other.endTimeUs, other.endTimeUs)
+        consider(other.startTimeUs - durationUs, other.startTimeUs)
+    }
+
+    return bestStart to bestSeam
 }
 
 private fun findNearestSnap(targetUs: Long, candidates: List<Long>, thresholdUs: Long): Long? {

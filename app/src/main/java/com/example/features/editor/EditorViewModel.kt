@@ -640,6 +640,80 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    /**
+     * Moves [layerId] to [newStartTimeUs]:
+     * - When [insertAsNewRow] is false, places it inside existing visual row [targetVisualRow]
+     *   (joining side-by-side wall-to-wall with other non-overlapping clips on that same track).
+     * - When [insertAsNewRow] is true, creates a new track row at gap index [targetVisualRow]
+     *   (0 = above top row, size = below bottom row, k = between row k-1 and row k).
+     * Empty tracks are automatically compacted to sequential trackIndex values.
+     */
+    fun dropLayerOnTrackOrGap(
+        layerId: String,
+        targetVisualRow: Int,
+        insertAsNewRow: Boolean,
+        newStartTimeUs: Long
+    ) {
+        val current = _uiState.value.activeProject ?: return
+        val targetLayer = current.layers.firstOrNull { it.id == layerId } ?: return
+        val movedLayer = targetLayer.copy(startTimeUs = newStartTimeUs.coerceAtLeast(0L))
+
+        val fullRows = current.layers
+            .groupBy { it.trackIndex }
+            .entries
+            .sortedByDescending { it.key }
+        val origRowIdx = fullRows.indexOfFirst { entry -> entry.value.any { it.id == layerId } }
+        val wasSoloRow = origRowIdx >= 0 && fullRows[origRowIdx].value.size == 1
+
+        val updatedLayers = if (!insertAsNewRow && origRowIdx == targetVisualRow) {
+            // Stayed on the same track row (horizontal move or same-row wall-to-wall docking)
+            current.layers.map { if (it.id == layerId) movedLayer else it }
+        } else {
+            val grouped = fullRows
+                .map { entry ->
+                    entry.key to entry.value.filterNot { it.id == layerId }.toMutableList()
+                }
+                .filter { (_, clips) -> clips.isNotEmpty() }
+                .toMutableList()
+
+            if (insertAsNewRow) {
+                val adjustedInsertIdx = if (wasSoloRow && origRowIdx < targetVisualRow) {
+                    targetVisualRow - 1
+                } else {
+                    targetVisualRow
+                }.coerceIn(0, grouped.size)
+                grouped.add(adjustedInsertIdx, Int.MIN_VALUE to mutableListOf(movedLayer))
+            } else {
+                val targetTrackKey = fullRows.getOrNull(targetVisualRow)?.key
+                val destIdx = if (targetTrackKey != null) {
+                    grouped.indexOfFirst { it.first == targetTrackKey }
+                } else {
+                    -1
+                }
+                if (destIdx >= 0) {
+                    grouped[destIdx].second.add(movedLayer)
+                } else if (grouped.isEmpty()) {
+                    grouped.add(Int.MIN_VALUE to mutableListOf(movedLayer))
+                } else {
+                    val safeIdx = targetVisualRow.coerceIn(0, grouped.lastIndex)
+                    grouped[safeIdx].second.add(movedLayer)
+                }
+            }
+
+            grouped.flatMapIndexed { visualIdx, (_, rowClips) ->
+                val newTrackIdx = grouped.lastIndex - visualIdx
+                rowClips.sortedBy { it.startTimeUs }.map { it.copy(trackIndex = newTrackIdx) }
+            }
+        }
+
+        replaceProject(
+            current.copy(
+                layers = updatedLayers,
+                modifiedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
     fun moveLayerStart(layerId: String, deltaUs: Long) {
         updateActiveProject(pushUndo = false) { p ->
             p.copy(
