@@ -106,8 +106,8 @@ import kotlin.math.hypot
  *    Never holds pointerInput, never shrinks on selection, never duplicates selection UI.
  * 2. Fixed Gesture Input Layer: Lives in un-transformed Canvas coordinates.
  *    - Single-finger tap: Exact inverse-transform hit test to toggle select / deselect.
- *    - Two-finger gesture: Immutable baseline-relative Move + Pinch Zoom + Twist Rotation
- *      with explicit Pointer ID tracking and smooth AABB Canvas boundary clamping.
+ *    - Single-finger drag: Position translation (X, Y) only — never alters scale or rotation.
+ *    - Two-finger gesture: Scale (zoom) + Z-axis rotation only around the fixed center anchor point.
  * 3. Separate Selection Overlay Layer: Draws the clean outline + existing corner controls
  *    in Canvas space from the exact same final TransformState.
  */
@@ -442,8 +442,11 @@ fun CanvasPreviewSection(
                                                     val p = pressed[0]
                                                     p.consume()
 
-                                                    if (gestureSessionOpen && activeTargetId != null) {
-                                                        // If already in a gesture (e.g. transitioned 2 -> 1), re-anchor seamlessly!
+                                                    if (enteredMultiTouch) {
+                                                        // Strict separation: once a 2-finger zoom/rotate gesture started,
+                                                        // lifting one finger slightly early MUST NOT translate position X/Y.
+                                                        activeSingleBaseline = null
+                                                    } else if (gestureSessionOpen && activeTargetId != null) {
                                                         val targetLayer = latestVisibleLayers.firstOrNull {
                                                             it.id == activeTargetId && !it.isLocked
                                                         }
@@ -475,7 +478,7 @@ fun CanvasPreviewSection(
                                                                 )
                                                             }
                                                         }
-                                                    } else if (!enteredMultiTouch) {
+                                                    } else {
                                                         if (singlePointerId == null) {
                                                             singlePointerId = p.id
                                                             singleDownPos = p.position

@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -15,8 +16,9 @@ import kotlin.math.sin
  * Single source of truth for:
  * - Forward transform (Local -> Canvas), matching Compose graphicsLayer(TransformOrigin.Center)
  * - Inverse transform (Canvas -> Local), for exact rotated/scaled/flipped hit detection
- * - Immutable baseline-relative Two-Finger Move + Pinch Zoom + Twist Rotation
- * - Smooth AABB boundary clamping so objects never vanish outside the Canvas
+ * - Single-finger drag: Position translation (X, Y) only — never alters scale or rotation
+ * - Two-finger gesture: Scale (zoom) + Z-axis rotation only around the fixed center anchor point
+ * - Smooth AABB boundary clamping for single-finger dragging so objects stay reachable
  * - Separate Selection Overlay corner geometry (never alters or duplicates the object itself)
  */
 object SelectionService {
@@ -369,8 +371,11 @@ object SelectionService {
         val angleDeltaDeg = unwrapAngleDeltaDeg(baseline.metrics.angleDeg, latest.angleDeg)
 
         val baseT = sanitizeTransform(baseline.baselineTransform)
-        val nextScaleX = (baseT.scaleX * rawZoom).coerceIn(MIN_SCALE, MAX_SCALE)
-        val nextScaleY = (baseT.scaleY * rawZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+        val minZoom = max(MIN_SCALE / baseT.scaleX, MIN_SCALE / baseT.scaleY)
+        val maxZoom = min(MAX_SCALE / baseT.scaleX, MAX_SCALE / baseT.scaleY)
+        val effectiveZoom = if (minZoom <= maxZoom) rawZoom.coerceIn(minZoom, maxZoom) else rawZoom
+        val nextScaleX = (baseT.scaleX * effectiveZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+        val nextScaleY = (baseT.scaleY * effectiveZoom).coerceIn(MIN_SCALE, MAX_SCALE)
 
         // STRICT POSITION LOCK: Two-finger gestures MUST NEVER translate positionX or positionY!
         return sanitizeTransform(

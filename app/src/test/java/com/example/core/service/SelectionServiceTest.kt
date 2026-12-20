@@ -254,4 +254,22 @@ class SelectionServiceTest {
         assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedY))
         assertEquals(expected, SelectionService.objectCornersInCanvas(canvas, objSize, flippedBoth))
     }
+
+    @Test
+    fun anisotropicClamp_preservesAspectRatioAndPosition() {
+        val baseT = TransformState(positionX = 12f, positionY = -34f, scaleX = 2.0f, scaleY = 1.0f, rotationDeg = 10f)
+        val p1 = SelectionService.Point2D(150f, 300f)
+        val p2Start = SelectionService.Point2D(250f, 300f)
+        val p2End = SelectionService.Point2D(550f, 300f) // 4x zoom exceeds MAX_SCALE=5 for scaleX
+
+        val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, p2Start.x, p2Start.y)
+        val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, p2Start.x, p2Start.y)
+
+        val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1.x, p1.y, p2End.x, p2End.y, canvas, objSize)
+
+        assertEquals(SelectionService.MAX_SCALE, result.scaleX, 0.001f)
+        assertEquals(2.5f, result.scaleY, 0.001f) // preserves 2:1 ratio
+        assertEquals(12f, result.positionX, 0f)
+        assertEquals(-34f, result.positionY, 0f)
+    }
 }
