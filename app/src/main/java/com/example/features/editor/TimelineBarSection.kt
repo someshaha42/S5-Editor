@@ -109,7 +109,6 @@ import com.example.ui.theme.S5TextYellowTop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -180,6 +179,7 @@ fun TimelineBarSection(
     var activeTrimStartUs by remember { mutableStateOf(0L) }
     var activeTrimDurationUs by remember { mutableStateOf(0L) }
     var snapGuideTimeUs by remember { mutableStateOf<Long?>(null) }
+    var isPinchZooming by remember { mutableStateOf(false) }
 
     // Scroll -> Playhead time (only when user naturally scrolls/flings the timeline)
     LaunchedEffect(hScroll) {
@@ -218,33 +218,42 @@ fun TimelineBarSection(
         modifier = modifier
             .fillMaxWidth()
             .background(palette.backgroundBrush)
-            // Two-finger pinch to zoom timeline content around fixed center playhead
+            // Strictly HORIZONTAL two-finger pinch to zoom timeline around fixed center playhead
+            // Vertical finger movement/spreading has zero effect on zoom or vertical scroll.
             .pointerInput(Unit) {
+                val minHorizontalSpanPx = with(density) { 20.dp.toPx() }
                 awaitEachGesture {
-                    var lastDist: Float? = null
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size >= 2) {
-                            val d = hypot(
-                                pressed[0].position.x - pressed[1].position.x,
-                                pressed[0].position.y - pressed[1].position.y
-                            ).coerceAtLeast(1f)
-                            val prev = lastDist
-                            if (prev == null) {
-                                lastDist = d
-                            } else {
-                                val factor = (d / prev).coerceIn(0.75f, 1.32f)
-                                if (abs(factor - 1f) > 0.005f) {
-                                    onZoomTimeline(factor)
-                                    lastDist = d
+                    var lastSpanX: Float? = null
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 2) {
+                                isPinchZooming = true
+                                val dx = abs(pressed[0].position.x - pressed[1].position.x)
+                                if (dx >= minHorizontalSpanPx) {
+                                    val prev = lastSpanX
+                                    if (prev == null) {
+                                        lastSpanX = dx
+                                    } else {
+                                        val factor = (dx / prev).coerceIn(0.75f, 1.32f)
+                                        if (abs(factor - 1f) > 0.005f) {
+                                            onZoomTimeline(factor)
+                                            lastSpanX = dx
+                                        }
+                                    }
+                                } else {
+                                    lastSpanX = null
                                 }
+                                pressed.forEach { it.consume() }
+                            } else {
+                                isPinchZooming = false
+                                lastSpanX = null
                             }
-                            pressed.forEach { it.consume() }
-                        } else {
-                            lastDist = null
                         }
+                    } finally {
+                        isPinchZooming = false
                     }
                 }
             }
@@ -270,7 +279,10 @@ fun TimelineBarSection(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .horizontalScroll(hScroll, enabled = draggingLayerId == null && activeTrimLayerId == null)
+                    .horizontalScroll(
+                        hScroll,
+                        enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming
+                    )
                     .padding(top = 4.dp),
                 verticalAlignment = Alignment.Top
             ) {
@@ -396,7 +408,10 @@ fun TimelineBarSection(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(vScroll, enabled = draggingLayerId == null && activeTrimLayerId == null)
+                                .verticalScroll(
+                                    vScroll,
+                                    enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming
+                                )
                                 .padding(top = 12.dp, bottom = 20.dp)
                         ) {
                             Box(
@@ -495,7 +510,14 @@ fun TimelineBarSection(
                                             .offset(y = animatedRowY)
                                             .fillMaxWidth()
                                             .height(trackHeight)
-                                            .zIndex(if (isDraggingThis) 10f else if (isSelected) 2f else 0f)
+                                            .zIndex(
+                                                when {
+                                                    isDraggingThis -> 10f
+                                                    isTrimmingThis -> 9f
+                                                    isSelected -> 4f
+                                                    else -> 0f
+                                                }
+                                            )
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -861,8 +883,8 @@ fun TimelineBarSection(
                                                     modifier = Modifier
                                                         .fillMaxSize()
                                                         .padding(
-                                                            start = if (isSelected) 18.dp else 6.dp,
-                                                            end = if (isSelected && widthDp >= 96.dp) 54.dp else 6.dp
+                                                            start = 6.dp,
+                                                            end = if (isSelected && widthDp >= 96.dp) 44.dp else 6.dp
                                                         ),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -954,11 +976,11 @@ fun TimelineBarSection(
                                             }
 
                                             // Live clip duration badge when selected or trimming (hidden on ultra-narrow clips)
-                                            if ((isSelected && widthDp >= 96.dp) || (isTrimmingThis && widthDp >= 64.dp)) {
+                                            if ((isSelected && widthDp >= 84.dp) || (isTrimmingThis && widthDp >= 52.dp)) {
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
-                                                        .padding(end = 18.dp)
+                                                        .padding(end = 6.dp)
                                                         .clip(RoundedCornerShape(5.dp))
                                                         .background(Color.Black.copy(alpha = 0.62f))
                                                         .padding(horizontal = 4.dp, vertical = 1.dp)
@@ -973,163 +995,218 @@ fun TimelineBarSection(
                                                     )
                                                 }
                                             }
+                                        }
 
-                                            // Left & right trim handles when selected (root-coordinate delta, magnetic snap)
-                                            if (isSelected && !layer.isLocked) {
-                                                val trimHandleWidth = (widthDp / 3f).coerceIn(6.dp, 16.dp)
-                                                // Left edge handle
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.CenterStart)
-                                                        .width(trimHandleWidth)
-                                                        .fillMaxHeight()
-                                                        .background(Color.White)
-                                                        .pointerInput(layer.id) {
-                                                            awaitEachGesture {
-                                                                val down = awaitFirstDown(requireUnconsumed = false)
-                                                                down.consume()
-                                                                val curLayer = latestLayer
-                                                                if (curLayer.isLocked) return@awaitEachGesture
+                                        // OUTER WHITE ROUNDED TRIM HANDLES (< / >)
+                                        // Positioned OUTSIDE the clip body so trimming locks the clip strictly in place:
+                                        //   - Grabbing on Initial pass prevents clip drag, timeline scroll, or deselection.
+                                        //   - Generous 36.dp hitbox straddling each edge makes thumb grabs effortless.
+                                        //   - Per-handle LayoutCoordinates keeps root-space tracking 100% exact even when
+                                        //     the finger moves far away from the handle or across lower tracks.
+                                        if (isSelected && !layer.isLocked && !isDraggingThis) {
+                                            val visualHandleW = 18.dp
+                                            val handleOuterHit = 14.dp
+                                            val handleInnerHit = 4.dp
+                                            val handleTouchW = visualHandleW + handleOuterHit + handleInnerHit
+                                            var leftHandleCoords by remember(layer.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                                            var rightHandleCoords by remember(layer.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
-                                                                val fixedEndUs = curLayer.endTimeUs
-                                                                val initStartUs = curLayer.startTimeUs
-                                                                val startRoot = layerCoords?.localToRoot(down.position) ?: down.position
-                                                                activeTrimLayerId = curLayer.id
-                                                                activeTrimStartUs = initStartUs
-                                                                activeTrimDurationUs = curLayer.durationUs
-                                                                latestOnBeginLayerDrag()
+                                            // Left Trim Handle (<) — locks RIGHT edge (fixedEndUs), trims only LEFT edge
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = startDp - visualHandleW - handleOuterHit)
+                                                    .width(handleTouchW)
+                                                    .height(trackHeight)
+                                                    .zIndex(8f)
+                                                    .onGloballyPositioned { leftHandleCoords = it }
+                                                    .pointerInput(layer.id) {
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(
+                                                                requireUnconsumed = false,
+                                                                pass = PointerEventPass.Initial
+                                                            )
+                                                            val curLayer = latestLayer
+                                                            if (curLayer.isLocked) return@awaitEachGesture
+                                                            down.consume()
 
-                                                                var nextStart = initStartUs
-                                                                try {
-                                                                    while (true) {
-                                                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                        change.consume()
-                                                                        if (!change.pressed) break
+                                                            val fixedEndUs = curLayer.endTimeUs
+                                                            val initStartUs = curLayer.startTimeUs
+                                                            val startRootX = leftHandleCoords?.localToRoot(down.position)?.x ?: down.position.x
+                                                            activeTrimLayerId = curLayer.id
+                                                            activeTrimStartUs = initStartUs
+                                                            activeTrimDurationUs = curLayer.durationUs
+                                                            snapGuideTimeUs = initStartUs
+                                                            latestOnBeginLayerDrag()
 
-                                                                        val curRoot = layerCoords?.localToRoot(change.position) ?: change.position
-                                                                        val dxPx = curRoot.x - startRoot.x
-                                                                        val secPx = latestPxPerSecPx.coerceAtLeast(1f)
-                                                                        val rawStart = (initStartUs + (dxPx / secPx) * 1_000_000f)
-                                                                            .toLong()
-                                                                            .coerceIn(0L, fixedEndUs - MIN_LAYER_DURATION_US)
+                                                            var nextStart = initStartUs
+                                                            var lastSnapUs: Long? = null
+                                                            try {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                    if (event.changes.count { it.pressed } >= 2) break
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    change.consume()
+                                                                    if (!change.pressed) break
 
-                                                                        val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
-                                                                        val candidates = buildList {
-                                                                            add(0L)
-                                                                            add(latestCurrentTimeUs)
-                                                                            latestProject.layers.forEach { other ->
-                                                                                if (other.id != curLayer.id) {
-                                                                                    add(other.startTimeUs)
-                                                                                    add(other.endTimeUs)
-                                                                                }
+                                                                    val curRootX = leftHandleCoords?.localToRoot(change.position)?.x ?: change.position.x
+                                                                    val dxPx = curRootX - startRootX
+                                                                    val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                    val rawStart = (initStartUs + (dxPx / secPx) * 1_000_000f)
+                                                                        .toLong()
+                                                                        .coerceIn(0L, fixedEndUs - MIN_LAYER_DURATION_US)
+
+                                                                    val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                    val candidates = buildList {
+                                                                        add(0L)
+                                                                        add(latestCurrentTimeUs)
+                                                                        latestProject.layers.forEach { other ->
+                                                                            if (other.id != curLayer.id) {
+                                                                                add(other.startTimeUs)
+                                                                                add(other.endTimeUs)
                                                                             }
                                                                         }
-                                                                        val snapped = findNearestSnap(rawStart, candidates, thresholdUs)
-                                                                        nextStart = if (snapped != null && snapped in 0L..(fixedEndUs - MIN_LAYER_DURATION_US)) {
-                                                                            snapGuideTimeUs = snapped
-                                                                            snapped
-                                                                        } else {
-                                                                            snapGuideTimeUs = null
-                                                                            rawStart
-                                                                        }
-                                                                        activeTrimStartUs = nextStart
-                                                                        activeTrimDurationUs = fixedEndUs - nextStart
                                                                     }
-                                                                } finally {
-                                                                    latestOnSetLayerRange(curLayer.id, nextStart, fixedEndUs - nextStart)
-                                                                    activeTrimLayerId = null
-                                                                    snapGuideTimeUs = null
-                                                                    latestOnEndLayerDrag()
+                                                                    val snapped = findNearestSnap(rawStart, candidates, thresholdUs)
+                                                                    nextStart = if (snapped != null && snapped in 0L..(fixedEndUs - MIN_LAYER_DURATION_US)) {
+                                                                        if (snapped != lastSnapUs) {
+                                                                            lastSnapUs = snapped
+                                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        }
+                                                                        snapped
+                                                                    } else {
+                                                                        lastSnapUs = null
+                                                                        rawStart
+                                                                    }
+                                                                    snapGuideTimeUs = nextStart
+                                                                    activeTrimStartUs = nextStart
+                                                                    activeTrimDurationUs = fixedEndUs - nextStart
                                                                 }
+                                                            } finally {
+                                                                latestOnSetLayerRange(curLayer.id, nextStart, fixedEndUs - nextStart)
+                                                                activeTrimLayerId = null
+                                                                snapGuideTimeUs = null
+                                                                latestOnEndLayerDrag()
                                                             }
                                                         }
-                                                        .testTag("trim_left_${layer.id}"),
+                                                    }
+                                                    .testTag("trim_left_${layer.id}"),
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(end = handleInnerHit)
+                                                        .width(visualHandleW)
+                                                        .fillMaxHeight()
+                                                        .shadow(4.dp, RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
+                                                        .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
+                                                        .background(Color.White),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                                         contentDescription = "Trim start",
                                                         tint = Color(0xFF1A1A1E),
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(15.dp)
                                                     )
                                                 }
+                                            }
 
-                                                // Right edge handle
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.CenterEnd)
-                                                        .width(trimHandleWidth)
-                                                        .fillMaxHeight()
-                                                        .background(Color.White)
-                                                        .pointerInput(layer.id) {
-                                                            awaitEachGesture {
-                                                                val down = awaitFirstDown(requireUnconsumed = false)
-                                                                down.consume()
-                                                                val curLayer = latestLayer
-                                                                if (curLayer.isLocked) return@awaitEachGesture
+                                            // Right Trim Handle (>) — locks LEFT edge (fixedStartUs), trims only RIGHT edge
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = startDp + widthDp - handleInnerHit)
+                                                    .width(handleTouchW)
+                                                    .height(trackHeight)
+                                                    .zIndex(8f)
+                                                    .onGloballyPositioned { rightHandleCoords = it }
+                                                    .pointerInput(layer.id) {
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(
+                                                                requireUnconsumed = false,
+                                                                pass = PointerEventPass.Initial
+                                                            )
+                                                            val curLayer = latestLayer
+                                                            if (curLayer.isLocked) return@awaitEachGesture
+                                                            down.consume()
 
-                                                                val fixedStartUs = curLayer.startTimeUs
-                                                                val initEndUs = curLayer.endTimeUs
-                                                                val startRoot = layerCoords?.localToRoot(down.position) ?: down.position
-                                                                activeTrimLayerId = curLayer.id
-                                                                activeTrimStartUs = fixedStartUs
-                                                                activeTrimDurationUs = curLayer.durationUs
-                                                                latestOnBeginLayerDrag()
+                                                            val fixedStartUs = curLayer.startTimeUs
+                                                            val initEndUs = curLayer.endTimeUs
+                                                            val startRootX = rightHandleCoords?.localToRoot(down.position)?.x ?: down.position.x
+                                                            activeTrimLayerId = curLayer.id
+                                                            activeTrimStartUs = fixedStartUs
+                                                            activeTrimDurationUs = curLayer.durationUs
+                                                            snapGuideTimeUs = initEndUs
+                                                            latestOnBeginLayerDrag()
 
-                                                                var nextDur = curLayer.durationUs
-                                                                try {
-                                                                    while (true) {
-                                                                        val event = awaitPointerEvent(PointerEventPass.Main)
-                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                        change.consume()
-                                                                        if (!change.pressed) break
+                                                            var nextDur = curLayer.durationUs
+                                                            var lastSnapUs: Long? = null
+                                                            try {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                                    if (event.changes.count { it.pressed } >= 2) break
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    change.consume()
+                                                                    if (!change.pressed) break
 
-                                                                        val curRoot = layerCoords?.localToRoot(change.position) ?: change.position
-                                                                        val dxPx = curRoot.x - startRoot.x
-                                                                        val secPx = latestPxPerSecPx.coerceAtLeast(1f)
-                                                                        val rawEnd = (initEndUs + (dxPx / secPx) * 1_000_000f)
-                                                                            .toLong()
-                                                                            .coerceAtLeast(fixedStartUs + MIN_LAYER_DURATION_US)
+                                                                    val curRootX = rightHandleCoords?.localToRoot(change.position)?.x ?: change.position.x
+                                                                    val dxPx = curRootX - startRootX
+                                                                    val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                    val rawEnd = (initEndUs + (dxPx / secPx) * 1_000_000f)
+                                                                        .toLong()
+                                                                        .coerceAtLeast(fixedStartUs + MIN_LAYER_DURATION_US)
 
-                                                                        val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
-                                                                        val candidates = buildList {
-                                                                            add(latestCurrentTimeUs)
-                                                                            latestProject.layers.forEach { other ->
-                                                                                if (other.id != curLayer.id) {
-                                                                                    add(other.startTimeUs)
-                                                                                    add(other.endTimeUs)
-                                                                                }
+                                                                    val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                    val candidates = buildList {
+                                                                        add(latestCurrentTimeUs)
+                                                                        latestProject.layers.forEach { other ->
+                                                                            if (other.id != curLayer.id) {
+                                                                                add(other.startTimeUs)
+                                                                                add(other.endTimeUs)
                                                                             }
                                                                         }
-                                                                        val snapped = findNearestSnap(rawEnd, candidates, thresholdUs)
-                                                                        val finalEnd = if (snapped != null && snapped >= fixedStartUs + MIN_LAYER_DURATION_US) {
-                                                                            snapGuideTimeUs = snapped
-                                                                            snapped
-                                                                        } else {
-                                                                            snapGuideTimeUs = null
-                                                                            rawEnd
-                                                                        }
-                                                                        nextDur = finalEnd - fixedStartUs
-                                                                        activeTrimStartUs = fixedStartUs
-                                                                        activeTrimDurationUs = nextDur
                                                                     }
-                                                                } finally {
-                                                                    latestOnSetLayerRange(curLayer.id, fixedStartUs, nextDur)
-                                                                    activeTrimLayerId = null
-                                                                    snapGuideTimeUs = null
-                                                                    latestOnEndLayerDrag()
+                                                                    val snapped = findNearestSnap(rawEnd, candidates, thresholdUs)
+                                                                    val finalEnd = if (snapped != null && snapped >= fixedStartUs + MIN_LAYER_DURATION_US) {
+                                                                        if (snapped != lastSnapUs) {
+                                                                            lastSnapUs = snapped
+                                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                        }
+                                                                        snapped
+                                                                    } else {
+                                                                        lastSnapUs = null
+                                                                        rawEnd
+                                                                    }
+                                                                    snapGuideTimeUs = finalEnd
+                                                                    nextDur = finalEnd - fixedStartUs
+                                                                    activeTrimStartUs = fixedStartUs
+                                                                    activeTrimDurationUs = nextDur
                                                                 }
+                                                            } finally {
+                                                                latestOnSetLayerRange(curLayer.id, fixedStartUs, nextDur)
+                                                                activeTrimLayerId = null
+                                                                snapGuideTimeUs = null
+                                                                latestOnEndLayerDrag()
                                                             }
                                                         }
-                                                        .testTag("trim_right_${layer.id}"),
+                                                    }
+                                                    .testTag("trim_right_${layer.id}"),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(start = handleInnerHit)
+                                                        .width(visualHandleW)
+                                                        .fillMaxHeight()
+                                                        .shadow(4.dp, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                                                        .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                                                        .background(Color.White),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                         contentDescription = "Trim end",
                                                         tint = Color(0xFF1A1A1E),
-                                                        modifier = Modifier.size(14.dp)
+                                                        modifier = Modifier.size(15.dp)
                                                     )
                                                 }
                                             }
@@ -1378,45 +1455,50 @@ private fun TimelineVideoFilmstrip(
     modifier: Modifier = Modifier
 ) {
     val uriStr = layer.mediaUri
-    val tileCount = (widthDp.value / 48f).toInt().coerceIn(1, 16)
+    // Lock tile count & sample timestamps to clip duration (not dynamic widthDp)
+    // so tiles never pop in/out, reload, or jitter while zooming/stretching horizontally.
+    val tileCount = remember(layer.id, layer.durationUs) {
+        (layer.durationUs / 1_000_000f).roundToInt().coerceIn(2, 8)
+    }
+    val showDividers = (widthDp / tileCount) >= 20.dp
 
     Box(modifier = modifier) {
         Row(modifier = Modifier.fillMaxSize()) {
             for (i in 0 until tileCount) {
-                if (!uriStr.isNullOrBlank()) {
-                    val sampleTimeUs = if (tileCount > 1) {
-                        (layer.durationUs * i) / tileCount
+                key(layer.id, uriStr, i) {
+                    if (!uriStr.isNullOrBlank()) {
+                        val sampleTimeUs = remember(layer.durationUs, i, tileCount) {
+                            (layer.durationUs * i) / tileCount
+                        }
+                        VideoFrameTile(
+                            uriString = uriStr,
+                            timeUs = sampleTimeUs,
+                            contentDescription = if (i == 0) layer.name else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    } else if (layer.useDemoArt) {
+                        Image(
+                            painter = painterResource(R.drawable.img_demo_scene),
+                            contentDescription = if (i == 0) layer.name else null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
                     } else {
-                        0L
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(layer.accentColorHex))
+                        )
                     }
-                    VideoFrameTile(
-                        uriString = uriStr,
-                        timeUs = sampleTimeUs,
-                        contentDescription = if (i == 0) layer.name else null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                } else if (layer.useDemoArt) {
-                    Image(
-                        painter = painterResource(R.drawable.img_demo_scene),
-                        contentDescription = if (i == 0) layer.name else null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color(layer.accentColorHex))
-                    )
                 }
 
                 // Crisp white vertical frame separator between filmstrip tiles
-                if (i < tileCount - 1) {
+                if (showDividers && i < tileCount - 1) {
                     Box(
                         modifier = Modifier
                             .width(1.5.dp)
@@ -1431,6 +1513,8 @@ private fun TimelineVideoFilmstrip(
 
 /**
  * PHOTO / IMAGE / PNG Layer Strip: single continuous wide panoramic image without tiling dividers.
+ * Uses fixed Coil decode size, no crossfade, and FillBounds so vertical framing never jumps
+ * or flickers while stretching horizontally.
  */
 @Composable
 private fun TimelinePanoramicImageStrip(
@@ -1446,13 +1530,14 @@ private fun TimelinePanoramicImageStrip(
                 val request = remember(uriStr) {
                     ImageRequest.Builder(context)
                         .data(uriStr)
-                        .crossfade(true)
+                        .size(640, 160)
+                        .crossfade(false)
                         .build()
                 }
                 AsyncImage(
                     model = request,
                     contentDescription = layer.name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1460,7 +1545,7 @@ private fun TimelinePanoramicImageStrip(
                 Image(
                     painter = painterResource(R.drawable.img_demo_scene),
                     contentDescription = layer.name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1496,7 +1581,7 @@ private fun VideoFrameTile(
         Image(
             bitmap = bmp.asImageBitmap(),
             contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.FillBounds,
             modifier = modifier
         )
     } else {
@@ -1504,11 +1589,12 @@ private fun VideoFrameTile(
             model = remember(uriString) {
                 ImageRequest.Builder(context)
                     .data(uriString)
-                    .crossfade(true)
+                    .size(320, 180)
+                    .crossfade(false)
                     .build()
             },
             contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.FillBounds,
             modifier = modifier
         )
     }
