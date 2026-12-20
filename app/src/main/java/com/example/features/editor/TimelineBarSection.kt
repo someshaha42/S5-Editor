@@ -39,8 +39,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -151,6 +153,8 @@ fun TimelineBarSection(
     onEndLayerDrag: () -> Unit,
     onPausePlayback: () -> Unit,
     onThumbnailClick: () -> Unit,
+    onToggleRowHidden: (Int) -> Unit = {},
+    onToggleRowLocked: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -295,6 +299,10 @@ fun TimelineBarSection(
         val rulerHeight = 28.dp
         val trackHeight = 36.dp
         val trackSpacing = 8.dp
+        val tracksTopInset = rulerHeight + 4.dp
+        val tracksInnerTopPad = 8.dp
+        val tracksInnerBottomPad = 96.dp
+        val rowStepDp = trackHeight + trackSpacing
 
         // Scrollable Timeline Content moving smoothly UNDER the fixed center playhead
         Box(
@@ -304,10 +312,6 @@ fun TimelineBarSection(
                     detectTapGestures(onTap = { onDeselectAll() })
                 }
         ) {
-            val tracksTopInset = rulerHeight + 4.dp
-            val tracksInnerTopPad = 8.dp
-            val tracksInnerBottomPad = 20.dp
-            val rowStepDp = trackHeight + trackSpacing
 
             Box(
                 modifier = Modifier
@@ -420,10 +424,13 @@ fun TimelineBarSection(
 
                 // Main Time Ruler Row + Vertically Scrollable Layer Tracks (origin x = 0 is 00:00).
                 // Includes trailing halfViewport so recessed track grooves continue seamlessly past the right edge.
-                Column(
+                Box(
                     modifier = Modifier
                         .width(timelineContentWidth + halfViewport)
                         .fillMaxHeight()
+                ) {
+                Column(
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     // Inline MM:SS Ruler Row (same band as the fixed glossy red pill!)
                     Box(
@@ -1489,6 +1496,21 @@ fun TimelineBarSection(
                         }
                     }
                 }
+
+                // Crisp solid white vertical END line at the exact end of the longest layer
+                if (project.layers.isNotEmpty()) {
+                    val endLineX = ((project.endingPointUs / 1_000_000f) * pxPerSec).dp
+                    Box(
+                        modifier = Modifier
+                            .offset(x = endLineX - 1.25.dp)
+                            .width(2.5.dp)
+                            .fillMaxHeight()
+                            .zIndex(14f)
+                            .background(Color.White)
+                            .testTag("timeline_end_line")
+                    )
+                }
+                }
                 }
 
                 // NON-INTERACTIVE HOLLOW WHITE OUTLINE OVERLAY (x < 0 behind the 00:00 wall)
@@ -1549,55 +1571,99 @@ fun TimelineBarSection(
             }
         }
 
-        // FIXED CENTER PLAYHEAD (Red Vertical Line)
+        // LEFT STICKY EYE + LOCK TRACK CONTROL RAIL (aligned row-by-row with occupied track rows)
+        val railScrollOffsetDp = with(density) { vScroll.value.toDp() }
+        val railWidth = 58.dp
+        val railGrooveColor = if (palette.isDark) Color(0xFF1E2128) else Color(0xFFE7EAF0)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .width(railWidth)
+                .fillMaxHeight()
+                .zIndex(20f)
+                .background(if (palette.isDark) Color(0xFF16181D) else palette.barSurface)
+        ) {
+            // Subtle vertical hairline separating rail from Thumbnail / timeline
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.08f))
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = rulerHeight + 8.dp)
+                    .clipToBounds()
+            ) {
+                trackRows.forEachIndexed { rowIndex, rowClips ->
+                    val trackIdx = rowClips.firstOrNull()?.trackIndex ?: return@forEachIndexed
+                    val isRowHidden = rowClips.all { it.isHidden }
+                    val isRowLocked = rowClips.all { it.isLocked }
+                    val rowY = tracksInnerTopPad + (rowStepDp * rowIndex) - railScrollOffsetDp
+                    Row(
+                        modifier = Modifier
+                            .offset(y = rowY)
+                            .fillMaxWidth()
+                            .height(trackHeight)
+                            .background(railGrooveColor.copy(alpha = 0.78f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    latestOnPausePlayback()
+                                    onToggleRowHidden(trackIdx)
+                                }
+                                .testTag("track_rail_eye_$trackIdx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isRowHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (isRowHidden) "Show track row" else "Hide track row",
+                                tint = if (isRowHidden) S5Red else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    latestOnPausePlayback()
+                                    onToggleRowLocked(trackIdx)
+                                }
+                                .testTag("track_rail_lock_$trackIdx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isRowLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (isRowLocked) "Unlock track row" else "Lock track row",
+                                tint = if (isRowLocked) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.90f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // FIXED CENTER PLAYHEAD (Crisp White Vertical Line spanning straight down behind floating toolbar)
         // Lives OUTSIDE the scroll container — NEVER moves with scroll, zoom, layer drag, or selection!
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 18.dp)
                 .width(2.5.dp)
                 .fillMaxHeight()
-                .background(S5Red)
+                .zIndex(22f)
+                .background(Color.White)
                 .testTag("fixed_center_playhead")
         )
-
-        // Centered Glossy 3D Red MM:SS Pill directly above the playhead line
-        // Top-right white ending-time pill is intentionally removed to match the redesigned timeline.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 4.dp)
-                .shadow(
-                    elevation = 8.dp,
-                    shape = RoundedCornerShape(13.dp),
-                    ambientColor = Color.Black,
-                    spotColor = S5Red
-                )
-                .clip(RoundedCornerShape(13.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(S5RedBright, S5Red, S5RedDeep)
-                    )
-                )
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.55f), Color.Transparent)
-                    ),
-                    shape = RoundedCornerShape(13.dp)
-                )
-                .padding(horizontal = 12.dp, vertical = 3.dp)
-                .testTag("timeline_time_pill")
-        ) {
-            Text(
-                text = formatShortTimeUs(currentTimeUs),
-                color = Color.White,
-                fontFamily = JetBrainsMonoFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                letterSpacing = 0.5.sp
-            )
-        }
 
     }
 }

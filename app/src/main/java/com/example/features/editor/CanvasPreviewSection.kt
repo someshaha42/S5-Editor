@@ -718,22 +718,6 @@ fun CanvasPreviewSection(
                 }
             }
         }
-
-        // Bottom-right Fullscreen Expand button (preserved exactly)
-        IconButton(
-            onClick = onToggleFullscreen,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 6.dp, bottom = 4.dp)
-                .testTag("canvas_fullscreen_button")
-        ) {
-            Icon(
-                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                contentDescription = stringResource(R.string.cd_fullscreen),
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
-        }
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -192,26 +193,30 @@ fun PuffyPlayButton(
 }
 
 /**
- * Red 3D beaded Splitter Bar with:
- * - Normal mode: thin clean red beaded divider line; when Layout Adjust Mode is toggled via (↑↓),
- *   displays the centered draggable white pill handle (↕) and green confirmation checkmark (✓)!
- * - Option Panel mode: locked at ~60% height acting as crisp divider.
+ * Sleek red dashed Canvas-to-Timeline seam bar matching the redesigned editor layout:
+ * - Left: Direct vertical drag splitter handle (⌃/⌄) — tap alone does NOTHING; hold & drag up/down
+ *   directly resizes the Canvas preview vs Timeline height live!
+ * - Right: Fullscreen zoom button ([ ]) — launches the full-screen video player overlay.
+ * - Option Panel mode: locked clean red dashed divider.
  */
 @Composable
 fun RedBeadedSplitterBar(
-    isAdjustMode: Boolean,
+    isAdjustMode: Boolean = false,
     isLocked: Boolean,
     onDragDeltaPx: (Float) -> Unit,
-    onConfirmAdjust: () -> Unit,
-    onToggleAdjustMode: () -> Unit,
+    onConfirmAdjust: () -> Unit = {},
+    onToggleAdjustMode: () -> Unit = {},
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val barHeight = 26.dp
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (isAdjustMode && !isLocked) 36.dp else 18.dp)
+            .height(barHeight)
+            .background(Color(0xFF15161A))
             .then(
-                if (isAdjustMode && !isLocked) {
+                if (!isLocked) {
                     Modifier.pointerInput(Unit) {
                         detectVerticalDragGestures { change, dragAmount ->
                             change.consume()
@@ -222,108 +227,85 @@ fun RedBeadedSplitterBar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Horizontal line of glossy red 3D beads
+        // Horizontal red dashed divider line spanning the entire seam
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(14.dp)
+                .height(6.dp)
         ) {
             val cy = size.height / 2f
-            val radius = 5.5.dp.toPx()
-            val spacing = radius * 2.15f
-            var x = radius + 2.dp.toPx()
-            while (x < size.width - radius) {
-                // Soft drop shadow
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    radius = radius,
-                    center = Offset(x, cy + 1.5.dp.toPx())
+            val dashW = 16.dp.toPx()
+            val gapW = 10.dp.toPx()
+            val strokeH = 2.6.dp.toPx()
+            var x = 0f
+            while (x < size.width) {
+                val endX = (x + dashW).coerceAtMost(size.width)
+                drawLine(
+                    color = S5Red,
+                    start = Offset(x, cy),
+                    end = Offset(endX, cy),
+                    strokeWidth = strokeH,
+                    cap = StrokeCap.Round
                 )
-                // Glossy red sphere
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFF7A82), S5RedBright, S5Red, S5RedDeep),
-                        center = Offset(x - radius * 0.28f, cy - radius * 0.28f),
-                        radius = radius * 1.3f
-                    ),
-                    radius = radius,
-                    center = Offset(x, cy)
-                )
-                // Specular highlight dot
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.65f),
-                    radius = radius * 0.24f,
-                    center = Offset(x - radius * 0.28f, cy - radius * 0.28f)
-                )
-                x += spacing
+                x += dashW + gapW
             }
         }
 
-        // Toggleable Layout Adjust Mode overlay (Splitter.txt)
-        if (isAdjustMode && !isLocked) {
-            // Centered draggable white pill handle (↕)
-            Box(
-                modifier = Modifier
-                    .width(64.dp)
-                    .height(28.dp)
-                    .shadow(8.dp, RoundedCornerShape(14.dp))
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White)
-                    .border(1.dp, Color(0xFFD0D2DA), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.UnfoldMore,
-                    contentDescription = stringResource(R.string.cd_splitter_toggle),
-                    tint = Color(0xFF1A1A1E),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            // Green confirmation checkmark (✓) on the right side
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .minimumInteractiveComponentSize()
-                    .size(30.dp)
-                    .shadow(6.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(S5Green)
-                    .clickable(onClick = onConfirmAdjust)
-                    .testTag("splitter_confirm_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = stringResource(R.string.cd_splitter_confirm),
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        } else if (!isLocked) {
-            // Compact subtle glossy black pill handle on the left matching IMG_20261219_160726.jpg
+        if (!isLocked) {
+            // Left: Direct vertical splitter drag handle (tap does nothing; hold & drag resizes!)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 6.dp)
-                    .width(46.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF42434B), Color(0xFF16161A)))
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(9.dp))
-                    .clickable(onClick = onToggleAdjustMode)
-                    .testTag("splitter_black_handle"),
+                    .padding(start = 10.dp)
+                    .width(44.dp)
+                    .height(barHeight)
+                    .testTag("splitter_direct_handle"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.UnfoldMore,
-                    contentDescription = stringResource(R.string.cd_splitter_toggle),
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1B1D22).copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = stringResource(R.string.cd_splitter_toggle),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Right: Fullscreen video player zoom icon
+            if (onToggleFullscreen != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(width = 40.dp, height = barHeight)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleFullscreen)
+                        .testTag("canvas_fullscreen_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 30.dp, height = 22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF1B1D22).copy(alpha = 0.85f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = stringResource(R.string.cd_fullscreen),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
         }
     }

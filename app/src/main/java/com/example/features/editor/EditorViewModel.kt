@@ -522,6 +522,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleTrackRowHidden(trackIndex: Int) {
+        updateActiveProject(pushUndo = true) { p ->
+            val rowLayers = p.layers.filter { it.trackIndex == trackIndex }
+            if (rowLayers.isEmpty()) return@updateActiveProject p
+            val nextHidden = !rowLayers.all { it.isHidden }
+            p.copy(layers = p.layers.map { if (it.trackIndex == trackIndex) it.copy(isHidden = nextHidden) else it })
+        }
+    }
+
+    fun toggleTrackRowLocked(trackIndex: Int) {
+        updateActiveProject(pushUndo = true) { p ->
+            val rowLayers = p.layers.filter { it.trackIndex == trackIndex }
+            if (rowLayers.isEmpty()) return@updateActiveProject p
+            val nextLocked = !rowLayers.all { it.isLocked }
+            p.copy(layers = p.layers.map { if (it.trackIndex == trackIndex) it.copy(isLocked = nextLocked) else it })
+        }
+    }
+
     fun moveLayerOrder(layerId: String, bringToFront: Boolean) {
         updateActiveProject(pushUndo = true) { p ->
             val target = p.layers.firstOrNull { it.id == layerId } ?: return@updateActiveProject p

@@ -21,25 +21,27 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoGraph
-import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FilterVintage
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -73,14 +75,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.EditorMode
+import com.example.core.model.EditorProject
 import com.example.core.model.ExportResolution
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
+import com.example.core.model.formatShortTimeUs
 import com.example.features.audiofx.AudioFxScreen
 import com.example.features.audiofx.EqualizerScreen
 import com.example.features.audiofx.EraserMaskScreen
@@ -92,7 +110,6 @@ import com.example.features.panels.findCanvasReferenceLayer
 import com.example.ui.components.AspectRatioSelectorButton
 import com.example.ui.components.GlossyRedPillButton
 import com.example.ui.components.PuffyIconBadge
-import com.example.ui.components.PuffyPlayButton
 import com.example.ui.components.RedBeadedSplitterBar
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
@@ -143,7 +160,8 @@ fun EditorScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // BAR 1 — TOP BAR (EXIT → BG SWATCH → [ASPECT RATIO] → RESOLUTION ▼ → EXPORT)
+                // BAR 1 — TOP BAR (Hidden in fullscreen preview for true edge-to-edge playback)
+                if (!state.isFullscreenPreview) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -306,6 +324,7 @@ fun EditorScreen(
                         modifier = Modifier.testTag("editor_export_button")
                     )
                 }
+                }
 
                 // Workspace area (bars 2-5)
                 Column(
@@ -356,13 +375,11 @@ fun EditorScreen(
                     )
 
                     if (!state.isFullscreenPreview) {
-                        // BAR 5 — RED BEADED SPLITTER BAR (Locked in Option Panel Mode; toggleable in Normal Mode)
+                        // BAR 5 — RED DASHED SPLITTER BAR (Direct drag handle on left, Fullscreen toggle on right)
                         RedBeadedSplitterBar(
-                            isAdjustMode = state.isLayoutAdjustMode,
                             isLocked = isOptionMode,
                             onDragDeltaPx = { deltaPx -> viewModel.dragSplitterBy(deltaPx / workspaceHeightPx) },
-                            onConfirmAdjust = { viewModel.confirmLayoutAdjust() },
-                            onToggleAdjustMode = { viewModel.toggleLayoutAdjustMode() }
+                            onToggleFullscreen = { viewModel.toggleFullscreenPreview() }
                         )
 
                         if (isOptionMode && state.activeOptionPanel != null) {
@@ -401,11 +418,11 @@ fun EditorScreen(
                                     .fillMaxWidth()
                                     .weight((1f - canvasWeight).coerceAtLeast(0.24f))
                             ) {
-                                // BAR 3 — CONTROL BAR (Play button locked dead-center directly above the fixed red playhead)
+                                // BAR 3 — CONTROL BAR (Exact 7-item layout: Undo | Redo | Delete | Play+00:00 | Split | Keyframe+ | Curve)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(56.dp)
+                                        .height(60.dp)
                                         .background(palette.barSurface)
                                 ) {
                                     // Subtle bottom hairline separating Control Bar and Timeline
@@ -414,30 +431,16 @@ fun EditorScreen(
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
                                             .height(1.dp)
-                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .background(Color.Black.copy(alpha = 0.55f))
                                     )
-                                    // Left controls (occupy exact left half minus Play button radius)
+                                    // Left 3 controls: Undo, Redo, Delete
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.CenterStart)
                                             .fillMaxWidth(0.5f)
-                                            .padding(end = 28.dp),
+                                            .padding(end = 34.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        // Dedicated Split-Resize Toggle Button (↑↓) per Splitter.txt
-                                        IconButton(
-                                            onClick = { viewModel.toggleLayoutAdjustMode() },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("control_splitter_toggle")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.UnfoldMore,
-                                                contentDescription = stringResource(R.string.cd_splitter_toggle),
-                                                tint = if (state.isLayoutAdjustMode) S5Green else palette.textPrimary,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
                                         IconButton(
                                             onClick = { viewModel.undo() },
                                             enabled = state.canUndo,
@@ -448,7 +451,8 @@ fun EditorScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.Undo,
                                                 stringResource(R.string.cd_undo),
-                                                tint = if (state.canUndo) palette.textPrimary else palette.textMuted
+                                                tint = if (state.canUndo) Color.White else palette.textMuted,
+                                                modifier = Modifier.size(25.dp)
                                             )
                                         }
                                         IconButton(
@@ -461,64 +465,106 @@ fun EditorScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.Redo,
                                                 stringResource(R.string.cd_redo),
-                                                tint = if (state.canRedo) palette.textPrimary else palette.textMuted
+                                                tint = if (state.canRedo) Color.White else palette.textMuted,
+                                                modifier = Modifier.size(25.dp)
                                             )
                                         }
                                         IconButton(
                                             onClick = { viewModel.deleteSelectedLayer() },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_delete_button")
                                         ) {
-                                            Icon(Icons.Rounded.Delete, stringResource(R.string.cd_delete_layer), tint = palette.textPrimary)
+                                            Icon(
+                                                Icons.Outlined.Delete,
+                                                stringResource(R.string.cd_delete_layer),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(25.dp)
+                                            )
                                         }
                                     }
 
-                                    // Center large glossy Play/Pause circle — strictly aligned with Fixed Center Playhead
-                                    PuffyPlayButton(
-                                        icon = if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = stringResource(R.string.cd_play_pause),
-                                        onClick = { viewModel.togglePlayPause() },
+                                    // Center Play/Pause + crisp white 00:00 readout strictly aligned above the white playhead
+                                    Column(
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .testTag("control_play_button")
-                                    )
+                                            .zIndex(2f),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp, 36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { viewModel.togglePlayPause() }
+                                                .testTag("control_play_button"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = stringResource(R.string.cd_play_pause),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = formatShortTimeUs(state.playback.currentTimeUs),
+                                            color = Color.White,
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp,
+                                            letterSpacing = 0.4.sp,
+                                            modifier = Modifier
+                                                .background(palette.barSurface, RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 4.dp)
+                                                .testTag("control_time_readout")
+                                        )
+                                    }
 
-                                    // Right controls (occupy exact right half minus Play button radius)
+                                    // Right 3 controls: Split, Keyframe+, Curve Graph
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
                                             .fillMaxWidth(0.5f)
-                                            .padding(start = 28.dp),
+                                            .padding(start = 34.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         IconButton(
                                             onClick = { viewModel.splitSelectedLayerAtPlayhead() },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_split_button")
                                         ) {
-                                            Icon(Icons.Rounded.CallSplit, stringResource(R.string.cd_split_layer), tint = palette.textPrimary)
+                                            SplitClipGlyph(
+                                                color = Color.White,
+                                                modifier = Modifier.size(23.dp)
+                                            )
                                         }
-                                        IconButton(
-                                            onClick = { viewModel.openOptionPanel(OptionPanelType.FILTER) },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Rounded.FilterVintage, stringResource(R.string.cd_filter), tint = palette.textPrimary)
-                                        }
-                                        // Keyframe (+) button & tap to add
                                         IconButton(
                                             onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("control_keyframe_button")
                                         ) {
-                                            Icon(
-                                                Icons.Rounded.AutoGraph,
-                                                stringResource(R.string.cd_keyframe),
-                                                tint = if (state.activeKeyframeId != null) S5Red else palette.textPrimary
+                                            KeyframePlusGlyph(
+                                                color = if (state.activeKeyframeId != null) S5Red else Color.White,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.openCurveGraphEditor() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("control_curve_button")
+                                        ) {
+                                            CurveGraphGlyph(
+                                                color = Color.White,
+                                                modifier = Modifier.size(23.dp)
                                             )
                                         }
                                     }
                                 }
 
-                                // BAR 4 — TIMELINE BAR (Fixed center playhead below Play button)
+                                // BAR 4 — TIMELINE BAR (Fixed center white playhead extends behind floating bottom toolbar)
                                 TimelineBarSection(
                                     project = project,
                                     selectedLayerId = state.selectedLayerId,
@@ -539,6 +585,8 @@ fun EditorScreen(
                                     onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
                                     onPausePlayback = { viewModel.stopPlayback() },
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
+                                    onToggleRowHidden = { viewModel.toggleTrackRowHidden(it) },
+                                    onToggleRowLocked = { viewModel.toggleTrackRowLocked(it) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
@@ -547,35 +595,41 @@ fun EditorScreen(
                         }
                     }
                 }
+            }
 
-                // BAR 6 — BOTTOM TOOLBAR (Visible ONLY in Normal Mode, Hidden in Option Panel Mode)
-                if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.08f))
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(74.dp)
-                                .background(palette.barSurface)
-                                .pointerInput(state.playback.isPlaying) {
-                                    if (!state.playback.isPlaying) return@pointerInput
-                                    awaitEachGesture {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            if (event.changes.none { it.pressed }) break
-                                            viewModel.stopPlayback()
-                                        }
+            // BAR 6 — FLOATING BOTTOM TOOLBAR (semi-translucent dark frosted overlay so timeline & white playhead show underneath)
+            if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .zIndex(12f)
+                        .background(Color(0xFF14161A).copy(alpha = 0.88f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color.White.copy(alpha = 0.10f))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp)
+                            .pointerInput(state.playback.isPlaying) {
+                                if (!state.playback.isPlaying) return@pointerInput
+                                awaitEachGesture {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.none { it.pressed }) break
+                                        viewModel.stopPlayback()
                                     }
                                 }
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
+                            }
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
                         BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
                             viewModel.openOptionPanel(OptionPanelType.MEDIA)
                         }
@@ -594,9 +648,24 @@ fun EditorScreen(
                         BottomToolItem(Icons.Rounded.Gradient, stringResource(R.string.tool_opacity), "tool_opacity") {
                             viewModel.openOptionPanel(OptionPanelType.OPACITY)
                         }
-                        }
                     }
                 }
+            }
+
+            // ENHANCED FULLSCREEN VIDEO PLAYER CONTROLS OVERLAY
+            if (state.isFullscreenPreview) {
+                FullscreenPlayerOverlay(
+                    project = project,
+                    currentTimeUs = state.playback.currentTimeUs,
+                    isPlaying = state.playback.isPlaying,
+                    onBack = { viewModel.toggleFullscreenPreview() },
+                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                    onPause = { viewModel.stopPlayback() },
+                    onScrubTo = { viewModel.scrubTo(it) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(25f)
+                )
             }
 
             // Secondary Overlay Screens (Curve Graph, Speed Graph, Audio FX, EQ, Eraser)
@@ -664,6 +733,7 @@ fun EditorScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 62.dp)
+                        .zIndex(30f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color.Black.copy(alpha = 0.85f))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -672,6 +742,379 @@ fun EditorScreen(
                 }
             }
         }
+}
+
+@Composable
+private fun SplitClipGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.dp.toPx()
+        val boxTop = h * 0.22f
+        val boxBottom = h * 0.78f
+        val gap = w * 0.14f
+        val radius = 3.dp.toPx()
+
+        // Left clip half bracket
+        val leftPath = Path().apply {
+            moveTo(w / 2f - gap, boxTop)
+            lineTo(radius + stroke / 2f, boxTop)
+            quadraticTo(stroke / 2f, boxTop, stroke / 2f, boxTop + radius)
+            lineTo(stroke / 2f, boxBottom - radius)
+            quadraticTo(stroke / 2f, boxBottom, radius + stroke / 2f, boxBottom)
+            lineTo(w / 2f - gap, boxBottom)
+        }
+        drawPath(
+            path = leftPath,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Right clip half bracket
+        val rightPath = Path().apply {
+            moveTo(w / 2f + gap, boxTop)
+            lineTo(w - radius - stroke / 2f, boxTop)
+            quadraticTo(w - stroke / 2f, boxTop, w - stroke / 2f, boxTop + radius)
+            lineTo(w - stroke / 2f, boxBottom - radius)
+            quadraticTo(w - stroke / 2f, boxBottom, w - radius - stroke / 2f, boxBottom)
+            lineTo(w / 2f + gap, boxBottom)
+        }
+        drawPath(
+            path = rightPath,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Center dashed cut line
+        drawLine(
+            color = color,
+            start = Offset(w / 2f, h * 0.06f),
+            end = Offset(w / 2f, h * 0.94f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(stroke * 1.4f, stroke * 1.4f), 0f)
+        )
+    }
+}
+
+@Composable
+private fun KeyframePlusGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val rx = w * 0.44f
+        val ry = h * 0.44f
+
+        val diamond = Path().apply {
+            moveTo(cx, cy - ry)
+            lineTo(cx + rx, cy)
+            lineTo(cx, cy + ry)
+            lineTo(cx - rx, cy)
+            close()
+        }
+        drawPath(
+            path = diamond,
+            color = color,
+            style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round)
+        )
+
+        // Clean '+' sign inside upper-right / center matching mockup
+        val plusLen = w * 0.17f
+        val plusStroke = 2.dp.toPx()
+        drawLine(
+            color = color,
+            start = Offset(cx - plusLen, cy),
+            end = Offset(cx + plusLen, cy),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(cx, cy - plusLen),
+            end = Offset(cx, cy + plusLen),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun CurveGraphGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.2.dp.toPx()
+        val pad = stroke
+
+        // L-shaped axes
+        val axisPath = Path().apply {
+            moveTo(pad, pad)
+            lineTo(pad, h - pad)
+            lineTo(w - pad, h - pad)
+        }
+        drawPath(
+            path = axisPath,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Smooth easing curve
+        val curvePath = Path().apply {
+            moveTo(pad + w * 0.14f, h - pad - h * 0.14f)
+            cubicTo(
+                w * 0.56f, h - pad - h * 0.16f,
+                w * 0.64f, h * 0.36f,
+                w - pad - w * 0.04f, pad + h * 0.08f
+            )
+        }
+        drawPath(
+            path = curvePath,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun FullscreenPlayerOverlay(
+    project: EditorProject,
+    currentTimeUs: Long,
+    isPlaying: Boolean,
+    onBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPause: () -> Unit,
+    onScrubTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val endingUs = project.endingPointUs.coerceAtLeast(1_000_000L)
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val activeFraction = if (isScrubbing) {
+        scrubFraction
+    } else {
+        (currentTimeUs.toFloat() / endingUs.toFloat()).coerceIn(0f, 1f)
+    }
+    val displayTimeUs = if (isScrubbing) {
+        (scrubFraction * endingUs).toLong().coerceIn(0L, endingUs)
+    } else {
+        currentTimeUs.coerceIn(0L, endingUs)
+    }
+    val previewLayer = remember(project.layers, displayTimeUs) {
+        project.layers
+            .filter {
+                !it.isHidden &&
+                    displayTimeUs in it.startTimeUs..it.endTimeUs &&
+                    (it.type == LayerType.VIDEO || it.type == LayerType.PHOTO || it.type == LayerType.PNG || it.type == LayerType.TEXT)
+            }
+            .maxByOrNull { it.trackIndex }
+    }
+
+    Box(modifier = modifier) {
+        // Top-left Exit / Back arrow
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .testTag("fullscreen_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_close),
+                    tint = Color.White
+                )
+            }
+        }
+
+        // Bottom gradient playback & seek bar
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.32f to Color.Black.copy(alpha = 0.62f),
+                        1f to Color.Black.copy(alpha = 0.90f)
+                    )
+                )
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Live scrub preview thumbnail + timestamp card while dragging scrubber
+            if (isScrubbing) {
+                Column(
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1A1C22))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 112.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF0E0F12)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val uriStr = previewLayer?.mediaUri
+                        if (!uriStr.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(uriStr)
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = "Scrub frame preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (previewLayer?.type == LayerType.TEXT) {
+                            Text(
+                                text = previewLayer.textStyle?.text.orEmpty().ifBlank { previewLayer.name },
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(6.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = formatShortTimeUs(displayTimeUs),
+                        color = Color.White,
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Slider(
+                value = activeFraction,
+                onValueChange = { frac ->
+                    if (!isScrubbing) {
+                        isScrubbing = true
+                        onPause()
+                    }
+                    scrubFraction = frac.coerceIn(0f, 1f)
+                    onScrubTo((scrubFraction * endingUs).toLong().coerceIn(0L, endingUs))
+                },
+                onValueChangeFinished = {
+                    isScrubbing = false
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = S5Red,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fullscreen_seek_slider")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = formatShortTimeUs(displayTimeUs),
+                    color = Color.White,
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = formatShortTimeUs(endingUs),
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        onScrubTo((currentTimeUs - 10_000_000L).coerceAtLeast(0L))
+                    },
+                    modifier = Modifier.testTag("fullscreen_replay_10s")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay10,
+                        contentDescription = "Back 10 seconds",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable { onTogglePlayPause() }
+                        .testTag("fullscreen_play_pause"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.cd_play_pause),
+                        tint = Color(0xFF14161A),
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        onScrubTo((currentTimeUs + 10_000_000L).coerceAtMost(endingUs))
+                    },
+                    modifier = Modifier.testTag("fullscreen_forward_10s")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Forward10,
+                        contentDescription = "Forward 10 seconds",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

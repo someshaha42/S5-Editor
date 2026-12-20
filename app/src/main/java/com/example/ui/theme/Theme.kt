@@ -71,18 +71,18 @@ data class S5Palette(
 
 val DarkS5Palette = S5Palette(
     isDark = true,
-    bgTop = Color(0xFF2A2A2E),
-    bgBottom = Color(0xFF1A1A1E),
-    barSurface = Color(0xFF242428),
-    cardSurface = Color(0xFF2F2F35),
-    cardElevated = Color(0xFF393941),
-    borderSubtle = Color(0xFF45454E),
-    canvasBackdrop = Color(0xFF242428),
+    bgTop = Color(0xFF1A1C20),
+    bgBottom = Color(0xFF111216),
+    barSurface = Color(0xFF1B1D22),
+    cardSurface = Color(0xFF23262C),
+    cardElevated = Color(0xFF2C3038),
+    borderSubtle = Color(0xFF383C46),
+    canvasBackdrop = Color(0xFF131418),
     canvasCheckerDark = Color(0xFF000000),
     canvasCheckerLight = Color(0xFF3A3C44),
     textPrimary = Color(0xFFF5F5F7),
     textSecondary = Color(0xFFC0C0C8),
-    textMuted = Color(0xFF8C8C96),
+    textMuted = Color(0xFF7E828E),
     clipBlockTop = Color(0xFFC7C9CE),
     clipBlockBottom = Color(0xFF93969E)
 )
