@@ -59,7 +59,16 @@ enum class SpeedGraphPreset(val label: String) {
 @Serializable
 enum class InterpolationMode {
     BEZIER_CURVE,
+    BOUNCE_CURVE,
+    STEP_CURVE,
     SPEED_GRAPH
+}
+
+@Serializable
+enum class KeyframeGraphTab(val label: String) {
+    BEZIER("Bezier"),
+    BOUNCE("Bounce"),
+    STEP("Step")
 }
 
 @Serializable
@@ -127,6 +136,19 @@ data class SpeedGraphData(
 )
 
 @Serializable
+data class BounceCurveData(
+    val handleX: Float = 0.25f,
+    val handleY: Float = 0.25f
+)
+
+@Serializable
+data class StepCurveData(
+    val stepCount: Int = 4,
+    val rampSmoothness: Float = 0.0f,
+    val strength: Float = 1.0f
+)
+
+@Serializable
 data class InterpolationSettings(
     val mode: InterpolationMode = InterpolationMode.BEZIER_CURVE,
     val curvePreset: CurvePreset = CurvePreset.LINEAR,
@@ -134,6 +156,8 @@ data class InterpolationSettings(
         BezierControlPoint(0.25f, 0.25f),
         BezierControlPoint(0.75f, 0.75f)
     ),
+    val bounceCurve: BounceCurveData = BounceCurveData(),
+    val stepCurve: StepCurveData = StepCurveData(),
     val speedGraph: SpeedGraphData = SpeedGraphData()
 )
 
@@ -477,10 +501,15 @@ data class EditorSettings(
 @Serializable
 data class GraphEditorState(
     val segment: SegmentInterpolationData? = null,
+    val originalInterpolation: InterpolationSettings = InterpolationSettings(),
     val originalCurve: BezierCurveData = BezierCurveData(),
     val originalPreset: CurvePreset = CurvePreset.LINEAR,
+    val activeTab: KeyframeGraphTab = KeyframeGraphTab.BEZIER,
     val draftCurve: BezierCurveData = BezierCurveData(),
     val draftPreset: CurvePreset = CurvePreset.LINEAR,
+    val draftBounce: BounceCurveData = BounceCurveData(),
+    val draftStep: StepCurveData = StepCurveData(),
+    val segmentProgress: Float? = null,
     val previewProgress: Float = 0f,
     val showPresetMenu: Boolean = false
 )
@@ -505,7 +534,8 @@ enum class OptionPanelType(val title: String) {
     FILTER("Filter"),
     SPEED("Speed"),
     VOLUME("Volume"),
-    CANVAS_BACKGROUND("Background")
+    CANVAS_BACKGROUND("Background"),
+    CURVE_GRAPH("Graph")
 }
 
 enum class EditorMode {

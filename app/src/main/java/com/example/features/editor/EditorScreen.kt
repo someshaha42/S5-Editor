@@ -79,7 +79,6 @@ import com.example.features.editor.tools.RedBeadedSplitterBar
 import com.example.features.editor.tools.RedoToolButton
 import com.example.features.editor.tools.SplitClipToolButton
 import com.example.features.editor.tools.UndoToolButton
-import com.example.features.graphs.CurveGraphEditorOverlay
 import com.example.features.graphs.SpeedGraphEditorScreen
 import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.OptionPanelSection
@@ -337,6 +336,7 @@ fun EditorScreen(
                 val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL
                 val canvasWeight = when {
                     state.isFullscreenPreview -> 1f
+                    isOptionMode && state.activeOptionPanel == OptionPanelType.CURVE_GRAPH -> 0.50f
                     isOptionMode -> 0.58f
                     else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
                 }
@@ -409,6 +409,10 @@ fun EditorScreen(
                             onOpenAudioFx = { viewModel.openAudioFxTool() },
                             onOpenEq = { viewModel.openEqTool() },
                             onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
+                            onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
+                            onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
+                            onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
+                            onUpdateStepCurve = { viewModel.updateStepCurve(it) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight((1f - canvasWeight).coerceAtLeast(0.24f))
@@ -612,14 +616,7 @@ fun EditorScreen(
 
         // Secondary Overlay Screens (each in its own dedicated file)
         when (state.activeOverlay) {
-            OverlayScreen.CURVE_GRAPH -> CurveGraphEditorOverlay(
-                state = state.graphEditor,
-                onUpdateHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
-                onSelectPreset = { viewModel.selectCurvePreset(it) },
-                onReset = { viewModel.resetCurveGraph() },
-                onConfirm = { viewModel.confirmCurveGraph() },
-                onDismiss = { viewModel.closeOverlay() }
-            )
+            OverlayScreen.CURVE_GRAPH -> Unit
             OverlayScreen.SPEED_GRAPH -> SpeedGraphEditorScreen(
                 state = state.speedGraphEditor,
                 onToggleAddPointMode = { viewModel.toggleSpeedAddPointMode() },

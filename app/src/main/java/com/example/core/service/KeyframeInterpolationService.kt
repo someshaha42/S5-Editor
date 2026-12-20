@@ -59,6 +59,10 @@ object KeyframeInterpolationService {
         return when (settings.mode) {
             InterpolationMode.BEZIER_CURVE ->
                 AnimationCurveEvaluationService.evaluateProgress(normalizedTime, settings.curve)
+            InterpolationMode.BOUNCE_CURVE ->
+                KeyframeGraphService.evaluateBounce(normalizedTime, settings.bounceCurve)
+            InterpolationMode.STEP_CURVE ->
+                KeyframeGraphService.evaluateStep(normalizedTime, settings.stepCurve)
             InterpolationMode.SPEED_GRAPH ->
                 SpeedGraphEvaluationService.evaluateProgress(normalizedTime, settings.speedGraph)
         }

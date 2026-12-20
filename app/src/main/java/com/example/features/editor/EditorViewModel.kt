@@ -8,6 +8,7 @@ import com.example.core.model.AspectRatioPreset
 import com.example.core.model.AudioFxChain
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
+import com.example.core.model.BounceCurveData
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
@@ -27,6 +28,7 @@ import com.example.core.model.GraphEditorState
 import com.example.core.model.InterpolationMode
 import com.example.core.model.InterpolationSettings
 import com.example.core.model.KeyframeData
+import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
@@ -36,12 +38,14 @@ import com.example.core.model.SpeedGraphData
 import com.example.core.model.SpeedGraphEditorState
 import com.example.core.model.SpeedGraphPoint
 import com.example.core.model.SpeedGraphPreset
+import com.example.core.model.StepCurveData
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.ThemeMode
 import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
 import com.example.core.service.AutomaticKeyframeService
 import com.example.core.service.BezierCurveService
+import com.example.core.service.KeyframeGraphService
 import com.example.core.service.KeyframeHistoryService
 import com.example.core.service.KeyframeInterpolationService
 import com.example.core.service.KeyframeSelectionService
@@ -140,6 +144,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var snapshotBeforeGesture: EditorProject? = null
     private var snapshotBeforeTimelineDrag: EditorProject? = null
     private var snapshotBeforeKeyframeDrag: EditorProject? = null
+    private var snapshotBeforeCurveGraph: EditorProject? = null
     private var keyframeDragDirty: Boolean = false
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
@@ -1242,6 +1247,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openOptionPanel(panel: OptionPanelType) {
         if (_uiState.value.playback.isPlaying) stopPlayback()
+        if (panel == OptionPanelType.CURVE_GRAPH) {
+            openCurveGraphEditor()
+            return
+        }
         val layer = _uiState.value.selectedLayer
         if (panel in listOf(OptionPanelType.OPACITY, OptionPanelType.CROP, OptionPanelType.FILTER, OptionPanelType.SPEED, OptionPanelType.VOLUME) && layer == null) {
             showToast("Select a layer first")
@@ -1487,11 +1496,51 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
+                OptionPanelType.CURVE_GRAPH -> {
+                    val seg = state.graphEditor.segment
+                    val before = snapshotBeforeCurveGraph
+                    snapshotBeforeCurveGraph = null
+                    if (layer != null && seg != null) {
+                        val interp = buildInterpolationFromGraphState(state.graphEditor)
+                        val currentProject = state.activeProject
+                        if (currentProject != null) {
+                            if (before != null) historyService.pushSnapshot(before)
+                            val updated = currentProject.copy(
+                                keyframeTracks = KeyframeTimelineService.updateInterpolation(
+                                    currentProject.keyframeTracks, layer.id, seg.startKeyframeId, interp
+                                ),
+                                modifiedAtMillis = System.currentTimeMillis()
+                            )
+                            replaceProject(updated)
+                            syncLiveTransformsAt(updated, state.playback.currentTimeUs)
+                            refreshHistoryFlags()
+                            persistProjects()
+                        }
+                        showToast("Graph applied")
+                    }
+                }
                 else -> Unit
             }
         } else if (!applyChanges && panel == OptionPanelType.OPACITY && layer != null) {
             // Revert live opacity preview
             transformStateService.set(layer.id, layer.baseTransform)
+        } else if (!applyChanges && panel == OptionPanelType.CURVE_GRAPH) {
+            val seg = state.graphEditor.segment
+            val orig = state.graphEditor.originalInterpolation
+            snapshotBeforeCurveGraph = null
+            if (layer != null && seg != null) {
+                val currentProject = state.activeProject
+                if (currentProject != null) {
+                    val reverted = currentProject.copy(
+                        keyframeTracks = KeyframeTimelineService.updateInterpolation(
+                            currentProject.keyframeTracks, layer.id, seg.startKeyframeId, orig
+                        ),
+                        modifiedAtMillis = System.currentTimeMillis()
+                    )
+                    replaceProject(reverted)
+                    syncLiveTransformsAt(reverted, state.playback.currentTimeUs)
+                }
+            }
         } else if (!applyChanges && panel == OptionPanelType.CANVAS_BACKGROUND) {
             val activeProject = state.activeProject
             val origLayerBg = activeProject?.layers
@@ -1516,33 +1565,65 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // ---- Curve Graph Editor (Cubic Bezier) ----
+    // ---- Curve Graph Editor (Bottom Option Panel: Bezier / Bounce / Step with live apply) ----
 
     fun openCurveGraphEditor() {
+        if (_uiState.value.playback.isPlaying) stopPlayback()
         val state = _uiState.value
         val project = state.activeProject ?: return
-        val layerId = state.selectedLayerId ?: return
+        val layerId = state.selectedLayerId ?: run {
+            showToast("Select a layer first")
+            return
+        }
+        snapshotBeforeCurveGraph = project
         val track = project.keyframeTracks[layerId]
         val segmentPair = KeyframeInterpolationService.findActiveSegment(track, state.playback.currentTimeUs)
         val startKf = segmentPair?.first
         val endKf = segmentPair?.second
-        val curve = startKf?.interpolation?.curve ?: BezierCurveService.presetCurve(CurvePreset.CUSTOM)
-        val preset = startKf?.interpolation?.curvePreset ?: CurvePreset.CUSTOM
+        val origInterp = startKf?.interpolation ?: InterpolationSettings()
+        val initialTab = when (origInterp.mode) {
+            InterpolationMode.BOUNCE_CURVE -> KeyframeGraphTab.BOUNCE
+            InterpolationMode.STEP_CURVE -> KeyframeGraphTab.STEP
+            else -> KeyframeGraphTab.BEZIER
+        }
+        val curve = origInterp.curve
+        val preset = origInterp.curvePreset
         val segData = if (startKf != null && endKf != null) {
             SegmentInterpolationData(startKf.id, endKf.id, curve, preset)
         } else null
+        val segProgress = if (startKf != null && endKf != null) {
+            val span = (endKf.timestampUs - startKf.timestampUs).coerceAtLeast(1L)
+            ((state.playback.currentTimeUs - startKf.timestampUs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        } else null
+
         _uiState.update {
             it.copy(
-                activeOverlay = OverlayScreen.CURVE_GRAPH,
+                editorMode = EditorMode.OPTION_PANEL,
+                activeOptionPanel = OptionPanelType.CURVE_GRAPH,
+                activeOverlay = OverlayScreen.NONE,
+                isLayoutAdjustMode = false,
+                showAudioQuickPopup = false,
                 graphEditor = GraphEditorState(
                     segment = segData,
+                    originalInterpolation = origInterp,
                     originalCurve = curve,
                     originalPreset = preset,
+                    activeTab = initialTab,
                     draftCurve = curve,
-                    draftPreset = preset
+                    draftPreset = preset,
+                    draftBounce = KeyframeGraphService.sanitizeBounce(origInterp.bounceCurve),
+                    draftStep = KeyframeGraphService.sanitizeStep(origInterp.stepCurve),
+                    segmentProgress = segProgress
                 )
             )
         }
+    }
+
+    fun selectCurveGraphTab(tab: KeyframeGraphTab) {
+        _uiState.update {
+            it.copy(graphEditor = it.graphEditor.copy(activeTab = tab))
+        }
+        applyGraphDraftLive()
     }
 
     fun updateCurveHandles(p1: BezierControlPoint, p2: BezierControlPoint) {
@@ -1550,11 +1631,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 graphEditor = it.graphEditor.copy(
+                    activeTab = KeyframeGraphTab.BEZIER,
                     draftCurve = valid,
                     draftPreset = CurvePreset.CUSTOM
                 )
             )
         }
+        applyGraphDraftLive()
+    }
+
+    fun updateBounceCurve(data: BounceCurveData) {
+        val valid = KeyframeGraphService.sanitizeBounce(data)
+        _uiState.update {
+            it.copy(
+                graphEditor = it.graphEditor.copy(
+                    activeTab = KeyframeGraphTab.BOUNCE,
+                    draftBounce = valid
+                )
+            )
+        }
+        applyGraphDraftLive()
+    }
+
+    fun updateStepCurve(data: StepCurveData) {
+        val valid = KeyframeGraphService.sanitizeStep(data)
+        _uiState.update {
+            it.copy(
+                graphEditor = it.graphEditor.copy(
+                    activeTab = KeyframeGraphTab.STEP,
+                    draftStep = valid
+                )
+            )
+        }
+        applyGraphDraftLive()
     }
 
     fun selectCurvePreset(preset: CurvePreset) {
@@ -1562,38 +1671,58 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 graphEditor = it.graphEditor.copy(
+                    activeTab = KeyframeGraphTab.BEZIER,
                     draftCurve = curve,
                     draftPreset = preset,
                     showPresetMenu = false
                 )
             )
         }
+        applyGraphDraftLive()
     }
 
     fun resetCurveGraph() {
-        selectCurvePreset(CurvePreset.LINEAR)
+        when (_uiState.value.graphEditor.activeTab) {
+            KeyframeGraphTab.BEZIER -> selectCurvePreset(CurvePreset.LINEAR)
+            KeyframeGraphTab.BOUNCE -> updateBounceCurve(BounceCurveData())
+            KeyframeGraphTab.STEP -> updateStepCurve(StepCurveData())
+        }
     }
 
     fun confirmCurveGraph() {
-        val state = _uiState.value
-        val layerId = state.selectedLayerId
-        val seg = state.graphEditor.segment
-        if (layerId != null && seg != null) {
-            val interp = InterpolationSettings(
-                mode = InterpolationMode.BEZIER_CURVE,
-                curvePreset = state.graphEditor.draftPreset,
-                curve = state.graphEditor.draftCurve
-            )
-            updateActiveProject(pushUndo = true) { p ->
-                p.copy(
-                    keyframeTracks = KeyframeTimelineService.updateInterpolation(
-                        p.keyframeTracks, layerId, seg.startKeyframeId, interp
-                    )
-                )
-            }
-            showToast("Curve applied")
+        closeOptionPanel(applyChanges = true)
+    }
+
+    private fun buildInterpolationFromGraphState(graph: GraphEditorState): InterpolationSettings {
+        val mode = when (graph.activeTab) {
+            KeyframeGraphTab.BEZIER -> InterpolationMode.BEZIER_CURVE
+            KeyframeGraphTab.BOUNCE -> InterpolationMode.BOUNCE_CURVE
+            KeyframeGraphTab.STEP -> InterpolationMode.STEP_CURVE
         }
-        _uiState.update { it.copy(activeOverlay = OverlayScreen.NONE) }
+        return InterpolationSettings(
+            mode = mode,
+            curvePreset = graph.draftPreset,
+            curve = graph.draftCurve,
+            bounceCurve = graph.draftBounce,
+            stepCurve = graph.draftStep,
+            speedGraph = graph.originalInterpolation.speedGraph
+        )
+    }
+
+    private fun applyGraphDraftLive() {
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        val layerId = state.selectedLayerId ?: return
+        val seg = state.graphEditor.segment ?: return
+        val interp = buildInterpolationFromGraphState(state.graphEditor)
+        val updated = project.copy(
+            keyframeTracks = KeyframeTimelineService.updateInterpolation(
+                project.keyframeTracks, layerId, seg.startKeyframeId, interp
+            ),
+            modifiedAtMillis = System.currentTimeMillis()
+        )
+        replaceProject(updated)
+        syncLiveTransformsAt(updated, state.playback.currentTimeUs)
     }
 
     // ---- Speed Graph Editor (Point-Based) ----
