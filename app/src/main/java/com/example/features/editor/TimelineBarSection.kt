@@ -163,7 +163,7 @@ fun TimelineBarSection(
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
 
-    val endingUs = project.endingPointUs.coerceAtLeast(5_000_000L)
+    val endingUs = project.endingPointUs.coerceAtLeast(1_000_000L)
     val durationSec = endingUs / 1_000_000f
     val pxPerSecPx = with(density) { pxPerSec.dp.toPx() }.coerceAtLeast(1f)
 
@@ -292,8 +292,10 @@ fun TimelineBarSection(
     ) {
         val viewportWidth = maxWidth
         val halfViewport: Dp = viewportWidth / 2
-        val totalSeconds = kotlin.math.ceil(durationSec.toDouble()).toInt().coerceAtLeast(6)
-        val timelineContentWidth: Dp = ((totalSeconds + 0.6f) * pxPerSec).dp.coerceAtLeast(halfViewport)
+        val totalSeconds = kotlin.math.floor(durationSec.toDouble()).toInt().coerceAtLeast(1)
+        // Exact scrollable span matches endingPointUs so the longest layer's right edge stops flush
+        // against the single white center playhead line (never overscrolls into empty space).
+        val timelineContentWidth: Dp = (durationSec * pxPerSec).dp
         val thumbnailSize = 68.dp
         val thumbnailGap = 14.dp
         val rulerHeight = 28.dp
@@ -1495,20 +1497,6 @@ fun TimelineBarSection(
                             }
                         }
                     }
-                }
-
-                // Crisp solid white vertical END line at the exact end of the longest layer
-                if (project.layers.isNotEmpty()) {
-                    val endLineX = ((project.endingPointUs / 1_000_000f) * pxPerSec).dp
-                    Box(
-                        modifier = Modifier
-                            .offset(x = endLineX - 1.25.dp)
-                            .width(2.5.dp)
-                            .fillMaxHeight()
-                            .zIndex(14f)
-                            .background(Color.White)
-                            .testTag("timeline_end_line")
-                    )
                 }
                 }
                 }

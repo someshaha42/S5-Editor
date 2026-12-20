@@ -1024,7 +1024,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val project = _uiState.value.activeProject ?: return
         val duration = project.endingPointUs
         if (_uiState.value.playback.currentTimeUs >= duration) {
-            scrubTo(0L)
+            // Stay paused right at the ending point instead of jumping back to 00:00
+            scrubTo(duration)
+            stopPlayback()
+            return
         }
         _uiState.update { it.copy(playback = it.playback.copy(isPlaying = true, durationUs = duration)) }
         playbackJob?.cancel()
