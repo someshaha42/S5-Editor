@@ -138,6 +138,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private var playbackJob: Job? = null
     private var snapshotBeforeGesture: EditorProject? = null
+    private var snapshotBeforeTimelineDrag: EditorProject? = null
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
     private var activeGestureDirty: Boolean = false
@@ -555,11 +556,75 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showToast("Layer split")
     }
 
+    fun beginTimelineLayerDrag() {
+        snapshotBeforeTimelineDrag = _uiState.value.activeProject
+    }
+
+    fun endTimelineLayerDrag() {
+        val before = snapshotBeforeTimelineDrag
+        snapshotBeforeTimelineDrag = null
+        val after = _uiState.value.activeProject
+        if (before != null && after != null && before.layers != after.layers) {
+            historyService.pushSnapshot(before)
+            refreshHistoryFlags()
+            persistProjects()
+        }
+    }
+
+    fun setLayerStartTime(layerId: String, newStartTimeUs: Long) {
+        val current = _uiState.value.activeProject ?: return
+        val clamped = newStartTimeUs.coerceAtLeast(0L)
+        val updated = current.copy(
+            layers = current.layers.map { l ->
+                if (l.id == layerId && !l.isLocked) {
+                    l.copy(startTimeUs = clamped)
+                } else l
+            },
+            modifiedAtMillis = System.currentTimeMillis()
+        )
+        replaceProject(updated)
+    }
+
+    fun setLayerRange(layerId: String, newStartTimeUs: Long, newDurationUs: Long) {
+        val current = _uiState.value.activeProject ?: return
+        val safeStart = newStartTimeUs.coerceAtLeast(0L)
+        val safeDur = newDurationUs.coerceAtLeast(250_000L)
+        val updated = current.copy(
+            layers = current.layers.map { l ->
+                if (l.id == layerId && !l.isLocked) {
+                    l.copy(startTimeUs = safeStart, durationUs = safeDur)
+                } else l
+            },
+            modifiedAtMillis = System.currentTimeMillis()
+        )
+        replaceProject(updated)
+    }
+
+    fun moveLayerTrackStep(layerId: String, moveUpVisually: Boolean) {
+        val current = _uiState.value.activeProject ?: return
+        val ordered = current.layers.sortedByDescending { it.trackIndex }.toMutableList()
+        val idx = ordered.indexOfFirst { it.id == layerId }
+        if (idx == -1) return
+        val targetIdx = if (moveUpVisually) idx - 1 else idx + 1
+        if (targetIdx !in ordered.indices) return
+        val moved = ordered.removeAt(idx)
+        ordered.add(targetIdx, moved)
+        val reindexed = ordered.mapIndexed { pos, layer ->
+            layer.copy(trackIndex = ordered.lastIndex - pos)
+        }
+        replaceProject(
+            current.copy(
+                layers = reindexed,
+                modifiedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
     fun moveLayerStart(layerId: String, deltaUs: Long) {
         updateActiveProject(pushUndo = false) { p ->
             p.copy(
                 layers = p.layers.map { l ->
-                    if (l.id == layerId && !l.isLocked && !l.isBaseLayer) {
+                    if (l.id == layerId && !l.isLocked) {
                         l.copy(startTimeUs = (l.startTimeUs + deltaUs).coerceAtLeast(0L))
                     } else l
                 }
@@ -573,8 +638,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 layers = p.layers.map { l ->
                     if (l.id != layerId || l.isLocked) l
                     else if (isStartEdge) {
-                        val minStart = if (l.isBaseLayer) 0L else 0L
-                        val nextStart = (l.startTimeUs + deltaUs).coerceIn(minStart, l.endTimeUs - 250_000L)
+                        val nextStart = (l.startTimeUs + deltaUs).coerceIn(0L, l.endTimeUs - 250_000L)
                         l.copy(startTimeUs = nextStart, durationUs = l.endTimeUs - nextStart)
                     } else {
                         val nextDur = (l.durationUs + deltaUs).coerceAtLeast(250_000L)

@@ -7,9 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,22 +29,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,13 +56,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -97,21 +102,23 @@ import com.example.ui.theme.S5TextYellowBottom
 import com.example.ui.theme.S5TextYellowMid
 import com.example.ui.theme.S5TextYellowTop
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private const val MIN_LAYER_DURATION_US = 250_000L
+private const val LONG_PRESS_GRAB_MS = 240L
+
 /**
- * Multi-Layer Timeline with Fixed Center Playhead matching the user's redesigned visual layout:
- * - Red Vertical Playhead stays strictly FIXED at the horizontal center of the Timeline Workspace,
- *   emerging from directly beneath the glossy red MM:SS pill.
- * - Top-right ending-time white badge is removed; MM:SS ruler ticks scroll inline beside the red pill.
- * - Each layer track displays a tactile frosted 3D square icon badge on the left (no dark corner pill):
- *     * VIDEO: repeating filmstrip frames with crisp white vertical dividers + frosted Videocam badge
- *     * PHOTO/PNG: single continuous panoramic image + frosted outlined Image badge
- *     * TEXT: vibrant glossy golden yellow gradient + frosted T badge + bold white text content
- *     * AUDIO: vibrant glossy emerald green gradient + lime waveform + frosted MusicNote badge + dark filename
+ * Multi-Layer Timeline with Fixed Center Playhead and direct manipulation controls:
+ * - NO popup menu bar on single tap, double tap, or long press.
+ * - Single tap on a layer toggles selection (shows selection border + trim handles).
+ * - Quick horizontal swipe anywhere (including over layers) scrubs/scrolls the timeline smoothly.
+ * - Dragging left/right trim handles of a selected layer trims duration with magnetic snap and live readout.
+ * - Long-pressing (~240ms) any unlocked layer grabs it for free 2D drag: horizontal move in time with
+ *   magnetic snap guide line + vertical drag to reorder track lanes smoothly.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -121,29 +128,22 @@ fun TimelineBarSection(
     currentTimeUs: Long,
     pxPerSec: Float,
     isPlaying: Boolean,
-    showAudioQuickPopup: Boolean,
     onScrubTo: (Long) -> Unit,
     onZoomTimeline: (Float) -> Unit,
     onToggleSelectLayer: (String) -> Unit,
+    onSelectLayer: (String) -> Unit,
     onDeselectAll: () -> Unit,
-    onMoveLayerStart: (String, Long) -> Unit,
-    onTrimLayerEdge: (String, Boolean, Long) -> Unit,
+    onBeginLayerDrag: () -> Unit,
+    onSetLayerStart: (String, Long) -> Unit,
+    onSetLayerRange: (String, Long, Long) -> Unit,
+    onMoveLayerTrackStep: (String, Boolean) -> Unit,
+    onEndLayerDrag: () -> Unit,
     onThumbnailClick: () -> Unit,
-    onDuplicateLayer: () -> Unit,
-    onDeleteLayer: () -> Unit,
-    onToggleLock: (String) -> Unit,
-    onToggleHide: (String) -> Unit,
-    onBringToFront: (String) -> Unit,
-    onSendToBack: (String) -> Unit,
-    onOpenEraser: () -> Unit,
-    onOpenVolume: () -> Unit,
-    onExtractAudio: () -> Unit,
-    onOpenEq: () -> Unit,
-    onOpenAudioFx: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
 
@@ -153,10 +153,28 @@ fun TimelineBarSection(
 
     val latestEndingUs by rememberUpdatedState(endingUs)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+    val latestPxPerSec by rememberUpdatedState(pxPerSec)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestOnScrubTo by rememberUpdatedState(onScrubTo)
     val latestCurrentTimeUs by rememberUpdatedState(currentTimeUs)
+    val latestProject by rememberUpdatedState(project)
+    val latestOnToggleSelectLayer by rememberUpdatedState(onToggleSelectLayer)
+    val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+    val latestOnBeginLayerDrag by rememberUpdatedState(onBeginLayerDrag)
+    val latestOnSetLayerStart by rememberUpdatedState(onSetLayerStart)
+    val latestOnSetLayerRange by rememberUpdatedState(onSetLayerRange)
+    val latestOnMoveLayerTrackStep by rememberUpdatedState(onMoveLayerTrackStep)
+    val latestOnEndLayerDrag by rememberUpdatedState(onEndLayerDrag)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    // Active gesture state for zero-jank GPU-translated drag/trim + magnetic snap guide
+    var draggingLayerId by remember { mutableStateOf<String?>(null) }
+    var dragVisualOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragVisualOffsetY by remember { mutableFloatStateOf(0f) }
+    var activeTrimLayerId by remember { mutableStateOf<String?>(null) }
+    var activeTrimStartUs by remember { mutableStateOf(0L) }
+    var activeTrimDurationUs by remember { mutableStateOf(0L) }
+    var snapGuideTimeUs by remember { mutableStateOf<Long?>(null) }
 
     // Scroll -> Playhead time (only when user naturally scrolls/flings the timeline)
     LaunchedEffect(hScroll) {
@@ -245,7 +263,7 @@ fun TimelineBarSection(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .horizontalScroll(hScroll)
+                    .horizontalScroll(hScroll, enabled = draggingLayerId == null && activeTrimLayerId == null)
                     .padding(top = 4.dp),
                 verticalAlignment = Alignment.Top
             ) {
@@ -343,300 +361,598 @@ fun TimelineBarSection(
 
                     Spacer(Modifier.height(4.dp))
 
-                    // Stacked fixed-height tracks (scroll vertically independently of the pinned ruler)
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(trackSpacing),
+                    val rowStepPx = with(density) { (trackHeight + trackSpacing).toPx() }
+                    val snapThresholdPx = with(density) { 10.dp.toPx() }
+
+                    // Stacked fixed-height tracks with optional dashed snap guide overlay
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .verticalScroll(vScroll)
-                            .padding(bottom = 16.dp)
                     ) {
-                        if (orderedLayers.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .width(220.dp)
-                                    .height(trackHeight)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.clipBlockBrush)
-                                    .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Add media clip",
-                                    color = Color(0xFF232429),
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        } else {
-                            orderedLayers.forEach { layer ->
-                                val keyframes = project.keyframeTracks[layer.id]?.keyframes.orEmpty()
-                                val isSelected = layer.id == selectedLayerId
-                                var showContext by remember { mutableStateOf(false) }
-                                val startDp = ((layer.startTimeUs / 1_000_000f) * pxPerSec).dp
-                                val widthDp = ((layer.durationUs / 1_000_000f) * pxPerSec).dp.coerceAtLeast(56.dp)
-                                val isAudio = layer.type == LayerType.AUDIO
-                                val isText = layer.type == LayerType.TEXT
-                                val isVideo = layer.type == LayerType.VIDEO
-                                val isImage = layer.type == LayerType.PHOTO || layer.type == LayerType.PNG
-
-                                val barBackground = when {
-                                    isAudio -> Brush.verticalGradient(
-                                        listOf(S5AudioGreenTop, S5AudioGreenMid, S5AudioGreenBottom)
-                                    )
-                                    isText -> Brush.verticalGradient(
-                                        listOf(S5TextYellowTop, S5TextYellowMid, S5TextYellowBottom)
-                                    )
-                                    else -> palette.clipBlockBrush
-                                }
-
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(trackSpacing),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(vScroll, enabled = draggingLayerId == null && activeTrimLayerId == null)
+                                .padding(bottom = 16.dp)
+                        ) {
+                            if (orderedLayers.isEmpty()) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .width(220.dp)
                                         .height(trackHeight)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.clipBlockBrush)
+                                        .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
                                 ) {
+                                    Text(
+                                        text = "Add media clip",
+                                        color = Color(0xFF232429),
+                                        fontFamily = InterFont,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                orderedLayers.forEach { layer ->
+                                    val keyframes = project.keyframeTracks[layer.id]?.keyframes.orEmpty()
+                                    val isSelected = layer.id == selectedLayerId
+                                    val isDraggingThis = draggingLayerId == layer.id
+                                    val isTrimmingThis = activeTrimLayerId == layer.id
+                                    val effectiveStartUs = if (isTrimmingThis) activeTrimStartUs else layer.startTimeUs
+                                    val effectiveDurationUs = if (isTrimmingThis) activeTrimDurationUs else layer.durationUs
+                                    val startDp = ((effectiveStartUs / 1_000_000f) * pxPerSec).dp
+                                    val widthDp = ((effectiveDurationUs / 1_000_000f) * pxPerSec).dp.coerceAtLeast(56.dp)
+                                    val isAudio = layer.type == LayerType.AUDIO
+                                    val isText = layer.type == LayerType.TEXT
+                                    val isVideo = layer.type == LayerType.VIDEO
+                                    val isImage = layer.type == LayerType.PHOTO || layer.type == LayerType.PNG
+
+                                    val latestLayer by rememberUpdatedState(layer)
+                                    var layerCoords by remember(layer.id) { mutableStateOf<LayoutCoordinates?>(null) }
+
+                                    val barBackground = when {
+                                        isAudio -> Brush.verticalGradient(
+                                            listOf(S5AudioGreenTop, S5AudioGreenMid, S5AudioGreenBottom)
+                                        )
+                                        isText -> Brush.verticalGradient(
+                                            listOf(S5TextYellowTop, S5TextYellowMid, S5TextYellowBottom)
+                                        )
+                                        else -> palette.clipBlockBrush
+                                    }
+
                                     Box(
                                         modifier = Modifier
-                                            .offset(x = startDp)
-                                            .width(widthDp)
+                                            .fillMaxWidth()
                                             .height(trackHeight)
-                                            .shadow(if (isSelected) 7.dp else 4.dp, RoundedCornerShape(10.dp))
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(barBackground)
-                                            .border(
-                                                width = if (isSelected) 2.2.dp else 1.dp,
-                                                color = if (isSelected) S5Red else Color.White.copy(alpha = 0.25f),
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            .combinedClickable(
-                                                onClick = { onToggleSelectLayer(layer.id) },
-                                                onLongClick = {
-                                                    if (!isSelected) onToggleSelectLayer(layer.id)
-                                                    showContext = true
-                                                }
-                                            )
-                                            .pointerInput(layer.id, pxPerSec, layer.isLocked, layer.isBaseLayer) {
-                                                if (!layer.isLocked && !layer.isBaseLayer) {
-                                                    detectHorizontalDragGestures { change, dragAmount ->
-                                                        change.consume()
-                                                        val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                                                        onMoveLayerStart(layer.id, deltaUs)
-                                                    }
-                                                }
-                                            }
-                                            .testTag("timeline_layer_${layer.id}")
+                                            .zIndex(if (isDraggingThis) 10f else if (isSelected) 2f else 0f)
                                     ) {
-                                        // Track Background Content
-                                        when {
-                                            isAudio -> {
-                                                // Translucent bright lime waveform rendered behind dark filename
-                                                Canvas(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .padding(start = 46.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
-                                                ) {
-                                                    val barCount = (size.width / 3.5.dp.toPx()).toInt().coerceAtLeast(8)
-                                                    val step = size.width / barCount
-                                                    val mid = size.height / 2f
-                                                    for (i in 0 until barCount) {
-                                                        val envelope = 0.25f + 0.72f * abs(
-                                                            sin(i * 0.34f + layer.id.hashCode() * 0.01f)
-                                                        ) * (0.65f + 0.35f * abs(sin(i * 0.87f)))
-                                                        val half = mid * envelope
-                                                        val x = i * step + step * 0.5f
-                                                        drawLine(
-                                                            color = S5AudioWaveGreen.copy(alpha = 0.44f),
-                                                            start = Offset(x, mid - half),
-                                                            end = Offset(x, mid + half),
-                                                            strokeWidth = 2.dp.toPx(),
-                                                            cap = StrokeCap.Round
-                                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = startDp)
+                                                .width(widthDp)
+                                                .height(trackHeight)
+                                                .graphicsLayer {
+                                                    if (isDraggingThis) {
+                                                        translationX = dragVisualOffsetX
+                                                        translationY = dragVisualOffsetY
+                                                        scaleX = 1.03f
+                                                        scaleY = 1.03f
+                                                        alpha = 0.94f
                                                     }
                                                 }
-                                            }
-                                            isVideo -> {
-                                                TimelineVideoFilmstrip(
-                                                    layer = layer,
-                                                    widthDp = widthDp,
-                                                    modifier = Modifier.fillMaxSize()
+                                                .onGloballyPositioned { layerCoords = it }
+                                                .shadow(
+                                                    elevation = if (isDraggingThis) 14.dp else if (isSelected) 7.dp else 4.dp,
+                                                    shape = RoundedCornerShape(10.dp)
                                                 )
-                                            }
-                                            isImage -> {
-                                                TimelinePanoramicImageStrip(
-                                                    layer = layer,
-                                                    modifier = Modifier.fillMaxSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(barBackground)
+                                                .border(
+                                                    width = if (isSelected || isDraggingThis) 2.2.dp else 1.dp,
+                                                    color = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f),
+                                                    shape = RoundedCornerShape(10.dp)
                                                 )
-                                            }
-                                        }
+                                                // Unified Video-Style Gesture Controller:
+                                                //   - Short tap -> toggle select/deselect (NO popup menu!)
+                                                //   - Quick swipe -> falls through to horizontalScroll to scrub timeline!
+                                                //   - Long-press (~240ms) -> grabs layer for free 2D drag (time move + snap + track reorder)
+                                                .pointerInput(layer.id) {
+                                                    awaitEachGesture {
+                                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                                        if (down.isConsumed) return@awaitEachGesture
 
-                                        // Subtle glossy top sheen on colored Text / Audio bars
-                                        if (isText || isAudio) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(trackHeight * 0.45f)
-                                                    .align(Alignment.TopCenter)
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.22f),
-                                                                Color.Transparent
+                                                        val slop = viewConfiguration.touchSlop
+                                                        val downLocalPos = down.position
+                                                        var movedPastSlop = false
+                                                        var releasedEarly = false
+
+                                                        val finishedEarly = withTimeoutOrNull(LONG_PRESS_GRAB_MS) {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                                    ?: return@withTimeoutOrNull true
+                                                                if (change.isConsumed) {
+                                                                    movedPastSlop = true
+                                                                    return@withTimeoutOrNull true
+                                                                }
+                                                                if (!change.pressed) {
+                                                                    change.consume()
+                                                                    releasedEarly = true
+                                                                    return@withTimeoutOrNull true
+                                                                }
+                                                                if ((change.position - downLocalPos).getDistance() > slop) {
+                                                                    movedPastSlop = true
+                                                                    return@withTimeoutOrNull true
+                                                                }
+                                                            }
+                                                            @Suppress("UNREACHABLE_CODE")
+                                                            true
+                                                        }
+
+                                                        if (releasedEarly) {
+                                                            latestOnToggleSelectLayer(latestLayer.id)
+                                                            return@awaitEachGesture
+                                                        }
+                                                        if (finishedEarly != null || movedPastSlop) {
+                                                            return@awaitEachGesture
+                                                        }
+
+                                                        // Long-press fired: grab layer if unlocked
+                                                        val grabbedLayer = latestLayer
+                                                        if (grabbedLayer.isLocked) return@awaitEachGesture
+
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        latestOnSelectLayer(grabbedLayer.id)
+                                                        latestOnBeginLayerDrag()
+
+                                                        val initialStartUs = grabbedLayer.startTimeUs
+                                                        val durationUs = grabbedLayer.durationUs
+                                                        val startRoot = layerCoords?.localToRoot(downLocalPos) ?: downLocalPos
+                                                        var rowAnchorRootY = startRoot.y
+                                                        var currentSnappedStartUs = initialStartUs
+                                                        draggingLayerId = grabbedLayer.id
+                                                        dragVisualOffsetX = 0f
+                                                        dragVisualOffsetY = 0f
+
+                                                        try {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                change.consume()
+                                                                if (!change.pressed) break
+
+                                                                val curRoot = layerCoords?.localToRoot(change.position) ?: change.position
+                                                                val rawDxPx = curRoot.x - startRoot.x
+                                                                val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                val rawStartUs = (initialStartUs + (rawDxPx / secPx) * 1_000_000f)
+                                                                    .toLong()
+                                                                    .coerceAtLeast(0L)
+
+                                                                val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                val snapCandidates = buildList {
+                                                                    add(0L)
+                                                                    add(latestCurrentTimeUs)
+                                                                    latestProject.layers.forEach { other ->
+                                                                        if (other.id != grabbedLayer.id) {
+                                                                            add(other.startTimeUs)
+                                                                            add(other.endTimeUs)
+                                                                        }
+                                                                    }
+                                                                }
+                                                                val snappedStart = findNearestSnap(rawStartUs, snapCandidates, thresholdUs)
+                                                                val snappedEnd = findNearestSnap(rawStartUs + durationUs, snapCandidates, thresholdUs)
+                                                                val finalStartUs = when {
+                                                                    snappedStart != null && snappedEnd != null -> {
+                                                                        if (abs(rawStartUs - snappedStart) <= abs(rawStartUs + durationUs - snappedEnd)) {
+                                                                            snapGuideTimeUs = snappedStart
+                                                                            snappedStart
+                                                                        } else {
+                                                                            snapGuideTimeUs = snappedEnd
+                                                                            (snappedEnd - durationUs).coerceAtLeast(0L)
+                                                                        }
+                                                                    }
+                                                                    snappedStart != null -> {
+                                                                        snapGuideTimeUs = snappedStart
+                                                                        snappedStart
+                                                                    }
+                                                                    snappedEnd != null -> {
+                                                                        snapGuideTimeUs = snappedEnd
+                                                                        (snappedEnd - durationUs).coerceAtLeast(0L)
+                                                                    }
+                                                                    else -> {
+                                                                        snapGuideTimeUs = null
+                                                                        rawStartUs
+                                                                    }
+                                                                }
+                                                                currentSnappedStartUs = finalStartUs
+                                                                dragVisualOffsetX = ((finalStartUs - initialStartUs) / 1_000_000f) * secPx
+
+                                                                // Vertical track lane reorder (keeps layer pixel-locked under finger)
+                                                                val deltaYFromLane = curRoot.y - rowAnchorRootY
+                                                                val orderedNow = latestProject.layers.sortedByDescending { it.trackIndex }
+                                                                val currentIdx = orderedNow.indexOfFirst { it.id == grabbedLayer.id }
+                                                                if (deltaYFromLane <= -rowStepPx * 0.55f && currentIdx > 0) {
+                                                                    latestOnMoveLayerTrackStep(grabbedLayer.id, true)
+                                                                    rowAnchorRootY -= rowStepPx
+                                                                } else if (deltaYFromLane >= rowStepPx * 0.55f && currentIdx in 0 until orderedNow.lastIndex) {
+                                                                    latestOnMoveLayerTrackStep(grabbedLayer.id, false)
+                                                                    rowAnchorRootY += rowStepPx
+                                                                }
+                                                                dragVisualOffsetY = (curRoot.y - rowAnchorRootY).coerceIn(-rowStepPx, rowStepPx)
+                                                            }
+                                                        } finally {
+                                                            latestOnSetLayerStart(grabbedLayer.id, currentSnappedStartUs)
+                                                            draggingLayerId = null
+                                                            dragVisualOffsetX = 0f
+                                                            dragVisualOffsetY = 0f
+                                                            snapGuideTimeUs = null
+                                                            latestOnEndLayerDrag()
+                                                        }
+                                                    }
+                                                }
+                                                .testTag("timeline_layer_${layer.id}")
+                                        ) {
+                                            // Track Background Content
+                                            when {
+                                                isAudio -> {
+                                                    // Translucent bright lime waveform rendered behind dark filename
+                                                    Canvas(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(start = 46.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                                    ) {
+                                                        val barCount = (size.width / 3.5.dp.toPx()).toInt().coerceAtLeast(8)
+                                                        val step = size.width / barCount
+                                                        val mid = size.height / 2f
+                                                        for (i in 0 until barCount) {
+                                                            val envelope = 0.25f + 0.72f * abs(
+                                                                sin(i * 0.34f + layer.id.hashCode() * 0.01f)
+                                                            ) * (0.65f + 0.35f * abs(sin(i * 0.87f)))
+                                                            val half = mid * envelope
+                                                            val x = i * step + step * 0.5f
+                                                            drawLine(
+                                                                color = S5AudioWaveGreen.copy(alpha = 0.44f),
+                                                                start = Offset(x, mid - half),
+                                                                end = Offset(x, mid + half),
+                                                                strokeWidth = 2.dp.toPx(),
+                                                                cap = StrokeCap.Round
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                isVideo -> {
+                                                    TimelineVideoFilmstrip(
+                                                        layer = layer,
+                                                        widthDp = widthDp,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                isImage -> {
+                                                    TimelinePanoramicImageStrip(
+                                                        layer = layer,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+
+                                            // Subtle glossy top sheen on colored Text / Audio bars
+                                            if (isText || isAudio) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(trackHeight * 0.45f)
+                                                        .align(Alignment.TopCenter)
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                listOf(
+                                                                    Color.White.copy(alpha = 0.22f),
+                                                                    Color.Transparent
+                                                                )
                                                             )
                                                         )
-                                                    )
-                                            )
-                                        }
-
-                                        // Main foreground row: Frosted 3D square icon badge + inline text (only on Text/Audio)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(
-                                                    start = if (isSelected) 16.dp else 6.dp,
-                                                    end = if (isSelected) 18.dp else 10.dp
-                                                ),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            TimelineLayerIconBadge(type = layer.type)
-
-                                            if (isText) {
-                                                val displayText = layer.textStyle?.text
-                                                    ?.takeIf { it.isNotBlank() }
-                                                    ?: layer.name
-                                                Text(
-                                                    text = displayText,
-                                                    color = Color.White,
-                                                    fontFamily = InterFont,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 15.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    style = TextStyle(
-                                                        shadow = Shadow(
-                                                            color = Color.Black.copy(alpha = 0.30f),
-                                                            offset = Offset(0f, 1.5f),
-                                                            blurRadius = 3f
-                                                        )
-                                                    ),
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                            } else if (isAudio) {
-                                                Text(
-                                                    text = layer.name,
-                                                    color = Color(0xFF101510),
-                                                    fontFamily = InterFont,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    fontSize = 13.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
                                             }
-                                        }
 
-                                        // Subtle Lock / Hidden indicator at trailing edge when active
-                                        if (layer.isLocked || layer.isHidden) {
+                                            // Main foreground row: Frosted 3D square icon badge + inline text (only on Text/Audio)
                                             Row(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopEnd)
+                                                    .fillMaxSize()
                                                     .padding(
-                                                        top = 4.dp,
-                                                        end = if (isSelected) 18.dp else 6.dp
-                                                    )
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(Color.Black.copy(alpha = 0.50f))
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                        start = if (isSelected) 18.dp else 6.dp,
+                                                        end = if (isSelected) 54.dp else 10.dp
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                if (layer.isLocked) {
-                                                    Icon(
-                                                        Icons.Rounded.Lock,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(10.dp)
+                                                TimelineLayerIconBadge(type = layer.type)
+
+                                                if (isText) {
+                                                    val displayText = layer.textStyle?.text
+                                                        ?.takeIf { it.isNotBlank() }
+                                                        ?: layer.name
+                                                    Text(
+                                                        text = displayText,
+                                                        color = Color.White,
+                                                        fontFamily = InterFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 15.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = TextStyle(
+                                                            shadow = Shadow(
+                                                                color = Color.Black.copy(alpha = 0.30f),
+                                                                offset = Offset(0f, 1.5f),
+                                                                blurRadius = 3f
+                                                            )
+                                                        ),
+                                                        modifier = Modifier.weight(1f, fill = false)
                                                     )
-                                                }
-                                                if (layer.isHidden) {
-                                                    Icon(
-                                                        Icons.Rounded.VisibilityOff,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(10.dp)
+                                                } else if (isAudio) {
+                                                    Text(
+                                                        text = layer.name,
+                                                        color = Color(0xFF101510),
+                                                        fontFamily = InterFont,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 13.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
                                                     )
                                                 }
                                             }
-                                        }
 
-                                        // Keyframe diamond markers along the bottom of the clip
-                                        keyframes.forEach { kf ->
-                                            val relUs = (kf.timestampUs - layer.startTimeUs).coerceIn(0L, layer.durationUs)
-                                            val kfOffsetDp = ((relUs / 1_000_000f) * pxPerSec).dp
-                                            Box(
-                                                modifier = Modifier
-                                                    .offset(x = kfOffsetDp - 5.dp, y = trackHeight - 14.dp)
-                                                    .size(10.dp)
-                                                    .rotate(45f)
-                                                    .background(if (kf.isAutomatic) Color(0xFFFFD54F) else S5Red)
-                                                    .border(1.dp, Color.White)
-                                            )
-                                        }
-
-                                        // Left & right trim handles when selected
-                                        if (isSelected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterStart)
-                                                    .width(12.dp)
-                                                    .fillMaxHeight()
-                                                    .background(Color.White)
-                                                    .pointerInput(layer.id, pxPerSec) {
-                                                        detectHorizontalDragGestures { change, dragAmount ->
-                                                            change.consume()
-                                                            val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                                                            onTrimLayerEdge(layer.id, true, deltaUs)
-                                                        }
+                                            // Subtle Lock / Hidden indicator at trailing edge when active
+                                            if (layer.isLocked || layer.isHidden) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(
+                                                            top = 4.dp,
+                                                            end = if (isSelected) 18.dp else 6.dp
+                                                        )
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color.Black.copy(alpha = 0.50f))
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (layer.isLocked) {
+                                                        Icon(
+                                                            Icons.Rounded.Lock,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
                                                     }
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterEnd)
-                                                    .width(12.dp)
-                                                    .fillMaxHeight()
-                                                    .background(Color.White)
-                                                    .pointerInput(layer.id, pxPerSec) {
-                                                        detectHorizontalDragGestures { change, dragAmount ->
-                                                            change.consume()
-                                                            val deltaUs = ((dragAmount / density.density) / pxPerSec * 1_000_000f).toLong()
-                                                            onTrimLayerEdge(layer.id, false, deltaUs)
-                                                        }
+                                                    if (layer.isHidden) {
+                                                        Icon(
+                                                            Icons.Rounded.VisibilityOff,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(10.dp)
+                                                        )
                                                     }
-                                            )
-                                        }
-
-                                        // Long-press Layer Context Menu
-                                        DropdownMenu(
-                                            expanded = showContext,
-                                            onDismissRequest = { showContext = false },
-                                            modifier = Modifier.background(palette.cardElevated)
-                                        ) {
-                                            DropdownMenuItem(text = { Text("Duplicate", color = palette.textPrimary) }, onClick = { showContext = false; onDuplicateLayer() })
-                                            DropdownMenuItem(text = { Text(if (layer.isLocked) "Unlock" else "Lock", color = palette.textPrimary) }, onClick = { showContext = false; onToggleLock(layer.id) })
-                                            DropdownMenuItem(text = { Text(if (layer.isHidden) "Show" else "Hide", color = palette.textPrimary) }, onClick = { showContext = false; onToggleHide(layer.id) })
-                                            DropdownMenuItem(text = { Text("Bring to Front", color = palette.textPrimary) }, onClick = { showContext = false; onBringToFront(layer.id) })
-                                            DropdownMenuItem(text = { Text("Send to Back", color = palette.textPrimary) }, onClick = { showContext = false; onSendToBack(layer.id) })
-                                            if (layer.type != LayerType.AUDIO) {
-                                                DropdownMenuItem(text = { Text("Eraser / Mask", color = palette.textPrimary) }, onClick = { showContext = false; onOpenEraser() })
+                                                }
                                             }
-                                            DropdownMenuItem(text = { Text("Audio FX", color = palette.textPrimary) }, onClick = { showContext = false; onOpenAudioFx() })
-                                            DropdownMenuItem(text = { Text("Equalizer (EQ)", color = palette.textPrimary) }, onClick = { showContext = false; onOpenEq() })
-                                            DropdownMenuItem(text = { Text("Delete", color = S5Red) }, onClick = { showContext = false; onDeleteLayer() })
+
+                                            // Keyframe diamond markers along the bottom of the clip
+                                            keyframes.forEach { kf ->
+                                                val relUs = (kf.timestampUs - effectiveStartUs).coerceIn(0L, effectiveDurationUs)
+                                                val kfOffsetDp = ((relUs / 1_000_000f) * pxPerSec).dp
+                                                Box(
+                                                    modifier = Modifier
+                                                        .offset(x = kfOffsetDp - 5.dp, y = trackHeight - 14.dp)
+                                                        .size(10.dp)
+                                                        .rotate(45f)
+                                                        .background(if (kf.isAutomatic) Color(0xFFFFD54F) else S5Red)
+                                                        .border(1.dp, Color.White)
+                                                )
+                                            }
+
+                                            // Live clip duration badge when selected or trimming (matches :5.0 -> :3.8 -> :4.6 readout)
+                                            if (isSelected || isTrimmingThis) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterEnd)
+                                                        .padding(end = 18.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(Color.Black.copy(alpha = 0.62f))
+                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = formatShortClipDuration(effectiveDurationUs),
+                                                        color = Color.White,
+                                                        fontFamily = JetBrainsMonoFont,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+
+                                            // Left & right trim handles when selected (root-coordinate delta, magnetic snap)
+                                            if (isSelected && !layer.isLocked) {
+                                                // Left edge handle
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .width(16.dp)
+                                                        .fillMaxHeight()
+                                                        .background(Color.White)
+                                                        .pointerInput(layer.id) {
+                                                            awaitEachGesture {
+                                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                                down.consume()
+                                                                val curLayer = latestLayer
+                                                                if (curLayer.isLocked) return@awaitEachGesture
+
+                                                                val fixedEndUs = curLayer.endTimeUs
+                                                                val initStartUs = curLayer.startTimeUs
+                                                                val startRoot = layerCoords?.localToRoot(down.position) ?: down.position
+                                                                activeTrimLayerId = curLayer.id
+                                                                activeTrimStartUs = initStartUs
+                                                                activeTrimDurationUs = curLayer.durationUs
+                                                                latestOnBeginLayerDrag()
+
+                                                                var nextStart = initStartUs
+                                                                try {
+                                                                    while (true) {
+                                                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                        change.consume()
+                                                                        if (!change.pressed) break
+
+                                                                        val curRoot = layerCoords?.localToRoot(change.position) ?: change.position
+                                                                        val dxPx = curRoot.x - startRoot.x
+                                                                        val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                        val rawStart = (initStartUs + (dxPx / secPx) * 1_000_000f)
+                                                                            .toLong()
+                                                                            .coerceIn(0L, fixedEndUs - MIN_LAYER_DURATION_US)
+
+                                                                        val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                        val candidates = buildList {
+                                                                            add(0L)
+                                                                            add(latestCurrentTimeUs)
+                                                                            latestProject.layers.forEach { other ->
+                                                                                if (other.id != curLayer.id) {
+                                                                                    add(other.startTimeUs)
+                                                                                    add(other.endTimeUs)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        val snapped = findNearestSnap(rawStart, candidates, thresholdUs)
+                                                                        nextStart = if (snapped != null && snapped in 0L..(fixedEndUs - MIN_LAYER_DURATION_US)) {
+                                                                            snapGuideTimeUs = snapped
+                                                                            snapped
+                                                                        } else {
+                                                                            snapGuideTimeUs = null
+                                                                            rawStart
+                                                                        }
+                                                                        activeTrimStartUs = nextStart
+                                                                        activeTrimDurationUs = fixedEndUs - nextStart
+                                                                    }
+                                                                } finally {
+                                                                    latestOnSetLayerRange(curLayer.id, nextStart, fixedEndUs - nextStart)
+                                                                    activeTrimLayerId = null
+                                                                    snapGuideTimeUs = null
+                                                                    latestOnEndLayerDrag()
+                                                                }
+                                                            }
+                                                        }
+                                                        .testTag("trim_left_${layer.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                                        contentDescription = "Trim start",
+                                                        tint = Color(0xFF1A1A1E),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+
+                                                // Right edge handle
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterEnd)
+                                                        .width(16.dp)
+                                                        .fillMaxHeight()
+                                                        .background(Color.White)
+                                                        .pointerInput(layer.id) {
+                                                            awaitEachGesture {
+                                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                                down.consume()
+                                                                val curLayer = latestLayer
+                                                                if (curLayer.isLocked) return@awaitEachGesture
+
+                                                                val fixedStartUs = curLayer.startTimeUs
+                                                                val initEndUs = curLayer.endTimeUs
+                                                                val startRoot = layerCoords?.localToRoot(down.position) ?: down.position
+                                                                activeTrimLayerId = curLayer.id
+                                                                activeTrimStartUs = fixedStartUs
+                                                                activeTrimDurationUs = curLayer.durationUs
+                                                                latestOnBeginLayerDrag()
+
+                                                                var nextDur = curLayer.durationUs
+                                                                try {
+                                                                    while (true) {
+                                                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                        change.consume()
+                                                                        if (!change.pressed) break
+
+                                                                        val curRoot = layerCoords?.localToRoot(change.position) ?: change.position
+                                                                        val dxPx = curRoot.x - startRoot.x
+                                                                        val secPx = latestPxPerSecPx.coerceAtLeast(1f)
+                                                                        val rawEnd = (initEndUs + (dxPx / secPx) * 1_000_000f)
+                                                                            .toLong()
+                                                                            .coerceAtLeast(fixedStartUs + MIN_LAYER_DURATION_US)
+
+                                                                        val thresholdUs = ((snapThresholdPx / secPx) * 1_000_000f).toLong().coerceAtLeast(40_000L)
+                                                                        val candidates = buildList {
+                                                                            add(latestCurrentTimeUs)
+                                                                            latestProject.layers.forEach { other ->
+                                                                                if (other.id != curLayer.id) {
+                                                                                    add(other.startTimeUs)
+                                                                                    add(other.endTimeUs)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        val snapped = findNearestSnap(rawEnd, candidates, thresholdUs)
+                                                                        val finalEnd = if (snapped != null && snapped >= fixedStartUs + MIN_LAYER_DURATION_US) {
+                                                                            snapGuideTimeUs = snapped
+                                                                            snapped
+                                                                        } else {
+                                                                            snapGuideTimeUs = null
+                                                                            rawEnd
+                                                                        }
+                                                                        nextDur = finalEnd - fixedStartUs
+                                                                        activeTrimStartUs = fixedStartUs
+                                                                        activeTrimDurationUs = nextDur
+                                                                    }
+                                                                } finally {
+                                                                    latestOnSetLayerRange(curLayer.id, fixedStartUs, nextDur)
+                                                                    activeTrimLayerId = null
+                                                                    snapGuideTimeUs = null
+                                                                    latestOnEndLayerDrag()
+                                                                }
+                                                            }
+                                                        }
+                                                        .testTag("trim_right_${layer.id}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                        contentDescription = "Trim end",
+                                                        tint = Color(0xFF1A1A1E),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Dashed vertical white magnetic snap guide line while dragging or trimming
+                        snapGuideTimeUs?.let { guideUs ->
+                            val guideX = ((guideUs / 1_000_000f) * latestPxPerSec).dp
+                            Canvas(
+                                modifier = Modifier
+                                    .offset(x = guideX)
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                            ) {
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    start = Offset(size.width / 2f, 0f),
+                                    end = Offset(size.width / 2f, size.height),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                )
                             }
                         }
                     }
@@ -697,28 +1013,28 @@ fun TimelineBarSection(
             )
         }
 
-        // Quick Audio/Video Popup Bar
-        if (showAudioQuickPopup) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .shadow(10.dp, RoundedCornerShape(16.dp))
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.cardElevated)
-                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                QuickAudioAction(Icons.Rounded.VolumeUp, "Volume", onOpenVolume)
-                QuickAudioAction(Icons.Rounded.MusicNote, "Extract", onExtractAudio)
-                QuickAudioAction(Icons.Rounded.Equalizer, "EQ", onOpenEq)
-                QuickAudioAction(Icons.Rounded.GraphicEq, "Fx", onOpenAudioFx)
-            }
+    }
+}
+
+private fun findNearestSnap(targetUs: Long, candidates: List<Long>, thresholdUs: Long): Long? {
+    var best: Long? = null
+    var bestDist = thresholdUs
+    for (candidate in candidates) {
+        val dist = abs(targetUs - candidate)
+        if (dist <= bestDist) {
+            bestDist = dist
+            best = candidate
         }
     }
+    return best
+}
+
+private fun formatShortClipDuration(durationUs: Long): String {
+    val totalTenths = (durationUs / 100_000L).coerceAtLeast(0L)
+    val mins = totalTenths / 600L
+    val secs = (totalTenths % 600L) / 10L
+    val tenths = totalTenths % 10L
+    return if (mins > 0L) "%d:%02d.%d".format(mins, secs, tenths) else ":%d.%d".format(secs, tenths)
 }
 
 /**
@@ -791,25 +1107,6 @@ private fun TimelineLayerIconBadge(
                 modifier = Modifier.size(21.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun QuickAudioAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
-    val palette = LocalS5Palette.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-    ) {
-        Icon(icon, contentDescription = label, tint = palette.textPrimary, modifier = Modifier.size(22.dp))
-        Text(label, color = palette.textPrimary, fontSize = 11.sp)
     }
 }
 
