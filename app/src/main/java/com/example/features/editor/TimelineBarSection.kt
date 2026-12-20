@@ -395,10 +395,11 @@ fun TimelineBarSection(
                         )
                     }
 
-                // Main Time Ruler Row + Vertically Scrollable Layer Tracks (origin x = 0 is 00:00)
+                // Main Time Ruler Row + Vertically Scrollable Layer Tracks (origin x = 0 is 00:00).
+                // Includes trailing halfViewport so recessed track grooves continue seamlessly past the right edge.
                 Column(
                     modifier = Modifier
-                        .width(timelineContentWidth)
+                        .width(timelineContentWidth + halfViewport)
                         .fillMaxHeight()
                 ) {
                     // Inline MM:SS Ruler Row (same band as the fixed glossy red pill!)
@@ -491,34 +492,34 @@ fun TimelineBarSection(
                                     )
                                 }
                             } else {
-                                // Subtle horizontal track-lane background bands & 1dp divider lines
-                                // ONLY for occupied rows — empty space below stays completely plain!
+                                // Recessed 3D dark track grooves ONLY for occupied rows, aligned FLUSH with
+                                // each clip's top and bottom edges and spanning seamlessly past the right edge.
+                                // Empty space below the last occupied row remains completely plain.
+                                val grooveBrush = if (palette.isDark) {
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.72f),
+                                        0.08f to Color.Black.copy(alpha = 0.46f),
+                                        0.50f to Color.Black.copy(alpha = 0.38f),
+                                        0.92f to Color.Black.copy(alpha = 0.46f),
+                                        1.00f to Color.Black.copy(alpha = 0.72f)
+                                    )
+                                } else {
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.18f),
+                                        0.10f to Color.Black.copy(alpha = 0.10f),
+                                        0.50f to Color.Black.copy(alpha = 0.08f),
+                                        0.90f to Color.Black.copy(alpha = 0.10f),
+                                        1.00f to Color.Black.copy(alpha = 0.18f)
+                                    )
+                                }
                                 trackRows.indices.forEach { rIdx ->
-                                    val laneTopY = (rowStepDp * rIdx) - (trackSpacing / 2)
                                     Box(
                                         modifier = Modifier
-                                            .offset(y = laneTopY)
+                                            .offset(y = rowStepDp * rIdx)
                                             .fillMaxWidth()
-                                            .height(rowStepDp)
-                                            .background(Color.White.copy(alpha = 0.03f))
-                                    ) {
-                                        if (rIdx == 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .fillMaxWidth()
-                                                    .height(1.dp)
-                                                    .background(Color.White.copy(alpha = 0.14f))
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .fillMaxWidth()
-                                                .height(1.dp)
-                                                .background(Color.White.copy(alpha = 0.14f))
-                                        )
-                                    }
+                                            .height(trackHeight)
+                                            .background(grooveBrush)
+                                    )
                                 }
 
                                 // Clean horizontal insertion line shown ONLY inside a gap between rows (or above top / below bottom)
@@ -632,17 +633,18 @@ fun TimelineBarSection(
                                                 }
                                                 .onGloballyPositioned { layerCoords = it }
                                                 .shadow(
-                                                    elevation = if (isDraggingThis) 14.dp else if (isSelected) 7.dp else 4.dp,
-                                                    shape = visibleShape
+                                                    elevation = if (isDraggingThis) 16.dp else if (isSelected) 9.dp else 7.dp,
+                                                    shape = visibleShape,
+                                                    ambientColor = Color.Black,
+                                                    spotColor = Color.Black
                                                 )
                                                 .clip(visibleShape)
                                                 .drawWithContent {
                                                     drawContent()
-                                                    // Draw open-left red selection border when pushed behind the 00:00 wall
-                                                    if (isClippedAtWall) {
-                                                        val strokeW = (if (isSelected || isDraggingThis) 2.2.dp else 1.dp).toPx()
+                                                    // Draw open-left red selection border only when selected/dragging behind the 00:00 wall
+                                                    if (isClippedAtWall && (isSelected || isDraggingThis)) {
+                                                        val strokeW = 2.2.dp.toPx()
                                                         val halfS = strokeW / 2f
-                                                        val borderColor = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f)
                                                         val r = 8.dp.toPx().coerceAtMost(minOf(size.width, size.height / 2f))
                                                         val borderPath = Path().apply {
                                                             moveTo(0f, halfS)
@@ -654,16 +656,16 @@ fun TimelineBarSection(
                                                         }
                                                         drawPath(
                                                             path = borderPath,
-                                                            color = borderColor,
+                                                            color = S5Red,
                                                             style = Stroke(width = strokeW)
                                                         )
                                                     }
                                                 }
                                                 .then(
-                                                    if (!isClippedAtWall) {
+                                                    if (!isClippedAtWall && (isSelected || isDraggingThis)) {
                                                         Modifier.border(
-                                                            width = if (isSelected || isDraggingThis) 2.2.dp else 1.dp,
-                                                            color = if (isSelected || isDraggingThis) S5Red else Color.White.copy(alpha = 0.25f),
+                                                            width = 2.2.dp,
+                                                            color = S5Red,
                                                             shape = visibleShape
                                                         )
                                                     } else {
@@ -1404,9 +1406,6 @@ fun TimelineBarSection(
                         }
                     }
                 }
-
-                    // End padding ensures Ending Point scrolls cleanly under the fixed center playhead
-                    Spacer(modifier = Modifier.width(halfViewport))
                 }
 
                 // NON-INTERACTIVE HOLLOW WHITE OUTLINE OVERLAY (x < 0 behind the 00:00 wall)
