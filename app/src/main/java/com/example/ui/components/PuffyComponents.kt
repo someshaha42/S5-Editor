@@ -26,6 +26,10 @@ import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -209,7 +213,10 @@ fun RedBeadedSplitterBar(
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val barHeight = 26.dp
+    val barHeight = 32.dp
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var isDraggingSplitter by remember { mutableStateOf(false) }
+    val latestOnDragDeltaPx by androidx.compose.runtime.rememberUpdatedState(onDragDeltaPx)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -218,10 +225,18 @@ fun RedBeadedSplitterBar(
             .then(
                 if (!isLocked) {
                     Modifier.pointerInput(Unit) {
-                        detectVerticalDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDragDeltaPx(dragAmount)
-                        }
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                isDraggingSplitter = true
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            },
+                            onDragEnd = { isDraggingSplitter = false },
+                            onDragCancel = { isDraggingSplitter = false },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                latestOnDragDeltaPx(dragAmount)
+                            }
+                        )
                     }
                 } else Modifier
             ),
@@ -236,12 +251,12 @@ fun RedBeadedSplitterBar(
             val cy = size.height / 2f
             val dashW = 16.dp.toPx()
             val gapW = 10.dp.toPx()
-            val strokeH = 2.6.dp.toPx()
+            val strokeH = if (isDraggingSplitter) 3.4.dp.toPx() else 2.6.dp.toPx()
             var x = 0f
             while (x < size.width) {
                 val endX = (x + dashW).coerceAtMost(size.width)
                 drawLine(
-                    color = S5Red,
+                    color = if (isDraggingSplitter) Color(0xFFFF4D5A) else S5Red,
                     start = Offset(x, cy),
                     end = Offset(endX, cy),
                     strokeWidth = strokeH,
@@ -252,21 +267,28 @@ fun RedBeadedSplitterBar(
         }
 
         if (!isLocked) {
-            // Left: Direct vertical splitter drag handle (tap does nothing; hold & drag resizes!)
+            // Left: Direct vertical splitter drag handle (tap does nothing; drag up/down resizes live!)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 10.dp)
-                    .width(44.dp)
+                    .padding(start = 6.dp)
+                    .width(52.dp)
                     .height(barHeight)
                     .testTag("splitter_direct_handle"),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 30.dp, height = 22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF1B1D22).copy(alpha = 0.85f)),
+                        .size(width = 34.dp, height = 24.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            if (isDraggingSplitter) S5Red else Color(0xFF1F2229).copy(alpha = 0.94f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isDraggingSplitter) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(7.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

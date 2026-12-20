@@ -337,7 +337,7 @@ fun EditorScreen(
                     val canvasWeight = when {
                         state.isFullscreenPreview -> 1f
                         isOptionMode -> 0.58f
-                        else -> state.splitterFraction.coerceIn(0.32f, 0.76f)
+                        else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
                     }
 
                     // BAR 2 — CANVAS BAR (Always visible in both modes)

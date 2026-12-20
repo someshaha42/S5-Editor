@@ -309,8 +309,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dragSplitterBy(deltaFraction: Float) {
         _uiState.update { state ->
-            if (!state.isLayoutAdjustMode || state.editorMode == EditorMode.OPTION_PANEL) state
-            else state.copy(splitterFraction = (state.splitterFraction + deltaFraction).coerceIn(0.32f, 0.76f))
+            if (state.editorMode == EditorMode.OPTION_PANEL) state
+            else state.copy(splitterFraction = (state.splitterFraction + deltaFraction).coerceIn(0.28f, 0.78f))
         }
     }
 
