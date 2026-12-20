@@ -223,23 +223,25 @@ fun TimelineBarSection(
                 awaitEachGesture {
                     var lastDist: Float? = null
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) break
-                        if (pressed.size == 2) {
+                        if (pressed.size >= 2) {
                             val d = hypot(
                                 pressed[0].position.x - pressed[1].position.x,
                                 pressed[0].position.y - pressed[1].position.y
                             ).coerceAtLeast(1f)
                             val prev = lastDist
-                            if (prev != null) {
-                                val factor = (d / prev).coerceIn(0.85f, 1.18f)
-                                if (abs(factor - 1f) > 0.01f) {
+                            if (prev == null) {
+                                lastDist = d
+                            } else {
+                                val factor = (d / prev).coerceIn(0.75f, 1.32f)
+                                if (abs(factor - 1f) > 0.005f) {
                                     onZoomTimeline(factor)
-                                    pressed.forEach { it.consume() }
+                                    lastDist = d
                                 }
                             }
-                            lastDist = d
+                            pressed.forEach { it.consume() }
                         } else {
                             lastDist = null
                         }
@@ -343,6 +345,11 @@ fun TimelineBarSection(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         val labelStepSec = when {
+                            pxPerSec < 3f -> 30
+                            pxPerSec < 4.5f -> 20
+                            pxPerSec < 7.5f -> 10
+                            pxPerSec < 12f -> 6
+                            pxPerSec < 18f -> 4
                             pxPerSec < 28f -> 3
                             pxPerSec < 44f -> 2
                             else -> 1
@@ -464,7 +471,7 @@ fun TimelineBarSection(
                                     val effectiveStartUs = if (isTrimmingThis) activeTrimStartUs else layer.startTimeUs
                                     val effectiveDurationUs = if (isTrimmingThis) activeTrimDurationUs else layer.durationUs
                                     val startDp = ((effectiveStartUs / 1_000_000f) * pxPerSec).dp
-                                    val widthDp = ((effectiveDurationUs / 1_000_000f) * pxPerSec).dp.coerceAtLeast(56.dp)
+                                    val widthDp = ((effectiveDurationUs / 1_000_000f) * pxPerSec).dp.coerceAtLeast(12.dp)
                                     val isAudio = layer.type == LayerType.AUDIO
                                     val isText = layer.type == LayerType.TEXT
                                     val isVideo = layer.type == LayerType.VIDEO
@@ -789,7 +796,12 @@ fun TimelineBarSection(
                                                     Canvas(
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .padding(start = 46.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                                            .padding(
+                                                                start = if (widthDp >= 56.dp) 46.dp else 4.dp,
+                                                                end = if (widthDp >= 56.dp) 6.dp else 4.dp,
+                                                                top = 8.dp,
+                                                                bottom = 8.dp
+                                                            )
                                                     ) {
                                                         val barCount = (size.width / 3.5.dp.toPx()).toInt().coerceAtLeast(8)
                                                         val step = size.width / barCount
@@ -843,51 +855,53 @@ fun TimelineBarSection(
                                                 )
                                             }
 
-                                            // Main foreground row: Frosted 3D square icon badge + inline text (only on Text/Audio)
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(
-                                                        start = if (isSelected) 18.dp else 6.dp,
-                                                        end = if (isSelected) 54.dp else 10.dp
-                                                    ),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                TimelineLayerIconBadge(type = layer.type)
-
-                                                if (isText) {
-                                                    val displayText = layer.textStyle?.text
-                                                        ?.takeIf { it.isNotBlank() }
-                                                        ?: layer.name
-                                                    Text(
-                                                        text = displayText,
-                                                        color = Color.White,
-                                                        fontFamily = InterFont,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 15.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        style = TextStyle(
-                                                            shadow = Shadow(
-                                                                color = Color.Black.copy(alpha = 0.30f),
-                                                                offset = Offset(0f, 1.5f),
-                                                                blurRadius = 3f
-                                                            )
+                                            // Main foreground row: Frosted 3D square icon badge + inline text (adapts cleanly when zoomed far out)
+                                            if (widthDp >= 44.dp) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(
+                                                            start = if (isSelected) 18.dp else 6.dp,
+                                                            end = if (isSelected && widthDp >= 96.dp) 54.dp else 6.dp
                                                         ),
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                } else if (isAudio) {
-                                                    Text(
-                                                        text = layer.name,
-                                                        color = Color(0xFF101510),
-                                                        fontFamily = InterFont,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 13.5.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    TimelineLayerIconBadge(type = layer.type)
+
+                                                    if (isText && widthDp >= 84.dp) {
+                                                        val displayText = layer.textStyle?.text
+                                                            ?.takeIf { it.isNotBlank() }
+                                                            ?: layer.name
+                                                        Text(
+                                                            text = displayText,
+                                                            color = Color.White,
+                                                            fontFamily = InterFont,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 15.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            style = TextStyle(
+                                                                shadow = Shadow(
+                                                                    color = Color.Black.copy(alpha = 0.30f),
+                                                                    offset = Offset(0f, 1.5f),
+                                                                    blurRadius = 3f
+                                                                )
+                                                            ),
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                    } else if (isAudio && widthDp >= 84.dp) {
+                                                        Text(
+                                                            text = layer.name,
+                                                            color = Color(0xFF101510),
+                                                            fontFamily = InterFont,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 13.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                    }
                                                 }
                                             }
 
@@ -939,8 +953,8 @@ fun TimelineBarSection(
                                                 )
                                             }
 
-                                            // Live clip duration badge when selected or trimming (matches :5.0 -> :3.8 -> :4.6 readout)
-                                            if (isSelected || isTrimmingThis) {
+                                            // Live clip duration badge when selected or trimming (hidden on ultra-narrow clips)
+                                            if ((isSelected && widthDp >= 96.dp) || (isTrimmingThis && widthDp >= 64.dp)) {
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
@@ -962,11 +976,12 @@ fun TimelineBarSection(
 
                                             // Left & right trim handles when selected (root-coordinate delta, magnetic snap)
                                             if (isSelected && !layer.isLocked) {
+                                                val trimHandleWidth = (widthDp / 3f).coerceIn(6.dp, 16.dp)
                                                 // Left edge handle
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterStart)
-                                                        .width(16.dp)
+                                                        .width(trimHandleWidth)
                                                         .fillMaxHeight()
                                                         .background(Color.White)
                                                         .pointerInput(layer.id) {
@@ -1044,7 +1059,7 @@ fun TimelineBarSection(
                                                 Box(
                                                     modifier = Modifier
                                                         .align(Alignment.CenterEnd)
-                                                        .width(16.dp)
+                                                        .width(trimHandleWidth)
                                                         .fillMaxHeight()
                                                         .background(Color.White)
                                                         .pointerInput(layer.id) {

@@ -316,7 +316,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun zoomTimeline(scaleFactor: Float) {
         _uiState.update {
-            it.copy(timelineZoomPxPerSec = (it.timelineZoomPxPerSec * scaleFactor).coerceIn(24f, 220f))
+            it.copy(timelineZoomPxPerSec = (it.timelineZoomPxPerSec * scaleFactor).coerceIn(3f, 400f))
         }
     }
 
