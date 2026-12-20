@@ -115,34 +115,38 @@ fun PuffyIconBadge(
     icon: ImageVector,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    size: Dp = 34.dp,
-    iconSize: Dp = 20.dp,
+    size: Dp = 38.dp,
+    iconSize: Dp = 22.dp,
     isActive: Boolean = false
 ) {
-    val topColor = if (isActive) Color(0xFFFFFFFF) else Color(0xFFE9EBF0)
-    val bottomColor = if (isActive) Color(0xFFCED2DC) else Color(0xFF9EA2AE)
+    val topColor = if (isActive) Color(0xFFFFFFFF) else Color(0xFFF6F7FA)
+    val midColor = if (isActive) Color(0xFFE0E3EA) else Color(0xFFD2D5DC)
+    val bottomColor = if (isActive) Color(0xFFC2C6D0) else Color(0xFFA2A6B0)
+    val corner = RoundedCornerShape((size.value * 0.28f).dp)
     Box(
         modifier = modifier
             .size(size)
             .shadow(
-                elevation = if (isActive) 8.dp else 4.dp,
-                shape = RoundedCornerShape(10.dp),
+                elevation = if (isActive) 8.dp else 5.dp,
+                shape = corner,
                 ambientColor = Color.Black,
                 spotColor = Color.Black
             )
-            .clip(RoundedCornerShape(10.dp))
-            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            .clip(corner)
+            .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor)))
             .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.Transparent)),
-                shape = RoundedCornerShape(10.dp)
+                width = 1.2.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.25f))
+                ),
+                shape = corner
             ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isActive) S5Red else Color(0xFF232429),
+            tint = if (isActive) S5Red else Color(0xFF1D1E22),
             modifier = Modifier.size(iconSize)
         )
     }
@@ -160,23 +164,29 @@ fun PuffyPlayButton(
 ) {
     Box(
         modifier = modifier
-            .size(48.dp)
-            .shadow(8.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .size(52.dp)
+            .shadow(10.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CircleShape)
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFFFAFAFC), Color(0xFFC0C3CC), Color(0xFF8C909A))
+                    listOf(Color(0xFFFFFFFF), Color(0xFFD7DAE2), Color(0xFF9498A3))
                 )
             )
-            .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+            .border(
+                width = 1.4.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.25f))
+                ),
+                shape = CircleShape
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color(0xFF1E1F24),
-            modifier = Modifier.size(28.dp)
+            tint = Color(0xFF141518),
+            modifier = Modifier.size(30.dp)
         )
     }
 }

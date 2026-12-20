@@ -30,6 +30,13 @@ val S5RedDeep = Color(0xFF9C0E16)
 val S5Green = Color(0xFF22C55E)
 val S5Teal = Color(0xFF2E8B7A)
 val S5Purple = Color(0xFFB366E5)
+val S5TextYellowTop = Color(0xFFFDE03B)
+val S5TextYellowMid = Color(0xFFF2C212)
+val S5TextYellowBottom = Color(0xFFD69A04)
+val S5AudioGreenTop = Color(0xFF42C956)
+val S5AudioGreenMid = Color(0xFF2AA63E)
+val S5AudioGreenBottom = Color(0xFF1A822C)
+val S5AudioWaveGreen = Color(0xFF72FA85)
 
 data class S5Palette(
     val isDark: Boolean,

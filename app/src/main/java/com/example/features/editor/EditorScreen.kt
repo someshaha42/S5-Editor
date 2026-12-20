@@ -402,15 +402,23 @@ fun EditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(52.dp)
+                                        .height(56.dp)
                                         .background(palette.barSurface)
                                 ) {
+                                    // Subtle bottom hairline separating Control Bar and Timeline
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                    )
                                     // Left controls (occupy exact left half minus Play button radius)
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.CenterStart)
                                             .fillMaxWidth(0.5f)
-                                            .padding(end = 24.dp),
+                                            .padding(end = 28.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         // Dedicated Split-Resize Toggle Button (↑↓) per Splitter.txt
@@ -476,7 +484,7 @@ fun EditorScreen(
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
                                             .fillMaxWidth(0.5f)
-                                            .padding(start = 24.dp),
+                                            .padding(start = 28.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         IconButton(
@@ -544,15 +552,22 @@ fun EditorScreen(
 
                 // BAR 6 — BOTTOM TOOLBAR (Visible ONLY in Normal Mode, Hidden in Option Panel Mode)
                 if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(68.dp)
-                            .background(palette.barSurface)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.08f))
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(74.dp)
+                                .background(palette.barSurface)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
                         BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
                             viewModel.openOptionPanel(OptionPanelType.MEDIA)
                         }
@@ -570,6 +585,7 @@ fun EditorScreen(
                         }
                         BottomToolItem(Icons.Rounded.Gradient, stringResource(R.string.tool_opacity), "tool_opacity") {
                             viewModel.openOptionPanel(OptionPanelType.OPACITY)
+                        }
                         }
                     }
                 }
@@ -666,14 +682,14 @@ private fun BottomToolItem(
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag(tag)
     ) {
-        PuffyIconBadge(icon = icon, contentDescription = label, size = 34.dp, iconSize = 20.dp)
-        Spacer(Modifier.height(3.dp))
+        PuffyIconBadge(icon = icon, contentDescription = label, size = 38.dp, iconSize = 22.dp)
+        Spacer(Modifier.height(4.dp))
         Text(
             text = label,
             color = palette.textPrimary,
             fontFamily = InterFont,
             fontWeight = FontWeight.Medium,
-            fontSize = 11.sp
+            fontSize = 11.5.sp
         )
     }
 }
