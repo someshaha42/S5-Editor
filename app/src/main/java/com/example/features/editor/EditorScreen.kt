@@ -530,7 +530,7 @@ fun EditorScreen(
                                     onBeginLayerDrag = { viewModel.beginTimelineLayerDrag() },
                                     onSetLayerStart = { id, startUs -> viewModel.setLayerStartTime(id, startUs) },
                                     onSetLayerRange = { id, startUs, durUs -> viewModel.setLayerRange(id, startUs, durUs) },
-                                    onMoveLayerTrackStep = { id, moveUp -> viewModel.moveLayerTrackStep(id, moveUp) },
+                                    onDropLayerAt = { id, targetIdx, startUs -> viewModel.dropLayerAt(id, targetIdx, startUs) },
                                     onEndLayerDrag = { viewModel.endTimelineLayerDrag() },
                                     onThumbnailClick = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                                     modifier = Modifier

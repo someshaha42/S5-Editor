@@ -620,6 +620,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun dropLayerAt(layerId: String, targetListIndex: Int, newStartTimeUs: Long) {
+        val current = _uiState.value.activeProject ?: return
+        val clampedStart = newStartTimeUs.coerceAtLeast(0L)
+        val ordered = current.layers.sortedByDescending { it.trackIndex }.toMutableList()
+        val idx = ordered.indexOfFirst { it.id == layerId }
+        if (idx == -1) return
+        val safeTarget = targetListIndex.coerceIn(0, ordered.lastIndex)
+        val moved = ordered.removeAt(idx).copy(startTimeUs = clampedStart)
+        ordered.add(safeTarget, moved)
+        val reindexed = ordered.mapIndexed { pos, layer ->
+            layer.copy(trackIndex = ordered.lastIndex - pos)
+        }
+        replaceProject(
+            current.copy(
+                layers = reindexed,
+                modifiedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
     fun moveLayerStart(layerId: String, deltaUs: Long) {
         updateActiveProject(pushUndo = false) { p ->
             p.copy(
