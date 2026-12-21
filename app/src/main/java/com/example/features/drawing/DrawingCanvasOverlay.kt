@@ -45,9 +45,12 @@ import kotlin.math.hypot
 
 /**
  * Interactive touch overlay rendered over the Canvas preview when the Drawing tab is active.
- * Supports smooth live brush strokes, Real-Time Stabilizer (Constant + Fast Strokes),
- * interactive Ruler/Scale overlays (Straight, Circular, Elliptical, Radial) with handle dragging
- * & stroke snapping, pixel/whole-stroke erasing, mask brush cut, fill, and eyedropper sampling.
+ * Supports:
+ * - Post-draw transform editing for ALL 7 shapes (auto-selected on release) and ANY freehand stroke
+ *   (tap to re-select afterwards): move, widen/narrow/heighten/shorten, uniform zoom, rotate, delete, confirm.
+ * - Straight arrow 2-endpoint aiming & stretching.
+ * - Real-Time Stabilizer (Constant + Fast Strokes) and interactive Rulers (Straight, Circular, Elliptical, Radial).
+ * - Pixel / whole-stroke erasing, mask brush cut, fill, and eyedropper sampling.
  */
 @Composable
 fun DrawingCanvasOverlay(
@@ -59,6 +62,10 @@ fun DrawingCanvasOverlay(
     onFillCanvas: () -> Unit,
     onPickEyedropperColor: (Long) -> Unit,
     onUpdateRuler: (DrawingRulerState) -> Unit = {},
+    onSelectStroke: (String?) -> Unit = {},
+    onPushUndoBeforeTransform: () -> Unit = {},
+    onUpdateStrokeLive: (DrawingStroke) -> Unit = {},
+    onDeleteStroke: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current.density
@@ -70,10 +77,28 @@ fun DrawingCanvasOverlay(
     val latestOnFill by rememberUpdatedState(onFillCanvas)
     val latestOnPickColor by rememberUpdatedState(onPickEyedropperColor)
     val latestOnUpdateRuler by rememberUpdatedState(onUpdateRuler)
+    val latestOnSelectStroke by rememberUpdatedState(onSelectStroke)
+    val latestOnPushUndo by rememberUpdatedState(onPushUndoBeforeTransform)
+    val latestOnUpdateStrokeLive by rememberUpdatedState(onUpdateStrokeLive)
+    val latestOnDeleteStroke by rememberUpdatedState(onDeleteStroke)
 
     var activeStroke by remember { mutableStateOf<DrawingStroke?>(null) }
     var activeMaskStroke by remember { mutableStateOf<DrawingStroke?>(null) }
     var cursorPos by remember { mutableStateOf<Offset?>(null) }
+
+    val transformAllowed = !drawingState.isEyedropperActive &&
+        !drawingState.isMaskBrushActive &&
+        drawingState.activeTab != DrawingToolTab.ERASER &&
+        drawingState.activeTab != DrawingToolTab.FILL
+
+    val selectedStroke = remember(drawingState.selectedStrokeId, drawingState.draftData.strokes, transformAllowed) {
+        if (!transformAllowed) {
+            null
+        } else {
+            val id = drawingState.selectedStrokeId ?: return@remember null
+            drawingState.draftData.strokes.firstOrNull { it.id == id && !it.isEraser }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(
@@ -113,7 +138,70 @@ fun DrawingCanvasOverlay(
                             return@awaitEachGesture
                         }
 
-                        // 2. Ruler handle drag: move / resize / rotate the active ruler directly on canvas
+                        val canTransform = !st.isMaskBrushActive &&
+                            st.activeTab != DrawingToolTab.ERASER &&
+                            st.activeTab != DrawingToolTab.FILL
+
+                        // 2. Active selected stroke/shape transform handles
+                        val activeSel = if (canTransform && st.selectedStrokeId != null) {
+                            st.draftData.strokes.firstOrNull { it.id == st.selectedStrokeId && !it.isEraser }
+                        } else {
+                            null
+                        }
+                        if (activeSel != null) {
+                            val handle = DrawingTransformEngine.hitTestTransformHandle(
+                                posPx = down.position,
+                                stroke = activeSel,
+                                width = w,
+                                height = h,
+                                density = density
+                            )
+                            if (handle == TransformHandle.DELETE) {
+                                down.consume()
+                                latestOnDeleteStroke(activeSel.id)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.none { it.pressed }) break
+                                    event.changes.forEach { it.consume() }
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (handle == TransformHandle.CONFIRM) {
+                                down.consume()
+                                latestOnSelectStroke(null)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.none { it.pressed }) break
+                                    event.changes.forEach { it.consume() }
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (handle != TransformHandle.NONE) {
+                                down.consume()
+                                latestOnPushUndo()
+                                val startPos = down.position
+                                val startStroke = activeSel
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                    if (change == null || !change.pressed) break
+                                    change.consume()
+                                    val transformed = DrawingTransformEngine.applyHandleDrag(
+                                        handle = handle,
+                                        startStroke = startStroke,
+                                        startPosPx = startPos,
+                                        currentPosPx = change.position,
+                                        width = w,
+                                        height = h,
+                                        density = density
+                                    )
+                                    latestOnUpdateStrokeLive(transformed)
+                                }
+                                return@awaitEachGesture
+                            }
+                        }
+
+                        // 3. Ruler handle drag: move / resize / rotate the active ruler directly on canvas
                         if (st.ruler.type != DrawingRulerType.OFF) {
                             val handle = DrawingRulerEngine.hitTestHandle(
                                 pos = down.position,
@@ -144,7 +232,7 @@ fun DrawingCanvasOverlay(
                             }
                         }
 
-                        // 3. Fill bucket mode: single tap fills the drawing layer
+                        // 4. Fill bucket mode: single tap fills the drawing layer
                         if (st.activeTab == DrawingToolTab.FILL && !st.isMaskBrushActive) {
                             down.consume()
                             latestOnFill()
@@ -167,7 +255,7 @@ fun DrawingCanvasOverlay(
                         down.consume()
                         cursorPos = down.position
 
-                        // 4. Mask Brush mode: translucent red band for cutting to a new layer
+                        // 5. Mask Brush mode: translucent red band for cutting to a new layer
                         if (st.isMaskBrushActive) {
                             if (!st.maskBrushOn) {
                                 cursorPos = null
@@ -206,7 +294,7 @@ fun DrawingCanvasOverlay(
                             return@awaitEachGesture
                         }
 
-                        // 5. Whole-strokes eraser mode: touch any stroke to remove it completely
+                        // 6. Whole-strokes eraser mode: touch any stroke to remove it completely
                         if (st.activeTab == DrawingToolTab.ERASER && st.eraseMode == DrawingEraseMode.WHOLE_STROKES) {
                             val hitRadius = (st.eraserSize / 1200f).coerceAtLeast(0.025f)
                             latestOnEraseWhole(normX, normY, hitRadius)
@@ -228,8 +316,13 @@ fun DrawingCanvasOverlay(
                             return@awaitEachGesture
                         }
 
-                        // 6. Brush or Pixel Eraser stroke (with optional Ruler snapping & Real-Time Stabilizer)
+                        // 7. Brush / Shape / Pixel Eraser stroke
                         val isEraser = st.activeTab == DrawingToolTab.ERASER
+                        val hadSelection = activeSel != null
+                        if (!isEraser && hadSelection) {
+                            latestOnSelectStroke(null)
+                        }
+
                         val useRulerSnap = !isEraser && !st.brushType.isDragShape && st.ruler.type != DrawingRulerType.OFF
                         val snapSession = if (useRulerSnap) {
                             DrawingRulerEngine.beginSnapSession(down.position, st.ruler, w, h)
@@ -269,7 +362,6 @@ fun DrawingCanvasOverlay(
                         activeStroke = newStroke
                         cursorPos = firstPx
 
-                        // Real-Time Stabilizer state (Constant + Fast Strokes)
                         val constantFactor = (st.stabilizerConstant.coerceIn(0, 100)) / 100f
                         val fastFactor = (st.stabilizerFastStrokes.coerceIn(0, 100)) / 100f
                         val stabilizerActive = !isEraser && snapSession == null && !st.brushType.isDragShape &&
@@ -279,18 +371,54 @@ fun DrawingCanvasOverlay(
                         var prevRawX = down.position.x
                         var prevRawY = down.position.y
                         var prevTimeMs = down.uptimeMillis
+                        var maxDragPx = 0f
+                        val tapSlopPx = 9f * density
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                             if (change == null || !change.pressed) {
-                                activeStroke?.let { latestOnCommitStroke(it) }
+                                val finished = activeStroke
                                 activeStroke = null
                                 cursorPos = null
+
+                                // Short tap detection: tap any completed shape or freehand stroke to select & transform it!
+                                val isShortTap = maxDragPx < tapSlopPx
+                                if (!isEraser && isShortTap) {
+                                    val tappedExisting = DrawingTransformEngine.hitTestAnyStroke(
+                                        posPx = down.position,
+                                        strokes = st.draftData.strokes,
+                                        width = w,
+                                        height = h,
+                                        density = density
+                                    )
+                                    if (tappedExisting != null) {
+                                        latestOnSelectStroke(tappedExisting.id)
+                                        break
+                                    }
+                                    if (hadSelection) {
+                                        // Pure tap on blank canvas simply deselects
+                                        break
+                                    }
+                                    // Tap on blank canvas with a Shape style creates a default-sized editable shape
+                                    if (st.brushType.isDragShape && finished != null) {
+                                        val dx = if (DrawingTransformEngine.isArrowShape(st.brushType)) 0.16f else 0.14f
+                                        val dy = if (DrawingTransformEngine.isArrowShape(st.brushType)) -0.10f else 0.11f
+                                        val p0 = DrawingPoint((normX - dx).coerceIn(0.04f, 0.96f), (normY - dy).coerceIn(0.04f, 0.96f))
+                                        val p1 = DrawingPoint((normX + dx).coerceIn(0.04f, 0.96f), (normY + dy).coerceIn(0.04f, 0.96f))
+                                        latestOnCommitStroke(finished.copy(points = listOf(p0, p1)))
+                                        break
+                                    }
+                                }
+
+                                finished?.let { latestOnCommitStroke(it) }
                                 break
                             }
+
                             change.consume()
                             val rawPos = change.position
+                            val distFromDown = hypot(rawPos.x - down.position.x, rawPos.y - down.position.y)
+                            if (distFromDown > maxDragPx) maxDragPx = distFromDown
 
                             val effectivePos: Offset = when {
                                 snapSession != null -> {
@@ -357,7 +485,12 @@ fun DrawingCanvasOverlay(
                 DrawingRulerEngine.run { drawRulerOverlay(drawingState.ruler) }
             }
 
-            // Live brush / eraser / eyedropper ring cursor
+            // Live post-draw transform handles for selected Shape or freehand Drawing stroke
+            selectedStroke?.let { sel ->
+                DrawingTransformEngine.run { drawTransformOverlay(sel) }
+            }
+
+            // Live brush / eraser / eyedropper ring cursor (only while dragging)
             cursorPos?.let { pos ->
                 if (drawingState.isEyedropperActive) {
                     drawCircle(Color.White, radius = 16.dp.toPx(), center = pos, style = Stroke(2.5.dp.toPx()))

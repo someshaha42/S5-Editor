@@ -1386,7 +1386,54 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 drawingEditor = de.copy(
                     undoStack = (de.undoStack + de.draftData).takeLast(40),
                     redoStack = emptyList(),
-                    draftData = de.draftData.copy(strokes = de.draftData.strokes + stroke)
+                    draftData = de.draftData.copy(strokes = de.draftData.strokes + stroke),
+                    selectedStrokeId = if (!stroke.isEraser && stroke.brushType.isDragShape) stroke.id else null
+                )
+            )
+        }
+    }
+
+    fun selectDrawingStroke(strokeId: String?) {
+        _uiState.update { state ->
+            state.copy(drawingEditor = state.drawingEditor.copy(selectedStrokeId = strokeId))
+        }
+    }
+
+    fun pushDrawingUndoSnapshot() {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList()
+                )
+            )
+        }
+    }
+
+    fun updateDrawingStrokeLive(updated: DrawingStroke) {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val nextStrokes = de.draftData.strokes.map { if (it.id == updated.id) updated else it }
+            state.copy(
+                drawingEditor = de.copy(
+                    draftData = de.draftData.copy(strokes = nextStrokes)
+                )
+            )
+        }
+    }
+
+    fun deleteDrawingStroke(strokeId: String) {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val nextStrokes = de.draftData.strokes.filterNot { it.id == strokeId }
+            if (nextStrokes.size == de.draftData.strokes.size) return@update state
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList(),
+                    draftData = de.draftData.copy(strokes = nextStrokes),
+                    selectedStrokeId = if (de.selectedStrokeId == strokeId) null else de.selectedStrokeId
                 )
             )
         }

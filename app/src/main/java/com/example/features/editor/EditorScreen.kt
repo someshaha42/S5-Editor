@@ -377,6 +377,10 @@ fun EditorScreen(
                     onDrawingFillCanvas = { viewModel.fillDrawingCanvas() },
                     onDrawingEyedropperColor = { viewModel.onDrawingEyedropperColorPicked(it) },
                     onDrawingUpdateRuler = { viewModel.updateDrawingRuler(it) },
+                    onDrawingSelectStroke = { viewModel.selectDrawingStroke(it) },
+                    onDrawingPushUndoBeforeTransform = { viewModel.pushDrawingUndoSnapshot() },
+                    onDrawingUpdateStrokeLive = { viewModel.updateDrawingStrokeLive(it) },
+                    onDrawingDeleteStroke = { viewModel.deleteDrawingStroke(it) },
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
                     modifier = Modifier

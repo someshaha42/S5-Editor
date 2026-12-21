@@ -156,6 +156,10 @@ fun CanvasPreviewSection(
     onDrawingFillCanvas: () -> Unit = {},
     onDrawingEyedropperColor: (Long) -> Unit = {},
     onDrawingUpdateRuler: (DrawingRulerState) -> Unit = {},
+    onDrawingSelectStroke: (String?) -> Unit = {},
+    onDrawingPushUndoBeforeTransform: () -> Unit = {},
+    onDrawingUpdateStrokeLive: (DrawingStroke) -> Unit = {},
+    onDrawingDeleteStroke: (String) -> Unit = {},
     onDoubleTapTextLayer: (String) -> Unit = {},
     gestureBridge: CanvasGestureBridge = rememberCanvasGestureBridge(),
     modifier: Modifier = Modifier
@@ -415,6 +419,10 @@ fun CanvasPreviewSection(
                         onFillCanvas = onDrawingFillCanvas,
                         onPickEyedropperColor = onDrawingEyedropperColor,
                         onUpdateRuler = onDrawingUpdateRuler,
+                        onSelectStroke = onDrawingSelectStroke,
+                        onPushUndoBeforeTransform = onDrawingPushUndoBeforeTransform,
+                        onUpdateStrokeLive = onDrawingUpdateStrokeLive,
+                        onDeleteStroke = onDrawingDeleteStroke,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

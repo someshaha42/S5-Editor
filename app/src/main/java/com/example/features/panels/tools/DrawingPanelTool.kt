@@ -138,7 +138,8 @@ fun DrawingPanelBody(
                                     isEyedropperActive = !drawingState.isEyedropperActive,
                                     isMaskBrushActive = false,
                                     showScalePanel = false,
-                                    showBrushLibrary = false
+                                    showBrushLibrary = false,
+                                    selectedStrokeId = null
                                 )
                             )
                         }
@@ -155,7 +156,8 @@ fun DrawingPanelBody(
                                     showScalePanel = !drawingState.showScalePanel,
                                     showBrushLibrary = false,
                                     isEyedropperActive = false,
-                                    isMaskBrushActive = false
+                                    isMaskBrushActive = false,
+                                    selectedStrokeId = null
                                 )
                             )
                         }
@@ -172,7 +174,8 @@ fun DrawingPanelBody(
                                     isMaskBrushActive = !drawingState.isMaskBrushActive,
                                     isEyedropperActive = false,
                                     showScalePanel = false,
-                                    showBrushLibrary = false
+                                    showBrushLibrary = false,
+                                    selectedStrokeId = null
                                 )
                             )
                         }
@@ -189,7 +192,8 @@ fun DrawingPanelBody(
                                     showBrushLibrary = !drawingState.showBrushLibrary,
                                     showScalePanel = false,
                                     isEyedropperActive = false,
-                                    isMaskBrushActive = false
+                                    isMaskBrushActive = false,
+                                    selectedStrokeId = null
                                 )
                             )
                         }
@@ -458,7 +462,7 @@ fun DrawingPanelBody(
                     drawingState.activeTab == DrawingToolTab.ERASER && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_eraser"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.ERASER, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.ERASER, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false, selectedStrokeId = null))
                 }
                 DrawingRailButton(
                     Icons.Rounded.FormatColorFill,
@@ -466,7 +470,7 @@ fun DrawingPanelBody(
                     drawingState.activeTab == DrawingToolTab.FILL && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_fill"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.FILL, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.FILL, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false, selectedStrokeId = null))
                 }
                 DrawingRailButton(
                     Icons.Rounded.Tune,

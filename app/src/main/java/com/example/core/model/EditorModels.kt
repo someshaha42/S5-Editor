@@ -518,7 +518,8 @@ data class DrawingStroke(
     val flow: Float = 1f,
     val grain: Float = 0f,
     val isEraser: Boolean = false,
-    val isMaskCut: Boolean = false
+    val isMaskCut: Boolean = false,
+    val rotationDeg: Float = 0f
 )
 
 @Serializable
@@ -577,7 +578,8 @@ data class DrawingEditorState(
     val draftData: DrawingLayerData = DrawingLayerData(),
     val undoStack: List<DrawingLayerData> = emptyList(),
     val redoStack: List<DrawingLayerData> = emptyList(),
-    val maskStrokes: List<DrawingStroke> = emptyList()
+    val maskStrokes: List<DrawingStroke> = emptyList(),
+    val selectedStrokeId: String? = null
 )
 
 @Serializable

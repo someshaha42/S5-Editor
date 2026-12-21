@@ -129,6 +129,26 @@ object DrawingCanvasEngine {
         val mainAlpha = (baseA * effOpacity).toInt().coerceIn(10, 255)
         val mainColor = Color.argb(mainAlpha, r, g, b)
 
+        val hasRotation = !stroke.isEraser && stroke.rotationDeg != 0f && stroke.points.size >= 2
+        if (hasRotation) {
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            for (pt in stroke.points) {
+                val px = pt.x * width
+                val py = pt.y * height
+                if (px < minX) minX = px
+                if (px > maxX) maxX = px
+                if (py < minY) minY = py
+                if (py > maxY) maxY = py
+            }
+            val cx = (minX + maxX) * 0.5f
+            val cy = (minY + maxY) * 0.5f
+            canvas.save()
+            canvas.rotate(stroke.rotationDeg, cx, cy)
+        }
+
         when (stroke.brushType) {
             DrawingBrushType.SOLID -> renderFreehandSolid(canvas, width, height, stroke, baseWidth, mainColor)
             DrawingBrushType.DASHED -> renderDashed(canvas, width, height, stroke, baseWidth, mainColor)
@@ -146,6 +166,10 @@ object DrawingCanvasEngine {
             DrawingBrushType.MOSAIC -> renderMosaic(canvas, width, height, stroke, baseWidth, r, g, b, mainAlpha)
             DrawingBrushType.BLUR -> renderFrostedBlur(canvas, width, height, stroke, baseWidth, r, g, b, baseA, effOpacity)
             DrawingBrushType.DIP_PEN -> renderDipPen(canvas, width, height, stroke, baseWidth, mainColor)
+        }
+
+        if (hasRotation) {
+            canvas.restore()
         }
     }
 
@@ -625,27 +649,52 @@ object DrawingCanvasEngine {
         stroke: DrawingStroke,
         hitRadiusNorm: Float
     ): Boolean {
+        if (stroke.points.isEmpty()) return false
+        var testX = px
+        var testY = py
+        if (stroke.rotationDeg != 0f && stroke.points.size >= 2) {
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            for (pt in stroke.points) {
+                if (pt.x < minX) minX = pt.x
+                if (pt.x > maxX) maxX = pt.x
+                if (pt.y < minY) minY = pt.y
+                if (pt.y > maxY) maxY = pt.y
+            }
+            val cx = (minX + maxX) * 0.5f
+            val cy = (minY + maxY) * 0.5f
+            val rad = Math.toRadians((-stroke.rotationDeg).toDouble())
+            val cosR = cos(rad).toFloat()
+            val sinR = sin(rad).toFloat()
+            val dx = px - cx
+            val dy = py - cy
+            testX = cx + dx * cosR - dy * sinR
+            testY = cy + dx * sinR + dy * cosR
+        }
+
         if (stroke.brushType.isDragShape && stroke.points.size >= 2) {
             val a = stroke.points.first()
             val b = stroke.points.last()
             val pad = hitRadiusNorm
             if (stroke.brushType == DrawingBrushType.LINE_ARROW || stroke.brushType == DrawingBrushType.DOUBLE_ARROW) {
-                return pointToSegmentDistance(px, py, a.x, a.y, b.x, b.y) <= pad + (stroke.sizePx / 1800f)
+                return pointToSegmentDistance(testX, testY, a.x, a.y, b.x, b.y) <= pad + (stroke.sizePx / 1800f)
             }
             val minX = min(a.x, b.x) - pad
             val maxX = max(a.x, b.x) + pad
             val minY = min(a.y, b.y) - pad
             val maxY = max(a.y, b.y) + pad
-            return px in minX..maxX && py in minY..maxY
+            return testX in minX..maxX && testY in minY..maxY
         }
 
         val threshold = hitRadiusNorm + (stroke.sizePx / 1800f)
         for (i in stroke.points.indices) {
             val pt = stroke.points[i]
-            if (hypot(px - pt.x, py - pt.y) <= threshold) return true
+            if (hypot(testX - pt.x, testY - pt.y) <= threshold) return true
             if (i < stroke.points.size - 1) {
                 val next = stroke.points[i + 1]
-                if (pointToSegmentDistance(px, py, pt.x, pt.y, next.x, next.y) <= threshold) return true
+                if (pointToSegmentDistance(testX, testY, pt.x, pt.y, next.x, next.y) <= threshold) return true
             }
         }
         return false
