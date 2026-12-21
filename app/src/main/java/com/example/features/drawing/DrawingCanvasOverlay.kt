@@ -249,7 +249,7 @@ fun DrawingCanvasOverlay(
                         val startPt = DrawingPoint(
                             x = normX,
                             y = normY,
-                            pressure = down.pressure.takeIf { it > 0f } ?: 1f,
+                            pressure = 1f,
                             timestampMs = down.uptimeMillis
                         )
                         down.consume()
@@ -274,6 +274,28 @@ fun DrawingCanvasOverlay(
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                                 if (change == null || !change.pressed) {
+                                    if (change != null) {
+                                        change.historical.forEach { sample ->
+                                            pts.add(
+                                                DrawingPoint(
+                                                    x = (sample.position.x / w).coerceIn(0f, 1f),
+                                                    y = (sample.position.y / h).coerceIn(0f, 1f),
+                                                    pressure = 1f,
+                                                    timestampMs = sample.uptimeMillis
+                                                )
+                                            )
+                                        }
+                                        val finalPt = DrawingPoint(
+                                            x = (change.position.x / w).coerceIn(0f, 1f),
+                                            y = (change.position.y / h).coerceIn(0f, 1f),
+                                            pressure = 1f,
+                                            timestampMs = change.uptimeMillis
+                                        )
+                                        if (pts.last().x != finalPt.x || pts.last().y != finalPt.y) {
+                                            pts.add(finalPt)
+                                        }
+                                    }
+                                    activeMaskStroke = activeMaskStroke?.copy(points = pts.toList())
                                     activeMaskStroke?.let { latestOnCommitMaskStroke(it) }
                                     activeMaskStroke = null
                                     cursorPos = null
@@ -281,11 +303,21 @@ fun DrawingCanvasOverlay(
                                 }
                                 change.consume()
                                 cursorPos = change.position
+                                change.historical.forEach { sample ->
+                                    pts.add(
+                                        DrawingPoint(
+                                            x = (sample.position.x / w).coerceIn(0f, 1f),
+                                            y = (sample.position.y / h).coerceIn(0f, 1f),
+                                            pressure = 1f,
+                                            timestampMs = sample.uptimeMillis
+                                        )
+                                    )
+                                }
                                 pts.add(
                                     DrawingPoint(
                                         x = (change.position.x / w).coerceIn(0f, 1f),
                                         y = (change.position.y / h).coerceIn(0f, 1f),
-                                        pressure = change.pressure.takeIf { it > 0f } ?: 1f,
+                                        pressure = 1f,
                                         timestampMs = change.uptimeMillis
                                     )
                                 )
@@ -338,7 +370,7 @@ fun DrawingCanvasOverlay(
                         val firstNormPt = DrawingPoint(
                             x = (firstPx.x / w).coerceIn(-0.05f, 1.05f),
                             y = (firstPx.y / h).coerceIn(-0.05f, 1.05f),
-                            pressure = down.pressure.takeIf { it > 0f } ?: 1f,
+                            pressure = 1f,
                             timestampMs = down.uptimeMillis
                         )
 
@@ -352,7 +384,7 @@ fun DrawingCanvasOverlay(
                             opacity = if (isEraser) 1f else st.brushOpacity,
                             hardness = if (isEraser) st.eraserHardness else st.brushHardness,
                             smoothing = if (isEraser) st.eraserSmoothing else st.brushSmoothing,
-                            pressureMode = if (isEraser) com.example.core.model.DrawingPressureMode.OFF else st.pressureMode,
+                            pressureMode = com.example.core.model.DrawingPressureMode.OFF,
                             brushType = st.brushType,
                             spacing = st.spacing,
                             flow = st.flow,
@@ -364,20 +396,78 @@ fun DrawingCanvasOverlay(
 
                         val constantFactor = (st.stabilizerConstant.coerceIn(0, 100)) / 100f
                         val fastFactor = (st.stabilizerFastStrokes.coerceIn(0, 100)) / 100f
-                        val stabilizerActive = !isEraser && snapSession == null && !st.brushType.isDragShape &&
-                            (constantFactor > 0f || fastFactor > 0f)
-                        var smoothX = down.position.x
-                        var smoothY = down.position.y
-                        var prevRawX = down.position.x
-                        var prevRawY = down.position.y
-                        var prevTimeMs = down.uptimeMillis
+                        val baseSmoothing = if (isEraser) st.eraserSmoothing else st.brushSmoothing
+                        // Feed stabilizer sliders into zero-lag post-path stabilization so live tracking stays 1:1
+                        val stabilizerSmoothingHint = if (!isEraser && !st.brushType.isDragShape) {
+                            maxOf(baseSmoothing, constantFactor * 0.55f, fastFactor * 0.45f).coerceIn(0f, 1f)
+                        } else {
+                            baseSmoothing
+                        }
+                        val minSampleStepPx = 0.75f
+                        var latestNormPt = firstNormPt
                         var maxDragPx = 0f
                         val tapSlopPx = 9f * density
+
+                        fun resolvePos(rawPos: Offset): Offset {
+                            return if (snapSession != null) {
+                                DrawingRulerEngine.snapPointPx(rawPos, snapSession, st.ruler, w, h)
+                            } else {
+                                // Strict 1:1 real-time finger position with zero lag or offset
+                                rawPos
+                            }
+                        }
+
+                        fun toNormPoint(pos: Offset, timeMs: Long): DrawingPoint {
+                            return DrawingPoint(
+                                x = (pos.x / w).coerceIn(-0.05f, 1.05f),
+                                y = (pos.y / h).coerceIn(-0.05f, 1.05f),
+                                pressure = 1f,
+                                timestampMs = timeMs
+                            )
+                        }
+
+                        fun appendSamples(
+                            change: androidx.compose.ui.input.pointer.PointerInputChange,
+                            forceFinalPoint: Boolean
+                        ): Offset {
+                            val sampleCount = change.historical.size + 1
+                            var latestPos = resolvePos(change.position)
+                            for (idx in 0 until sampleCount) {
+                                val rawPos = if (idx < change.historical.size) change.historical[idx].position else change.position
+                                val sampleTimeMs = if (idx < change.historical.size) change.historical[idx].uptimeMillis else change.uptimeMillis
+                                val distFromDown = hypot(rawPos.x - down.position.x, rawPos.y - down.position.y)
+                                if (distFromDown > maxDragPx) maxDragPx = distFromDown
+
+                                val effectivePos = resolvePos(rawPos)
+                                latestPos = effectivePos
+                                val nextPt = toNormPoint(effectivePos, sampleTimeMs)
+                                latestNormPt = nextPt
+
+                                if (isEraser || !st.brushType.isDragShape) {
+                                    val last = pts.last()
+                                    val distPx = hypot((nextPt.x - last.x) * w, (nextPt.y - last.y) * h)
+                                    val isLast = idx == sampleCount - 1
+                                    if (distPx >= minSampleStepPx) {
+                                        pts.add(nextPt)
+                                    } else if (forceFinalPoint && isLast && distPx > 0.05f) {
+                                        if (pts.size > 1) {
+                                            pts[pts.lastIndex] = nextPt
+                                        } else {
+                                            pts.add(nextPt)
+                                        }
+                                    }
+                                }
+                            }
+                            return latestPos
+                        }
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                             if (change == null || !change.pressed) {
+                                if (change != null) {
+                                    appendSamples(change, forceFinalPoint = true)
+                                }
                                 val finished = activeStroke
                                 activeStroke = null
                                 cursorPos = null
@@ -411,56 +501,57 @@ fun DrawingCanvasOverlay(
                                     }
                                 }
 
-                                finished?.let { latestOnCommitStroke(it) }
+                                finished?.let { rawStroke ->
+                                    val finalRawPoints = if (!isEraser && st.brushType.isDragShape) {
+                                        listOf(firstNormPt, latestNormPt)
+                                    } else {
+                                        pts.toList()
+                                    }
+                                    val stabilizedStroke = if (!isEraser && !st.brushType.isDragShape && finalRawPoints.size >= 3) {
+                                        val baseW = (rawStroke.sizePx * 0.48f * density).coerceAtLeast(2f)
+                                        rawStroke.copy(
+                                            smoothing = stabilizerSmoothingHint,
+                                            points = DrawingCanvasEngine.stabilizeFullStroke(
+                                                points = finalRawPoints,
+                                                width = w,
+                                                height = h,
+                                                baseWidth = baseW,
+                                                brushType = rawStroke.brushType,
+                                                smoothing = stabilizerSmoothingHint,
+                                                passes = 2
+                                            )
+                                        )
+                                    } else {
+                                        rawStroke.copy(
+                                            smoothing = stabilizerSmoothingHint,
+                                            points = finalRawPoints
+                                        )
+                                    }
+                                    latestOnCommitStroke(stabilizedStroke)
+                                }
                                 break
                             }
 
                             change.consume()
-                            val rawPos = change.position
-                            val distFromDown = hypot(rawPos.x - down.position.x, rawPos.y - down.position.y)
-                            if (distFromDown > maxDragPx) maxDragPx = distFromDown
-
-                            val effectivePos: Offset = when {
-                                snapSession != null -> {
-                                    DrawingRulerEngine.snapPointPx(rawPos, snapSession, st.ruler, w, h)
-                                }
-                                stabilizerActive -> {
-                                    val dtMs = (change.uptimeMillis - prevTimeMs).coerceAtLeast(4L).toFloat()
-                                    val movePx = hypot(rawPos.x - prevRawX, rawPos.y - prevRawY)
-                                    val speedPxPerMs = movePx / dtMs
-                                    prevRawX = rawPos.x
-                                    prevRawY = rawPos.y
-                                    prevTimeMs = change.uptimeMillis
-
-                                    val alphaConst = 1f - constantFactor * 0.88f
-                                    val alphaFast = if (fastFactor > 0f) {
-                                        1f / (1f + fastFactor * (speedPxPerMs * 2.4f))
-                                    } else {
-                                        1f
-                                    }
-                                    val alpha = (alphaConst * alphaFast).coerceIn(0.05f, 1f)
-                                    smoothX += (rawPos.x - smoothX) * alpha
-                                    smoothY += (rawPos.y - smoothY) * alpha
-                                    Offset(smoothX, smoothY)
-                                }
-                                else -> rawPos
-                            }
-
-                            cursorPos = effectivePos
-                            val nextPt = DrawingPoint(
-                                x = (effectivePos.x / w).coerceIn(-0.05f, 1.05f),
-                                y = (effectivePos.y / h).coerceIn(-0.05f, 1.05f),
-                                pressure = change.pressure.takeIf { it > 0f } ?: 1f,
-                                timestampMs = change.uptimeMillis
-                            )
+                            val latestEffectivePos = appendSamples(change, forceFinalPoint = false)
+                            cursorPos = latestEffectivePos
                             if (!isEraser && st.brushType.isDragShape) {
-                                activeStroke = activeStroke?.copy(points = listOf(startPt, nextPt))
+                                activeStroke = activeStroke?.copy(points = listOf(firstNormPt, latestNormPt))
                             } else {
                                 val last = pts.last()
-                                if (hypot((nextPt.x - last.x) * w, (nextPt.y - last.y) * h) >= 1.2f) {
-                                    pts.add(nextPt)
-                                    activeStroke = activeStroke?.copy(points = pts.toList())
+                                val liveTipDist = hypot((latestNormPt.x - last.x) * w, (latestNormPt.y - last.y) * h)
+                                val livePoints = if (liveTipDist > 0.05f) {
+                                    ArrayList<DrawingPoint>(pts.size + 1).apply {
+                                        addAll(pts)
+                                        add(latestNormPt)
+                                    }
+                                } else {
+                                    pts.toList()
                                 }
+                                activeStroke = activeStroke?.copy(
+                                    smoothing = stabilizerSmoothingHint,
+                                    points = livePoints
+                                )
                             }
                         }
                     }

@@ -149,13 +149,29 @@ object DrawingCanvasEngine {
             canvas.rotate(stroke.rotationDeg, cx, cy)
         }
 
+        val effectiveStroke = if (!stroke.brushType.isDragShape && stroke.points.size >= 3) {
+            stroke.copy(
+                points = stabilizeFullStroke(
+                    points = stroke.points,
+                    width = width,
+                    height = height,
+                    baseWidth = baseWidth,
+                    brushType = stroke.brushType,
+                    smoothing = stroke.smoothing,
+                    passes = 1
+                )
+            )
+        } else {
+            stroke
+        }
+
         when (stroke.brushType) {
-            DrawingBrushType.SOLID -> renderFreehandSolid(canvas, width, height, stroke, baseWidth, mainColor)
-            DrawingBrushType.DASHED -> renderDashed(canvas, width, height, stroke, baseWidth, mainColor)
-            DrawingBrushType.FREEHAND_ARROW -> renderFreehandArrow(canvas, width, height, stroke, baseWidth, mainColor)
-            DrawingBrushType.NEON_GLOW -> renderNeonGlow(canvas, width, height, stroke, baseWidth, raw, effOpacity)
-            DrawingBrushType.MARKER -> renderMarker(canvas, width, height, stroke, baseWidth, r, g, b, baseA, effOpacity)
-            DrawingBrushType.CRAYON -> renderCrayon(canvas, width, height, stroke, baseWidth, r, g, b, mainAlpha)
+            DrawingBrushType.SOLID -> renderFreehandSolid(canvas, width, height, effectiveStroke, baseWidth, mainColor)
+            DrawingBrushType.DASHED -> renderDashed(canvas, width, height, effectiveStroke, baseWidth, mainColor)
+            DrawingBrushType.FREEHAND_ARROW -> renderFreehandArrow(canvas, width, height, effectiveStroke, baseWidth, mainColor)
+            DrawingBrushType.NEON_GLOW -> renderNeonGlow(canvas, width, height, effectiveStroke, baseWidth, raw, effOpacity)
+            DrawingBrushType.MARKER -> renderMarker(canvas, width, height, effectiveStroke, baseWidth, r, g, b, baseA, effOpacity)
+            DrawingBrushType.CRAYON -> renderCrayon(canvas, width, height, effectiveStroke, baseWidth, r, g, b, mainAlpha)
             DrawingBrushType.LINE_ARROW -> renderLineArrow(canvas, width, height, stroke.points, baseWidth, mainColor, doubleEnded = false)
             DrawingBrushType.DOUBLE_ARROW -> renderLineArrow(canvas, width, height, stroke.points, baseWidth, mainColor, doubleEnded = true)
             DrawingBrushType.CROSS_X -> renderCrossX(canvas, width, height, stroke.points, baseWidth, mainColor)
@@ -163,9 +179,9 @@ object DrawingCanvasEngine {
             DrawingBrushType.OVAL_FILLED -> renderOval(canvas, width, height, stroke.points, baseWidth, mainColor, filled = true)
             DrawingBrushType.RECT_OUTLINE -> renderRect(canvas, width, height, stroke.points, baseWidth, mainColor, filled = false)
             DrawingBrushType.OVAL_OUTLINE -> renderOval(canvas, width, height, stroke.points, baseWidth, mainColor, filled = false)
-            DrawingBrushType.MOSAIC -> renderMosaic(canvas, width, height, stroke, baseWidth, r, g, b, mainAlpha)
-            DrawingBrushType.BLUR -> renderFrostedBlur(canvas, width, height, stroke, baseWidth, r, g, b, baseA, effOpacity)
-            DrawingBrushType.DIP_PEN -> renderDipPen(canvas, width, height, stroke, baseWidth, mainColor)
+            DrawingBrushType.MOSAIC -> renderMosaic(canvas, width, height, effectiveStroke, baseWidth, r, g, b, mainAlpha)
+            DrawingBrushType.BLUR -> renderFrostedBlur(canvas, width, height, effectiveStroke, baseWidth, r, g, b, baseA, effOpacity)
+            DrawingBrushType.DIP_PEN -> renderDipPen(canvas, width, height, effectiveStroke, baseWidth, mainColor)
         }
 
         if (hasRotation) {
@@ -202,11 +218,7 @@ object DrawingCanvasEngine {
             canvas.drawCircle(pt.x * width, pt.y * height, baseWidth * 0.5f, paint)
             return
         }
-        if (stroke.pressureMode != DrawingPressureMode.OFF) {
-            drawVariableWidth(canvas, width, height, stroke, baseWidth, paint)
-        } else {
-            drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing, paint)
-        }
+        drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing, paint)
     }
 
     private fun renderDashed(
@@ -234,20 +246,38 @@ object DrawingCanvasEngine {
         colorInt: Int
     ) {
         val paint = makeStrokePaint(baseWidth, colorInt, stroke.hardness)
-        drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing.coerceAtLeast(0.35f), paint)
+        drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing.coerceAtLeast(0.4f), paint)
         if (stroke.points.size >= 2) {
-            val last = stroke.points.last()
-            val refIdx = (stroke.points.size - 5).coerceAtLeast(0)
-            val prev = stroke.points[refIdx]
-            drawArrowHead(
-                canvas,
-                tipX = last.x * width,
-                tipY = last.y * height,
-                fromX = prev.x * width,
-                fromY = prev.y * height,
-                headSize = (baseWidth * 2.8f).coerceAtLeast(16f),
-                paint = paint
-            )
+            val curvePts = sampleSmoothCurve(stroke.points, width, height, maxSubStep = 6f)
+            if (curvePts.size >= 2) {
+                val tipX = curvePts[curvePts.size - 2]
+                val tipY = curvePts[curvePts.size - 1]
+                val headRefDist = (baseWidth * 2.8f).coerceAtLeast(22f)
+                var accum = 0f
+                var fromX = curvePts[0]
+                var fromY = curvePts[1]
+                for (i in curvePts.size - 2 downTo 2 step 2) {
+                    val ax = curvePts[i]
+                    val ay = curvePts[i + 1]
+                    val bx = curvePts[i - 2]
+                    val by = curvePts[i - 1]
+                    accum += hypot(ax - bx, ay - by)
+                    fromX = bx
+                    fromY = by
+                    if (accum >= headRefDist) break
+                }
+                if (hypot(tipX - fromX, tipY - fromY) > 2f) {
+                    drawArrowHead(
+                        canvas,
+                        tipX = tipX,
+                        tipY = tipY,
+                        fromX = fromX,
+                        fromY = fromY,
+                        headSize = (baseWidth * 2.8f).coerceAtLeast(16f),
+                        paint = paint
+                    )
+                }
+            }
         }
     }
 
@@ -336,16 +366,28 @@ object DrawingCanvasEngine {
     ) {
         val rng = Random(stroke.id.hashCode())
         val basePaint = makeStrokePaint(baseWidth * 0.78f, Color.argb((mainAlpha * 0.76f).toInt(), r, g, b), 0.72f)
-        drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing, basePaint)
+        if (stroke.points.size == 1) {
+            val pt = stroke.points[0]
+            basePaint.style = Paint.Style.FILL
+            canvas.drawCircle(pt.x * width, pt.y * height, baseWidth * 0.39f, basePaint)
+        } else {
+            drawSmoothPath(canvas, width, height, stroke.points, stroke.smoothing, basePaint)
+        }
 
         val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
         val radius = baseWidth * 0.55f
-        stroke.points.forEach { pt ->
-            val cx = pt.x * width
-            val cy = pt.y * height
-            repeat(7) {
+        val stampStep = max(baseWidth * 0.28f, 8f)
+        val curvePts = if (stroke.points.size >= 2) {
+            sampleSmoothCurve(stroke.points, width, height, maxSubStep = stampStep)
+        } else {
+            floatArrayOf(stroke.points[0].x * width, stroke.points[0].y * height)
+        }
+        for (i in curvePts.indices step 2) {
+            val cx = curvePts[i]
+            val cy = curvePts[i + 1]
+            repeat(6) {
                 val ox = (rng.nextFloat() * 2f - 1f) * radius
                 val oy = (rng.nextFloat() * 2f - 1f) * radius
                 val dotR = (baseWidth * (0.09f + rng.nextFloat() * 0.14f)).coerceAtLeast(1.2f)
@@ -444,7 +486,8 @@ object DrawingCanvasEngine {
             color = colorInt
             style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
             strokeWidth = (baseWidth * 0.65f).coerceAtLeast(2.5f)
-            strokeJoin = Paint.Join.MITER
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
         canvas.drawRect(rect, paint)
     }
@@ -470,6 +513,8 @@ object DrawingCanvasEngine {
             color = colorInt
             style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
             strokeWidth = (baseWidth * 0.65f).coerceAtLeast(2.5f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
         canvas.drawOval(rect, paint)
     }
@@ -489,9 +534,14 @@ object DrawingCanvasEngine {
         val halfCells = 1
         val paint = Paint().apply { style = Paint.Style.FILL }
         val drawn = HashSet<Long>()
-        stroke.points.forEach { pt ->
-            val gx = (pt.x * width / cell).toInt()
-            val gy = (pt.y * height / cell).toInt()
+        val curvePts = if (stroke.points.size >= 2) {
+            sampleSmoothCurve(stroke.points, width, height, maxSubStep = cell * 0.7f)
+        } else {
+            floatArrayOf(stroke.points[0].x * width, stroke.points[0].y * height)
+        }
+        for (i in curvePts.indices step 2) {
+            val gx = (curvePts[i] / cell).toInt()
+            val gy = (curvePts[i + 1] / cell).toInt()
             for (dy in -halfCells..halfCells) {
                 for (dx in -halfCells..halfCells) {
                     val cx = gx + dx
@@ -559,19 +609,191 @@ object DrawingCanvasEngine {
         if (stroke.points.size == 1) {
             val pt = stroke.points[0]
             paint.style = Paint.Style.FILL
-            canvas.drawCircle(pt.x * width, pt.y * height, baseWidth * 0.25f, paint)
+            canvas.drawCircle(pt.x * width, pt.y * height, baseWidth * 0.22f, paint)
             return
         }
-        val pts = stroke.points
-        val total = (pts.size - 1).coerceAtLeast(1)
-        for (i in 0 until total) {
-            val p0 = pts[i]
-            val p1 = pts[i + 1]
-            val frac = i.toFloat() / total.toFloat()
-            val taper = sin(frac * PI).toFloat().coerceIn(0.14f, 1f)
-            paint.strokeWidth = (baseWidth * taper).coerceAtLeast(1.6f)
-            canvas.drawLine(p0.x * width, p0.y * height, p1.x * width, p1.y * height, paint)
+        val curvePts = sampleSmoothCurve(stroke.points, width, height, maxSubStep = 3.5f)
+        val sampleCount = curvePts.size / 2
+        if (sampleCount < 2) return
+
+        val cumLen = FloatArray(sampleCount)
+        for (i in 1 until sampleCount) {
+            val dx = curvePts[i * 2] - curvePts[(i - 1) * 2]
+            val dy = curvePts[i * 2 + 1] - curvePts[(i - 1) * 2 + 1]
+            cumLen[i] = cumLen[i - 1] + hypot(dx, dy)
         }
+        val totalLen = cumLen.last()
+        if (totalLen <= 0.5f) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(curvePts[0], curvePts[1], baseWidth * 0.22f, paint)
+            return
+        }
+
+        // Symmetric arc-length-based tapering along the smooth rounded curve
+        val taperSpan = min(totalLen * 0.34f, (baseWidth * 3.4f).coerceAtLeast(24f)).coerceAtLeast(1f)
+        fun smoothTaperAt(dist: Float): Float {
+            val edgeDist = min(dist, totalLen - dist).coerceAtLeast(0f)
+            val t = (edgeDist / taperSpan).coerceIn(0f, 1f)
+            val eased = t * t * (3f - 2f * t)
+            return 0.12f + 0.88f * eased
+        }
+
+        for (i in 0 until sampleCount - 1) {
+            val midDist = (cumLen[i] + cumLen[i + 1]) * 0.5f
+            paint.strokeWidth = (baseWidth * smoothTaperAt(midDist)).coerceAtLeast(1.4f)
+            canvas.drawLine(
+                curvePts[i * 2],
+                curvePts[i * 2 + 1],
+                curvePts[(i + 1) * 2],
+                curvePts[(i + 1) * 2 + 1],
+                paint
+            )
+        }
+    }
+
+    /**
+     * Cleans ultra-close micro-jitter points clustered immediately inside stroke start & end
+     * while strictly pinning the exact initial touch-down point (`first()`) and exact final
+     * lift-off point (`last()`) with zero positional offset.
+     */
+    fun cleanStrokeEndpoints(
+        points: List<DrawingPoint>,
+        width: Float,
+        height: Float,
+        baseWidth: Float
+    ): List<DrawingPoint> {
+        if (points.size < 4 || width <= 1f || height <= 1f) return points
+        val out = points.toMutableList()
+        val jitterDistPx = max(baseWidth * 0.12f, 2.0f)
+
+        fun distPx(a: DrawingPoint, b: DrawingPoint): Float {
+            return hypot((b.x - a.x) * width, (b.y - a.y) * height)
+        }
+
+        // Remove only tiny interior micro-jitter clusters right next to exact start/end
+        var guard = 0
+        while (out.size >= 4 && guard < 3 && distPx(out[0], out[1]) < jitterDistPx) {
+            out.removeAt(1)
+            guard++
+        }
+        guard = 0
+        while (out.size >= 4 && guard < 3 && distPx(out[out.size - 1], out[out.size - 2]) < jitterDistPx) {
+            out.removeAt(out.size - 2)
+            guard++
+        }
+
+        return out
+    }
+
+    /**
+     * Full-path smooth & rounded stroke stabilization across the entire Drawing Layer:
+     * 1. Strictly pins exact initial touch-down and final lift-off points (zero offset).
+     * 2. Removes interior hand-jitter clusters without locking sharp angular spikes.
+     * 3. Applies all-direction weighted smoothing that actively rounds sharp bends into
+     *    smooth, natural transitions while preserving the selected brush's Size and Shape.
+     */
+    fun stabilizeFullStroke(
+        points: List<DrawingPoint>,
+        width: Float,
+        height: Float,
+        baseWidth: Float,
+        brushType: DrawingBrushType,
+        smoothing: Float = 0f,
+        passes: Int = 2
+    ): List<DrawingPoint> {
+        if (brushType.isDragShape || points.size < 3 || width <= 1f || height <= 1f) return points
+
+        // Step 1: Clean micro-jitter next to exact start/end (endpoints remain strictly pinned)
+        val endpointCleaned = cleanStrokeEndpoints(points, width, height, baseWidth)
+        if (endpointCleaned.size < 3) return endpointCleaned
+
+        // Step 2: Interior micro-jitter pruning without forcing sharp angular spikes
+        val minStepPx = max(baseWidth * 0.10f, 2.0f)
+        val jitterEpsPx = (1.3f + baseWidth * 0.045f + smoothing * 1.1f).coerceIn(1.3f, 4.4f)
+        val maxChordStepPx = max(baseWidth * 0.52f, 13f)
+        val pruned = mutableListOf(endpointCleaned.first())
+
+        for (i in 1 until endpointCleaned.lastIndex) {
+            val prev = pruned.last()
+            val curr = endpointCleaned[i]
+            val next = endpointCleaned[i + 1]
+
+            val dPrev = hypot((curr.x - prev.x) * width, (curr.y - prev.y) * height)
+            if (dPrev < minStepPx) continue
+
+            val v1x = (curr.x - prev.x) * width
+            val v1y = (curr.y - prev.y) * height
+            val cx = (next.x - prev.x) * width
+            val cy = (next.y - prev.y) * height
+            val cLen = hypot(cx, cy)
+            val perpDev = if (cLen > 0.5f) {
+                abs(cx * v1y - cy * v1x) / cLen
+            } else {
+                0f
+            }
+
+            // Keep meaningful curve samples and evenly spaced chord points; drop pure wobble
+            if (perpDev >= jitterEpsPx || dPrev >= maxChordStepPx) {
+                pruned.add(curr)
+            }
+        }
+        pruned.add(endpointCleaned.last())
+        if (pruned.size < 3) return pruned
+
+        // Step 3: All-direction smooth & corner-rounding stabilization (never locks sharp corners)
+        val styleBaseStrength = when (brushType) {
+            DrawingBrushType.DIP_PEN,
+            DrawingBrushType.FREEHAND_ARROW,
+            DrawingBrushType.DASHED,
+            DrawingBrushType.NEON_GLOW -> 0.44f
+            DrawingBrushType.SOLID,
+            DrawingBrushType.MARKER,
+            DrawingBrushType.BLUR -> 0.40f
+            DrawingBrushType.CRAYON,
+            DrawingBrushType.MOSAIC -> 0.30f
+            else -> 0f
+        }
+        if (styleBaseStrength <= 0f) return pruned
+
+        val effectiveStrength = (styleBaseStrength + smoothing * 0.20f).coerceIn(0.24f, 0.68f)
+        val totalPasses = passes.coerceIn(1, 3)
+
+        var work = pruned.toList()
+        repeat(totalPasses) {
+            val nextWork = work.toMutableList()
+            for (i in 1 until work.lastIndex) {
+                val pPrev = work[i - 1]
+                val pCurr = work[i]
+                val pNext = work[i + 1]
+
+                val v1x = (pCurr.x - pPrev.x) * width
+                val v1y = (pCurr.y - pPrev.y) * height
+                val v2x = (pNext.x - pCurr.x) * width
+                val v2y = (pNext.y - pCurr.y) * height
+                val l1 = hypot(v1x, v1y)
+                val l2 = hypot(v2x, v2y)
+                if (l1 <= 0.1f || l2 <= 0.1f) continue
+
+                val cosAngle = ((v1x * v2x + v1y * v2y) / (l1 * l2)).coerceIn(-1f, 1f)
+                // Actively round sharp directional bends into smooth arcs instead of locking corners
+                val bendBoost = when {
+                    cosAngle < 0.25f -> 0.18f
+                    cosAngle < 0.65f -> ((0.65f - cosAngle) / 0.40f) * 0.14f
+                    else -> 0f
+                }
+                val weight = (effectiveStrength + bendBoost).coerceIn(0.20f, 0.76f)
+                val targetX = (pPrev.x + pNext.x) * 0.5f
+                val targetY = (pPrev.y + pNext.y) * 0.5f
+                nextWork[i] = pCurr.copy(
+                    x = pCurr.x + (targetX - pCurr.x) * weight,
+                    y = pCurr.y + (targetY - pCurr.y) * weight
+                )
+            }
+            work = nextWork
+        }
+
+        // Preserve exact initial touch-down and final lift-off positions
+        return work
     }
 
     private fun drawVariableWidth(
@@ -611,6 +833,10 @@ object DrawingCanvasEngine {
         }
     }
 
+    /**
+     * Always constructs a globally smooth, C1-continuous quadratic Bezier path from start to end
+     * (never falling back to sharp angular polyline segments when smoothing is 0).
+     */
     private fun drawSmoothPath(
         canvas: Canvas,
         width: Float,
@@ -619,28 +845,104 @@ object DrawingCanvasEngine {
         smoothing: Float,
         paint: Paint
     ) {
+        if (points.isEmpty()) return
         val path = Path()
         val first = points[0]
         path.moveTo(first.x * width, first.y * height)
-        if (points.size == 2 || smoothing <= 0.05f) {
-            for (i in 1 until points.size) {
-                path.lineTo(points[i].x * width, points[i].y * height)
+        when (points.size) {
+            1 -> return
+            2 -> path.lineTo(points[1].x * width, points[1].y * height)
+            3 -> path.quadTo(
+                points[1].x * width,
+                points[1].y * height,
+                points[2].x * width,
+                points[2].y * height
+            )
+            else -> {
+                for (i in 1 until points.size - 1) {
+                    val curr = points[i]
+                    val next = points[i + 1]
+                    path.quadTo(
+                        curr.x * width,
+                        curr.y * height,
+                        ((curr.x + next.x) * 0.5f) * width,
+                        ((curr.y + next.y) * 0.5f) * height
+                    )
+                }
+                val last = points.last()
+                path.lineTo(last.x * width, last.y * height)
             }
-        } else {
-            for (i in 1 until points.size - 1) {
-                val curr = points[i]
-                val next = points[i + 1]
-                path.quadTo(
-                    curr.x * width,
-                    curr.y * height,
-                    ((curr.x + next.x) * 0.5f) * width,
-                    ((curr.y + next.y) * 0.5f) * height
-                )
-            }
-            val last = points.last()
-            path.lineTo(last.x * width, last.y * height)
         }
         canvas.drawPath(path, paint)
+    }
+
+    /**
+     * Samples the exact quadratic midpoint Bezier curve used by [drawSmoothPath] into evenly spaced
+     * interleaved `[x0, y0, x1, y1, ...]` pixel coordinates so tapered/textured brushes follow the
+     * same smooth rounded geometry in every direction with pinned start and end points.
+     */
+    private fun sampleSmoothCurve(
+        points: List<DrawingPoint>,
+        width: Float,
+        height: Float,
+        maxSubStep: Float
+    ): FloatArray {
+        if (points.isEmpty()) return FloatArray(0)
+        val stepPx = maxSubStep.coerceAtLeast(1.5f)
+        val out = ArrayList<Float>(points.size * 6)
+        fun emit(x: Float, y: Float) {
+            out.add(x)
+            out.add(y)
+        }
+        fun emitLine(x0: Float, y0: Float, x1: Float, y1: Float) {
+            val len = hypot(x1 - x0, y1 - y0)
+            val steps = (len / stepPx).toInt().coerceAtLeast(1)
+            for (s in 1..steps) {
+                val t = s.toFloat() / steps.toFloat()
+                emit(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+            }
+        }
+        fun emitQuad(x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float) {
+            val approxLen = hypot(cx - x0, cy - y0) + hypot(x1 - cx, y1 - cy)
+            val steps = (approxLen / stepPx).toInt().coerceAtLeast(1)
+            for (s in 1..steps) {
+                val t = s.toFloat() / steps.toFloat()
+                val mt = 1f - t
+                emit(
+                    mt * mt * x0 + 2f * mt * t * cx + t * t * x1,
+                    mt * mt * y0 + 2f * mt * t * cy + t * t * y1
+                )
+            }
+        }
+
+        val x0 = points[0].x * width
+        val y0 = points[0].y * height
+        emit(x0, y0)
+        when (points.size) {
+            1 -> Unit
+            2 -> emitLine(x0, y0, points[1].x * width, points[1].y * height)
+            3 -> emitQuad(
+                x0, y0,
+                points[1].x * width, points[1].y * height,
+                points[2].x * width, points[2].y * height
+            )
+            else -> {
+                var sx = x0
+                var sy = y0
+                for (i in 1 until points.size - 1) {
+                    val cx = points[i].x * width
+                    val cy = points[i].y * height
+                    val ex = ((points[i].x + points[i + 1].x) * 0.5f) * width
+                    val ey = ((points[i].y + points[i + 1].y) * 0.5f) * height
+                    emitQuad(sx, sy, cx, cy, ex, ey)
+                    sx = ex
+                    sy = ey
+                }
+                val last = points.last()
+                emitLine(sx, sy, last.x * width, last.y * height)
+            }
+        }
+        return FloatArray(out.size) { out[it] }
     }
 
     fun doesPointHitStroke(
