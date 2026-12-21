@@ -25,8 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Gradient
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -336,8 +336,7 @@ fun EditorScreen(
                 val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL
                 val canvasWeight = when {
                     state.isFullscreenPreview -> 1f
-                    isOptionMode && (state.activeOptionPanel == OptionPanelType.CURVE_GRAPH || state.activeOptionPanel == OptionPanelType.TRANSFORM) -> 0.50f
-                    isOptionMode -> 0.58f
+                    isOptionMode -> 0.44f
                     else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
                 }
 
@@ -369,6 +368,7 @@ fun EditorScreen(
                     activeExportFormat = state.activeExportFormat,
                     isPlaying = state.playback.isPlaying,
                     draftText = if (state.activeOptionPanel == OptionPanelType.TEXT) state.draftText else null,
+                    draftShadowEffects = if (state.activeOptionPanel == OptionPanelType.SHADOW) state.draftShadow else null,
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
                     modifier = Modifier
@@ -384,130 +384,132 @@ fun EditorScreen(
                         onToggleFullscreen = { viewModel.toggleFullscreenPreview() }
                     )
 
-                    if (isOptionMode && state.activeOptionPanel != null) {
-                        // MODE 2 — OPTION PANEL
-                        OptionPanelSection(
-                            panel = state.activeOptionPanel,
-                            state = state,
-                            onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
-                            onApply = { viewModel.closeOptionPanel(applyChanges = true) },
-                            onUpdateOpacity = { viewModel.updateDraftOpacity(it) },
-                            onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
-                            onUpdateFilter = { viewModel.updateDraftFilter(it) },
-                            onUpdateCrop = { viewModel.updateDraftCrop(it) },
-                            onUpdateText = { viewModel.updateDraftText(it) },
-                            onUpdateVolume = { viewModel.updateDraftVolume(it) },
-                            onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
-                            onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
-                            onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
-                            onToggleEyedropper = { viewModel.toggleEyedropper() },
-                            onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
-                            onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },
-                            onExtractAudio = { viewModel.extractAudioFromSelectedVideo() },
-                            onOpenSpeedGraph = { viewModel.openSpeedGraphEditor() },
-                            onOpenCurveGraph = { viewModel.openCurveGraphEditor() },
-                            onOpenAudioFx = { viewModel.openAudioFxTool() },
-                            onOpenEq = { viewModel.openEqTool() },
-                            onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
-                            onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
-                            onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
-                            onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
-                            onUpdateStepCurve = { viewModel.updateStepCurve(it) },
-                            onSelectTransformTab = { viewModel.selectTransformTab(it) },
-                            onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
-                            onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
-                            onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
-                            onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
+                    // Lower workspace: Control Bar is ALWAYS visible above BOTH Timeline and every Option Panel.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight((1f - canvasWeight).coerceAtLeast(0.32f))
+                    ) {
+                        // BAR 3 — CONTROL BAR (Always visible: Undo, Redo, Delete | Play/Pause + Time | Split, Keyframe, Curve Graph)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight((1f - canvasWeight).coerceAtLeast(0.24f))
-                        )
-                    } else {
-                        // MODE 1 — CONTROL BAR + TIMELINE BAR
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight((1f - canvasWeight).coerceAtLeast(0.24f))
+                                .height(56.dp)
+                                .background(palette.barSurface)
                         ) {
-                            // BAR 3 — CONTROL BAR (Each button lives in its own dedicated file under features/editor/tools/)
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(60.dp)
-                                    .background(palette.barSurface)
+                                    .height(1.dp)
+                                    .background(palette.divider)
+                            )
+                            // Left 3 controls: Undo, Redo, Delete
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxWidth(0.5f)
+                                    .padding(end = 34.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(palette.divider)
+                                UndoToolButton(
+                                    enabled = state.canUndo,
+                                    onClick = { viewModel.undo() },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                // Left 3 controls: Undo, Redo, Delete
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .fillMaxWidth(0.5f)
-                                        .padding(end = 34.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UndoToolButton(
-                                        enabled = state.canUndo,
-                                        onClick = { viewModel.undo() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    RedoToolButton(
-                                        enabled = state.canRedo,
-                                        onClick = { viewModel.redo() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    DeleteLayerToolButton(
-                                        onClick = { viewModel.deleteSelectedLayer() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                // Center Play/Pause + Time Readout
-                                PlayPauseToolButton(
-                                    isPlaying = state.playback.isPlaying,
-                                    currentTimeUs = state.playback.currentTimeUs,
-                                    onTogglePlayPause = { viewModel.togglePlayPause() },
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .zIndex(2f)
+                                RedoToolButton(
+                                    enabled = state.canRedo,
+                                    onClick = { viewModel.redo() },
+                                    modifier = Modifier.weight(1f)
                                 )
-
-                                // Right 3 controls: Split, Keyframe Add/Remove, Curve Graph
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .fillMaxWidth(0.5f)
-                                        .padding(start = 34.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SplitClipToolButton(
-                                        onClick = { viewModel.splitSelectedLayerAtPlayhead() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    val selectedTrackAtPlayhead = project.keyframeTracks[state.selectedLayerId]
-                                    val kfTouchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
-                                    val isAtExistingKeyframe = TimelineTrackingService.findKeyframeAt(
-                                        selectedTrackAtPlayhead,
-                                        state.playback.currentTimeUs,
-                                        kfTouchToleranceUs
-                                    ) != null
-                                    KeyframeToolButton(
-                                        isRemoveMode = isAtExistingKeyframe,
-                                        onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    CurveGraphToolButton(
-                                        onClick = { viewModel.openCurveGraphEditor() },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                DeleteLayerToolButton(
+                                    onClick = { viewModel.deleteSelectedLayer() },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
 
+                            // Center Play/Pause + Time Readout
+                            PlayPauseToolButton(
+                                isPlaying = state.playback.isPlaying,
+                                currentTimeUs = state.playback.currentTimeUs,
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .zIndex(2f)
+                            )
+
+                            // Right 3 controls: Split, Keyframe Add/Remove, Curve Graph
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxWidth(0.5f)
+                                    .padding(start = 34.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SplitClipToolButton(
+                                    onClick = { viewModel.splitSelectedLayerAtPlayhead() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val selectedTrackAtPlayhead = project.keyframeTracks[state.selectedLayerId]
+                                val kfTouchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
+                                val isAtExistingKeyframe = TimelineTrackingService.findKeyframeAt(
+                                    selectedTrackAtPlayhead,
+                                    state.playback.currentTimeUs,
+                                    kfTouchToleranceUs
+                                ) != null
+                                KeyframeToolButton(
+                                    isRemoveMode = isAtExistingKeyframe,
+                                    onClick = { viewModel.addOrUpdateKeyframeAtPlayhead() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CurveGraphToolButton(
+                                    onClick = { viewModel.openCurveGraphEditor() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        if (isOptionMode && state.activeOptionPanel != null) {
+                            // MODE 2 — OPTION PANEL (sits directly underneath the always-visible Control Bar)
+                            OptionPanelSection(
+                                panel = state.activeOptionPanel,
+                                state = state,
+                                onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
+                                onApply = { viewModel.closeOptionPanel(applyChanges = true) },
+                                onSelectShadowTab = { viewModel.selectShadowTab(it) },
+                                onUpdateShadow = { viewModel.updateDraftShadow(it) },
+                                onResetActiveShadow = { viewModel.resetActiveShadowEffect() },
+                                onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
+                                onUpdateFilter = { viewModel.updateDraftFilter(it) },
+                                onUpdateCrop = { viewModel.updateDraftCrop(it) },
+                                onUpdateText = { viewModel.updateDraftText(it) },
+                                onUpdateVolume = { viewModel.updateDraftVolume(it) },
+                                onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                                onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                                onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
+                                onToggleEyedropper = { viewModel.toggleEyedropper() },
+                                onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
+                                onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },
+                                onExtractAudio = { viewModel.extractAudioFromSelectedVideo() },
+                                onOpenSpeedGraph = { viewModel.openSpeedGraphEditor() },
+                                onOpenCurveGraph = { viewModel.openCurveGraphEditor() },
+                                onOpenAudioFx = { viewModel.openAudioFxTool() },
+                                onOpenEq = { viewModel.openEqTool() },
+                                onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
+                                onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
+                                onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
+                                onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
+                                onUpdateStepCurve = { viewModel.updateStepCurve(it) },
+                                onSelectTransformTab = { viewModel.selectTransformTab(it) },
+                                onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
+                                onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
+                                onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
+                                onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        } else {
                             // BAR 4 — TIMELINE BAR
                             TimelineBarSection(
                                 project = project,
@@ -596,8 +598,8 @@ fun EditorScreen(
                     BottomToolItem(Icons.Rounded.Crop, stringResource(R.string.tool_crop), "tool_crop") {
                         viewModel.openOptionPanel(OptionPanelType.CROP)
                     }
-                    BottomToolItem(Icons.Rounded.Gradient, stringResource(R.string.tool_opacity), "tool_opacity") {
-                        viewModel.openOptionPanel(OptionPanelType.OPACITY)
+                    BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
+                        viewModel.openOptionPanel(OptionPanelType.SHADOW)
                     }
                 }
             }

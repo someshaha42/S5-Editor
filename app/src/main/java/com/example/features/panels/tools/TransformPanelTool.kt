@@ -118,7 +118,7 @@ fun TransformPanelBody(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bgTop)
-            .padding(start = 34.dp, end = 28.dp, top = 22.dp, bottom = 26.dp),
+            .padding(start = 34.dp, end = 28.dp, top = 12.dp, bottom = 18.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(

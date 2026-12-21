@@ -399,6 +399,62 @@ data class EraserMaskData(
 )
 
 @Serializable
+enum class ShadowToolTab(val label: String) {
+    STROKE("Stroke"),
+    BORDER("Border"),
+    SHADOW("Shadow")
+}
+
+@Serializable
+enum class EffectPlacement(val label: String) {
+    INSIDE("INSIDE"),
+    CENTER("CENTER"),
+    OUTSIDE("OUTSIDE")
+}
+
+@Serializable
+enum class StrokeCornerStyle(val label: String) {
+    MITER("Miter"),
+    ROUND("Round"),
+    BEVEL("Bevel")
+}
+
+@Serializable
+data class StrokeEffectData(
+    val enabled: Boolean = false,
+    val placement: EffectPlacement = EffectPlacement.CENTER,
+    val colorArgb: Long = 0xFF000000,
+    val size: Float = 4.0f,
+    val cornerStyle: StrokeCornerStyle = StrokeCornerStyle.MITER
+)
+
+@Serializable
+data class BorderEffectData(
+    val enabled: Boolean = false,
+    val placement: EffectPlacement = EffectPlacement.CENTER,
+    val colorArgb: Long = 0xFF000000,
+    val size: Float = 6.0f
+)
+
+@Serializable
+data class ShadowEffectData(
+    val enabled: Boolean = false,
+    val placement: EffectPlacement = EffectPlacement.OUTSIDE,
+    val colorArgb: Long = 0xFF000000,
+    val size: Float = 4.0f,
+    val alpha: Float = 1.0f,
+    val offsetX: Float = 3.0f,
+    val offsetY: Float = 3.0f
+)
+
+@Serializable
+data class LayerShadowBundle(
+    val stroke: StrokeEffectData = StrokeEffectData(),
+    val border: BorderEffectData = BorderEffectData(),
+    val shadow: ShadowEffectData = ShadowEffectData()
+)
+
+@Serializable
 data class EditorLayer(
     val id: String,
     val name: String,
@@ -421,6 +477,7 @@ data class EditorLayer(
     val audio: AudioSettings = AudioSettings(),
     val eraserMask: EraserMaskData = EraserMaskData(),
     val background: CanvasBackgroundSettings? = null,
+    val shadowEffects: LayerShadowBundle = LayerShadowBundle(),
     val accentColorHex: Long = 0xFF9CA3AF
 ) {
     val endTimeUs: Long get() = startTimeUs + durationUs
@@ -548,7 +605,7 @@ enum class OptionPanelType(val title: String) {
     TRANSFORM("Transform"),
     TEXT("Text"),
     CROP("Crop"),
-    OPACITY("Opacity"),
+    SHADOW("Shadow"),
     FILTER("Filter"),
     SPEED("Speed"),
     VOLUME("Volume"),

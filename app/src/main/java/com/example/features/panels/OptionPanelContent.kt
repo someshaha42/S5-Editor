@@ -8,11 +8,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -38,7 +44,9 @@ import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.CropSettings
 import com.example.core.model.FilterSettings
 import com.example.core.model.KeyframeGraphTab
+import com.example.core.model.LayerShadowBundle
 import com.example.core.model.OptionPanelType
+import com.example.core.model.ShadowToolTab
 import com.example.core.model.StepCurveData
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.TransformMoveAxis
@@ -51,7 +59,7 @@ import com.example.features.panels.tools.CropPanelBody
 import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.FilterPanelBody
 import com.example.features.panels.tools.MediaPanelBody
-import com.example.features.panels.tools.OpacityPanelBody
+import com.example.features.panels.tools.ShadowPanelBody
 import com.example.features.panels.tools.SpeedPanelBody
 import com.example.features.panels.tools.TextPanelBody
 import com.example.features.panels.tools.TransformPanelBody
@@ -70,7 +78,9 @@ fun OptionPanelSection(
     state: S5UiState,
     onCancel: () -> Unit,
     onApply: () -> Unit,
-    onUpdateOpacity: (Float) -> Unit,
+    onSelectShadowTab: (ShadowToolTab) -> Unit = {},
+    onUpdateShadow: (LayerShadowBundle) -> Unit = {},
+    onResetActiveShadow: () -> Unit = {},
     onUpdateFade: (Float, Float) -> Unit,
     onUpdateFilter: (FilterSettings) -> Unit,
     onUpdateCrop: (CropSettings) -> Unit,
@@ -199,95 +209,128 @@ fun OptionPanelSection(
             }
         }
 
-        // Body dispatched to each tool's dedicated file
-        val bodyPaddingMod = if (panel == OptionPanelType.CURVE_GRAPH || panel == OptionPanelType.TRANSFORM) {
-            Modifier
-        } else {
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .then(bodyPaddingMod)
-        ) {
-            when (panel) {
-                OptionPanelType.OPACITY -> OpacityPanelBody(
-                    opacity = state.draftOpacity,
-                    fadeIn = state.draftFadeIn,
-                    fadeOut = state.draftFadeOut,
-                    onOpacityChange = onUpdateOpacity,
-                    onFadeChange = onUpdateFade
-                )
-                OptionPanelType.MEDIA -> MediaPanelBody(onAddMediaUri = onAddMediaUri)
-                OptionPanelType.AUDIO -> AudioPanelBody(
-                    onAddAudio = onAddAudio,
-                    onExtractAudio = onExtractAudio,
-                    onOpenEq = onOpenEq,
-                    onOpenAudioFx = onOpenAudioFx
-                )
-                OptionPanelType.TRANSFORM -> TransformPanelBody(
-                    transform = state.draftTransform,
-                    activeTab = state.transformTab,
-                    moveAxis = state.transformMoveAxis,
-                    rotationAxis = state.transformRotationAxis,
-                    isScaleLinked = state.isTransformScaleLinked,
-                    onSelectTab = onSelectTransformTab,
-                    onSelectMoveAxis = onSelectTransformMoveAxis,
-                    onSelectRotationAxis = onSelectTransformRotationAxis,
-                    onToggleScaleLinked = onToggleTransformScaleLinked,
-                    onUpdateTransform = onUpdateDraftTransform
-                )
-                OptionPanelType.TEXT -> TextPanelBody(
-                    style = state.draftText,
-                    focusTrigger = state.focusTextInputTrigger,
-                    onUpdate = onUpdateText
-                )
-                OptionPanelType.CROP -> CropPanelBody(
-                    crop = state.draftCrop,
-                    onUpdate = onUpdateCrop,
-                    onFlip = onFlipSelected
-                )
-                OptionPanelType.FILTER -> FilterPanelBody(filter = state.draftFilter, onUpdate = onUpdateFilter)
-                OptionPanelType.SPEED -> SpeedPanelBody(
-                    speed = state.draftSpeed,
-                    keepPitch = state.draftKeepPitch,
-                    pitch = state.draftPitch,
-                    onUpdate = onUpdateSpeed,
-                    onOpenSpeedGraph = onOpenSpeedGraph,
-                    onOpenCurveGraph = onOpenCurveGraph
-                )
-                OptionPanelType.VOLUME -> VolumePanelBody(
-                    volume = state.draftVolume,
-                    fadeIn = state.draftFadeIn,
-                    fadeOut = state.draftFadeOut,
-                    onVolumeChange = onUpdateVolume,
-                    onFadeChange = onUpdateFade
-                )
-                OptionPanelType.CANVAS_BACKGROUND -> {
-                    val isLayerTab = state.canvasBackgroundTarget == CanvasBackgroundTarget.CURRENT_LAYER
-                    val allLayers = state.activeProject?.layers.orEmpty()
-                    val targetLayer = state.draftBackgroundTargetLayerId?.let { id ->
-                        allLayers.firstOrNull { it.id == id }
-                    }
-                    CanvasBackgroundPanelBody(
-                        background = if (isLayerTab) state.draftLayerBackground else state.draftCanvasBackground,
-                        referenceLayer = if (isLayerTab) targetLayer else findCanvasReferenceLayer(allLayers),
-                        isEyedropperActive = state.isEyedropperActive,
-                        onToggleEyedropper = onToggleEyedropper,
-                        onUpdate = onUpdateCanvasBackground,
-                        emptyTargetHint = if (isLayerTab && targetLayer == null) {
-                            "No visible layer at the current playhead."
-                        } else null
+        // Body dispatched to each tool's dedicated file — all Option Panels stay compact,
+        // centered, and gesture-safe inside generous outer margins so edge swipes never exit the app.
+        val isDedicatedCompactCard = panel == OptionPanelType.CURVE_GRAPH ||
+            panel == OptionPanelType.TRANSFORM ||
+            panel == OptionPanelType.SHADOW
+
+        if (isDedicatedCompactCard) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when (panel) {
+                    OptionPanelType.SHADOW -> ShadowPanelBody(
+                        effects = state.draftShadow,
+                        activeTab = state.shadowTab,
+                        onSelectTab = onSelectShadowTab,
+                        onUpdateEffects = onUpdateShadow,
+                        onResetActiveEffect = onResetActiveShadow
                     )
+                    OptionPanelType.TRANSFORM -> TransformPanelBody(
+                        transform = state.draftTransform,
+                        activeTab = state.transformTab,
+                        moveAxis = state.transformMoveAxis,
+                        rotationAxis = state.transformRotationAxis,
+                        isScaleLinked = state.isTransformScaleLinked,
+                        onSelectTab = onSelectTransformTab,
+                        onSelectMoveAxis = onSelectTransformMoveAxis,
+                        onSelectRotationAxis = onSelectTransformRotationAxis,
+                        onToggleScaleLinked = onToggleTransformScaleLinked,
+                        onUpdateTransform = onUpdateDraftTransform
+                    )
+                    OptionPanelType.CURVE_GRAPH -> CurveGraphPanelBody(
+                        state = state.graphEditor,
+                        onSelectTab = onSelectGraphTab,
+                        onUpdateBezierHandles = onUpdateBezierHandles,
+                        onUpdateBounce = onUpdateBounceCurve,
+                        onUpdateStep = onUpdateStepCurve
+                    )
+                    else -> Unit
                 }
-                OptionPanelType.CURVE_GRAPH -> CurveGraphPanelBody(
-                    state = state.graphEditor,
-                    onSelectTab = onSelectGraphTab,
-                    onUpdateBezierHandles = onUpdateBezierHandles,
-                    onUpdateBounce = onUpdateBounceCurve,
-                    onUpdateStep = onUpdateStepCurve
-                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(palette.bgTop)
+                    .padding(start = 28.dp, end = 28.dp, top = 10.dp, bottom = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(1.dp, palette.borderSubtle.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                        .background(palette.cardSurface.copy(alpha = 0.92f))
+                        .systemGestureExclusion()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        when (panel) {
+                            OptionPanelType.MEDIA -> MediaPanelBody(onAddMediaUri = onAddMediaUri)
+                            OptionPanelType.AUDIO -> AudioPanelBody(
+                                onAddAudio = onAddAudio,
+                                onExtractAudio = onExtractAudio,
+                                onOpenEq = onOpenEq,
+                                onOpenAudioFx = onOpenAudioFx
+                            )
+                            OptionPanelType.TEXT -> TextPanelBody(
+                                style = state.draftText,
+                                focusTrigger = state.focusTextInputTrigger,
+                                onUpdate = onUpdateText
+                            )
+                            OptionPanelType.CROP -> CropPanelBody(
+                                crop = state.draftCrop,
+                                onUpdate = onUpdateCrop,
+                                onFlip = onFlipSelected
+                            )
+                            OptionPanelType.FILTER -> FilterPanelBody(filter = state.draftFilter, onUpdate = onUpdateFilter)
+                            OptionPanelType.SPEED -> SpeedPanelBody(
+                                speed = state.draftSpeed,
+                                keepPitch = state.draftKeepPitch,
+                                pitch = state.draftPitch,
+                                onUpdate = onUpdateSpeed,
+                                onOpenSpeedGraph = onOpenSpeedGraph,
+                                onOpenCurveGraph = onOpenCurveGraph
+                            )
+                            OptionPanelType.VOLUME -> VolumePanelBody(
+                                volume = state.draftVolume,
+                                fadeIn = state.draftFadeIn,
+                                fadeOut = state.draftFadeOut,
+                                onVolumeChange = onUpdateVolume,
+                                onFadeChange = onUpdateFade
+                            )
+                            OptionPanelType.CANVAS_BACKGROUND -> {
+                                val isLayerTab = state.canvasBackgroundTarget == CanvasBackgroundTarget.CURRENT_LAYER
+                                val allLayers = state.activeProject?.layers.orEmpty()
+                                val targetLayer = state.draftBackgroundTargetLayerId?.let { id ->
+                                    allLayers.firstOrNull { it.id == id }
+                                }
+                                CanvasBackgroundPanelBody(
+                                    background = if (isLayerTab) state.draftLayerBackground else state.draftCanvasBackground,
+                                    referenceLayer = if (isLayerTab) targetLayer else findCanvasReferenceLayer(allLayers),
+                                    isEyedropperActive = state.isEyedropperActive,
+                                    onToggleEyedropper = onToggleEyedropper,
+                                    onUpdate = onUpdateCanvasBackground,
+                                    emptyTargetHint = if (isLayerTab && targetLayer == null) {
+                                        "No visible layer at the current playhead."
+                                    } else null
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
             }
         }
     }

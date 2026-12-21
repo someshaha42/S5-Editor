@@ -17,7 +17,7 @@
     <string name="tool_transform">Transform</string>
     <string name="tool_text">Text</string>
     <string name="tool_crop">Crop</string>
-    <string name="tool_opacity">Opacity</string>
+    <string name="tool_shadow">Shadow</string>
     <string name="tool_filter">Filter</string>
     <string name="tool_speed">Speed</string>
     <string name="tool_curve">Curve</string>

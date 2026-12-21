@@ -49,8 +49,10 @@ import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -81,9 +83,12 @@ import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasExportBackground
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
+import com.example.core.model.EffectPlacement
 import com.example.core.model.FilterSettings
+import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
+import com.example.core.model.StrokeCornerStyle
 import com.example.core.model.TextAlignMode
 import com.example.core.model.TextCaseMode
 import com.example.core.model.TextStyleSettings
@@ -137,6 +142,7 @@ fun CanvasPreviewSection(
     activeExportFormat: String? = null,
     isPlaying: Boolean = false,
     draftText: TextStyleSettings? = null,
+    draftShadowEffects: LayerShadowBundle? = null,
     onDoubleTapTextLayer: (String) -> Unit = {},
     gestureBridge: CanvasGestureBridge = rememberCanvasGestureBridge(),
     modifier: Modifier = Modifier
@@ -320,10 +326,21 @@ fun CanvasPreviewSection(
                                     layer
                                 }
 
+                                val effectiveShadow = if (
+                                    isSelected &&
+                                    activeOptionPanel == OptionPanelType.SHADOW &&
+                                    draftShadowEffects != null
+                                ) {
+                                    draftShadowEffects
+                                } else {
+                                    layer.shadowEffects
+                                }
+
                                 LayerObjectNode(
                                     layer = displayLayer,
                                     liveTransformsState = liveTransformsState,
                                     filter = effectiveFilter,
+                                    shadowEffects = effectiveShadow,
                                     currentTimeUs = currentTimeUs,
                                     isPlaying = isPlaying,
                                     isCropMode = isSelected && activeOptionPanel == OptionPanelType.CROP,
@@ -512,6 +529,7 @@ private fun LayerObjectNode(
     layer: EditorLayer,
     liveTransformsState: State<Map<String, TransformState>>,
     filter: FilterSettings,
+    shadowEffects: LayerShadowBundle,
     currentTimeUs: Long,
     isPlaying: Boolean,
     isCropMode: Boolean,
@@ -537,6 +555,146 @@ private fun LayerObjectNode(
                 rotationZ = safe.rotationDeg
                 cameraDistance = 14f * density
                 alpha = safe.opacity
+            }
+            .drawWithContent {
+                val pxUnit = 0.45f * density
+                val sh = shadowEffects.shadow
+                val bd = shadowEffects.border
+                val st = shadowEffects.stroke
+
+                // 1. Outside / Center Shadow drawn behind layer content
+                if (sh.enabled && sh.alpha > 0.005f && sh.placement != EffectPlacement.INSIDE) {
+                    drawIntoCanvas { canvas ->
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            val baseColor = sh.colorArgb.toInt()
+                            val a = ((sh.alpha.coerceIn(0f, 1f)) * 255f).toInt().coerceIn(0, 255)
+                            color = android.graphics.Color.argb(
+                                a,
+                                android.graphics.Color.red(baseColor),
+                                android.graphics.Color.green(baseColor),
+                                android.graphics.Color.blue(baseColor)
+                            )
+                            style = android.graphics.Paint.Style.FILL
+                            val blurPx = (sh.size * 0.55f * density).coerceAtLeast(0f)
+                            if (blurPx > 0.5f) {
+                                runCatching {
+                                    maskFilter = android.graphics.BlurMaskFilter(blurPx, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                                }
+                            }
+                        }
+                        val dx = if (sh.placement == EffectPlacement.OUTSIDE) sh.offsetX * pxUnit else sh.offsetX * pxUnit * 0.35f
+                        val dy = if (sh.placement == EffectPlacement.OUTSIDE) sh.offsetY * pxUnit else sh.offsetY * pxUnit * 0.35f
+                        val expand = if (sh.placement == EffectPlacement.CENTER) (sh.size * 0.12f * density) else 0f
+                        canvas.nativeCanvas.drawRect(
+                            -expand + dx,
+                            -expand + dy,
+                            size.width + expand + dx,
+                            size.height + expand + dy,
+                            paint
+                        )
+                    }
+                }
+
+                // 2. Main layer content
+                drawContent()
+
+                // 3. Inside Shadow drawn clipped inside layer bounds
+                if (sh.enabled && sh.alpha > 0.005f && sh.placement == EffectPlacement.INSIDE) {
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        nc.save()
+                        nc.clipRect(0f, 0f, size.width, size.height)
+                        val spread = (sh.size * 0.35f * density).coerceAtLeast(4f)
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            val baseColor = sh.colorArgb.toInt()
+                            val a = ((sh.alpha.coerceIn(0f, 1f)) * 255f).toInt().coerceIn(0, 255)
+                            color = android.graphics.Color.argb(
+                                a,
+                                android.graphics.Color.red(baseColor),
+                                android.graphics.Color.green(baseColor),
+                                android.graphics.Color.blue(baseColor)
+                            )
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = spread
+                            val blurPx = (sh.size * 0.3f * density).coerceAtLeast(0f)
+                            if (blurPx > 0.5f) {
+                                runCatching {
+                                    maskFilter = android.graphics.BlurMaskFilter(blurPx, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                                }
+                            }
+                        }
+                        val dx = sh.offsetX * pxUnit
+                        val dy = sh.offsetY * pxUnit
+                        nc.drawRect(
+                            -spread * 0.5f + dx,
+                            -spread * 0.5f + dy,
+                            size.width + spread * 0.5f + dx,
+                            size.height + spread * 0.5f + dy,
+                            paint
+                        )
+                        nc.restore()
+                    }
+                }
+
+                // 4. Border effect
+                if (bd.enabled && bd.size > 0.05f) {
+                    drawIntoCanvas { canvas ->
+                        val strokePx = bd.size * pxUnit
+                        val half = strokePx / 2f
+                        val inset = when (bd.placement) {
+                            EffectPlacement.INSIDE -> half
+                            EffectPlacement.CENTER -> 0f
+                            EffectPlacement.OUTSIDE -> -half
+                        }
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = bd.colorArgb.toInt()
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = strokePx
+                            strokeJoin = android.graphics.Paint.Join.MITER
+                        }
+                        canvas.nativeCanvas.drawRect(
+                            inset,
+                            inset,
+                            size.width - inset,
+                            size.height - inset,
+                            paint
+                        )
+                    }
+                }
+
+                // 5. Stroke effect with corner join (Miter / Round / Bevel)
+                if (st.enabled && st.size > 0.05f) {
+                    drawIntoCanvas { canvas ->
+                        val strokePx = st.size * pxUnit
+                        val half = strokePx / 2f
+                        val inset = when (st.placement) {
+                            EffectPlacement.INSIDE -> half
+                            EffectPlacement.CENTER -> 0f
+                            EffectPlacement.OUTSIDE -> -half
+                        }
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = st.colorArgb.toInt()
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeWidth = strokePx
+                            strokeJoin = when (st.cornerStyle) {
+                                StrokeCornerStyle.MITER -> android.graphics.Paint.Join.MITER
+                                StrokeCornerStyle.ROUND -> android.graphics.Paint.Join.ROUND
+                                StrokeCornerStyle.BEVEL -> android.graphics.Paint.Join.BEVEL
+                            }
+                            strokeCap = when (st.cornerStyle) {
+                                StrokeCornerStyle.ROUND -> android.graphics.Paint.Cap.ROUND
+                                else -> android.graphics.Paint.Cap.SQUARE
+                            }
+                        }
+                        canvas.nativeCanvas.drawRect(
+                            inset,
+                            inset,
+                            size.width - inset,
+                            size.height - inset,
+                            paint
+                        )
+                    }
+                }
             },
         contentAlignment = Alignment.Center
     ) {

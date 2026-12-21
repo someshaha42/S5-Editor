@@ -8,6 +8,7 @@ import com.example.core.model.AspectRatioPreset
 import com.example.core.model.AudioFxChain
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
+import com.example.core.model.BorderEffectData
 import com.example.core.model.BounceCurveData
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
@@ -29,16 +30,20 @@ import com.example.core.model.InterpolationMode
 import com.example.core.model.InterpolationSettings
 import com.example.core.model.KeyframeData
 import com.example.core.model.KeyframeGraphTab
+import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
 import com.example.core.model.PlaybackState
 import com.example.core.model.SegmentInterpolationData
+import com.example.core.model.ShadowEffectData
+import com.example.core.model.ShadowToolTab
 import com.example.core.model.SpeedGraphData
 import com.example.core.model.SpeedGraphEditorState
 import com.example.core.model.SpeedGraphPoint
 import com.example.core.model.SpeedGraphPreset
 import com.example.core.model.StepCurveData
+import com.example.core.model.StrokeEffectData
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.ThemeMode
 import com.example.core.model.TransformMoveAxis
@@ -106,7 +111,8 @@ data class S5UiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     // Draft states for cancellable Option Panels
-    val draftOpacity: Float = 1f,
+    val draftShadow: LayerShadowBundle = LayerShadowBundle(),
+    val shadowTab: ShadowToolTab = ShadowToolTab.SHADOW,
     val draftFilter: FilterSettings = FilterSettings(),
     val draftCrop: CropSettings = CropSettings(),
     val draftText: TextStyleSettings = TextStyleSettings(),
@@ -1264,7 +1270,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val layer = _uiState.value.selectedLayer
         if (panel in listOf(
-                OptionPanelType.OPACITY,
+                OptionPanelType.SHADOW,
                 OptionPanelType.CROP,
                 OptionPanelType.FILTER,
                 OptionPanelType.SPEED,
@@ -1296,7 +1302,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeOptionPanel = panel,
                 isLayoutAdjustMode = false,
                 showAudioQuickPopup = false,
-                draftOpacity = currentLiveTransform.opacity,
+                draftShadow = layer?.shadowEffects ?: LayerShadowBundle(),
+                shadowTab = ShadowToolTab.SHADOW,
                 draftTransform = currentLiveTransform,
                 transformTab = TransformToolTab.MOVE,
                 transformMoveAxis = TransformMoveAxis.XY,
@@ -1332,12 +1339,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         openOptionPanel(OptionPanelType.TEXT)
     }
 
-    fun updateDraftOpacity(opacity: Float) {
-        val clamped = opacity.coerceIn(0f, 1f)
-        _uiState.update { it.copy(draftOpacity = clamped) }
-        val layer = _uiState.value.selectedLayer ?: return
-        val current = transformStateService.get(layer.id, layer.baseTransform)
-        transformStateService.set(layer.id, current.copy(opacity = clamped))
+    fun selectShadowTab(tab: ShadowToolTab) {
+        _uiState.update { it.copy(shadowTab = tab) }
+    }
+
+    fun updateDraftShadow(bundle: LayerShadowBundle) {
+        _uiState.update { it.copy(draftShadow = bundle) }
+    }
+
+    fun resetActiveShadowEffect() {
+        _uiState.update { state ->
+            val updated = when (state.shadowTab) {
+                ShadowToolTab.STROKE -> state.draftShadow.copy(stroke = StrokeEffectData())
+                ShadowToolTab.BORDER -> state.draftShadow.copy(border = BorderEffectData())
+                ShadowToolTab.SHADOW -> state.draftShadow.copy(shadow = ShadowEffectData())
+            }
+            state.copy(draftShadow = updated)
+        }
     }
 
     // ---- Transform Panel Live Controls ----
@@ -1474,19 +1492,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         if (applyChanges && panel != null) {
             when (panel) {
-                OptionPanelType.OPACITY -> if (layer != null) {
-                    val t = transformStateService.get(layer.id, layer.baseTransform).copy(opacity = state.draftOpacity)
-                    state.activeProject?.let { historyService.pushSnapshot(it) }
-                    applyTransformAndAutoKeyframe(layer.id, t, TransformSource.OPACITY_PANEL)
-                    updateActiveProject(pushUndo = false) { p ->
+                OptionPanelType.SHADOW -> if (layer != null) {
+                    updateActiveProject(pushUndo = true) { p ->
                         p.copy(layers = p.layers.map {
-                            if (it.id == layer.id) it.copy(
-                                fadeInSec = state.draftFadeIn,
-                                fadeOutSec = state.draftFadeOut
-                            ) else it
+                            if (it.id == layer.id) it.copy(shadowEffects = state.draftShadow) else it
                         })
                     }
-                    refreshHistoryFlags()
+                    showToast("Shadow applied")
                 }
                 OptionPanelType.FILTER -> if (layer != null) {
                     updateActiveProject(pushUndo = true) { p ->
@@ -1589,9 +1601,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 else -> Unit
             }
-        } else if (!applyChanges && panel == OptionPanelType.OPACITY && layer != null) {
-            // Revert live opacity preview
-            transformStateService.set(layer.id, layer.baseTransform)
+        } else if (!applyChanges && panel == OptionPanelType.SHADOW && layer != null) {
+            // Draft discarded automatically; canvas reverts to layer.shadowEffects.
+            _uiState.update { it.copy(draftShadow = layer.shadowEffects) }
         } else if (!applyChanges && panel == OptionPanelType.TRANSFORM && layer != null) {
             val orig = originalTransformForPanel ?: layer.baseTransform
             snapshotBeforeTransformPanel = null
