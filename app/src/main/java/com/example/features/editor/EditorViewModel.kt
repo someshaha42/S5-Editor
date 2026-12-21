@@ -1462,13 +1462,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun clearDrawingCanvas() {
         _uiState.update { state ->
             val de = state.drawingEditor
-            if (de.draftData.strokes.isEmpty() && de.draftData.fillColorArgb == null) return@update state
+            val hasContent = de.draftData.strokes.isNotEmpty() || de.draftData.fillColorArgb != null
+            val nextUndo = if (hasContent) (de.undoStack + de.draftData).takeLast(40) else de.undoStack
             state.copy(
-                drawingEditor = de.copy(
-                    undoStack = (de.undoStack + de.draftData).takeLast(40),
-                    redoStack = emptyList(),
-                    draftData = DrawingLayerData(),
-                    maskStrokes = emptyList()
+                drawingEditor = DrawingEditorState(
+                    activeDrawingLayerId = de.activeDrawingLayerId,
+                    undoStack = nextUndo,
+                    redoStack = if (hasContent) emptyList() else de.redoStack
                 )
             )
         }

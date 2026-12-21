@@ -476,16 +476,23 @@ enum class DrawingPressureMode(val label: String) {
 }
 
 @Serializable
-enum class DrawingBrushType(val label: String) {
-    CLASSIC("Classic"),
-    DIGITAL_PEN("Digital Pen"),
-    HARD("Hard"),
-    SOFT("Soft"),
-    AIRBRUSH("Airbrush"),
-    DIP_PEN("Dip Pen"),
-    FELT_TIP("Felt Tip"),
-    PENCIL("Pencil"),
-    CHALK("Chalk")
+enum class DrawingBrushType(val isDragShape: Boolean = false) {
+    SOLID,
+    DASHED,
+    FREEHAND_ARROW,
+    NEON_GLOW,
+    MARKER,
+    CRAYON,
+    LINE_ARROW(true),
+    DOUBLE_ARROW(true),
+    CROSS_X(true),
+    RECT_FILLED(true),
+    OVAL_FILLED(true),
+    RECT_OUTLINE(true),
+    OVAL_OUTLINE(true),
+    MOSAIC,
+    BLUR,
+    DIP_PEN
 }
 
 @Serializable
@@ -506,7 +513,7 @@ data class DrawingStroke(
     val hardness: Float = 1f,
     val smoothing: Float = 0f,
     val pressureMode: DrawingPressureMode = DrawingPressureMode.OFF,
-    val brushType: DrawingBrushType = DrawingBrushType.CLASSIC,
+    val brushType: DrawingBrushType = DrawingBrushType.SOLID,
     val spacing: Float = 0f,
     val flow: Float = 1f,
     val grain: Float = 0f,
@@ -528,7 +535,7 @@ data class DrawingEditorState(
     val brushHardness: Float = 1f,
     val brushSmoothing: Float = 0f,
     val pressureMode: DrawingPressureMode = DrawingPressureMode.OFF,
-    val brushType: DrawingBrushType = DrawingBrushType.CLASSIC,
+    val brushType: DrawingBrushType = DrawingBrushType.SOLID,
     val spacing: Float = 0f,
     val flow: Float = 1f,
     val grain: Float = 0f,

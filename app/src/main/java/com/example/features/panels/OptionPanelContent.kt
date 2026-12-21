@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -125,19 +126,19 @@ fun OptionPanelSection(
             .fillMaxWidth()
             .background(palette.backgroundBrush)
     ) {
-        // Strict Header Row: [ X ]  Tool Name  [ ✓ ]
-        Row(
+        // Strict Header Row: [ X ]  Tool Name  [ (Reset for Drawing)  ✓ ]
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
                 .background(palette.barSurface)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 8.dp)
         ) {
             IconButton(
                 onClick = onCancel,
-                modifier = Modifier.testTag("option_panel_cancel")
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .testTag("option_panel_cancel")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -149,6 +150,7 @@ fun OptionPanelSection(
             if (panel == OptionPanelType.CANVAS_BACKGROUND) {
                 Row(
                     modifier = Modifier
+                        .align(Alignment.Center)
                         .clip(RoundedCornerShape(10.dp))
                         .background(palette.cardSurface)
                         .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
@@ -202,19 +204,38 @@ fun OptionPanelSection(
                     color = palette.textPrimary,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 18.sp,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             }
-            IconButton(
-                onClick = onApply,
-                modifier = Modifier.testTag("option_panel_apply")
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = stringResource(R.string.action_apply),
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(26.dp)
-                )
+                if (panel == OptionPanelType.DRAWING) {
+                    IconButton(
+                        onClick = onDrawingClear,
+                        modifier = Modifier.testTag("drawing_header_reset")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = stringResource(R.string.action_reset),
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onApply,
+                    modifier = Modifier.testTag("option_panel_apply")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(R.string.action_apply),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
 
@@ -238,7 +259,6 @@ fun OptionPanelSection(
                         onUpdateState = onUpdateDrawingState,
                         onUndo = onDrawingUndo,
                         onRedo = onDrawingRedo,
-                        onClearCanvas = onDrawingClear,
                         onCutSelectionToNewLayer = onDrawingCutToNewLayer,
                         onSelectDrawingLayer = onDrawingSelectLayer,
                         onCreateNewDrawingLayer = onDrawingCreateNewLayer

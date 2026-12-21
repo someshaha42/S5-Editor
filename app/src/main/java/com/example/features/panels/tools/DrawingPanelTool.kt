@@ -28,24 +28,18 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Colorize
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatColorFill
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,11 +63,11 @@ import com.example.ui.theme.LocalS5Palette
 import kotlin.math.roundToInt
 
 /**
- * Compact centered Drawing Option Panel matching the user's reference video:
- * - Top action bar: Undo, Redo, Eyedropper, Drawing Layers, Mask Cut, Clear
+ * Compact centered Drawing Option Panel:
+ * - Top action bar: Undo, Redo, Eyedropper, Drawing Layers, Mask Cut, Drawing Styles Grid
  * - Right vertical 4-tab rail: Brush, Eraser, Fill, Settings
- * - Left pane: Size slider + HSV/Alpha picker, Eraser mode/hardness/smoothing,
- *   Fill color, Brush settings + Pressure + Brush type library + Advanced sliders.
+ * - Left pane: Active tool controls or the label-free 2-column square Drawing Styles gallery.
+ *   (Full canvas Reset sits in the Option Panel top header directly to the left of [✓].)
  */
 @Composable
 fun DrawingPanelBody(
@@ -82,14 +76,12 @@ fun DrawingPanelBody(
     onUpdateState: (DrawingEditorState) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onClearCanvas: () -> Unit,
     onCutSelectionToNewLayer: () -> Unit,
     onSelectDrawingLayer: (String) -> Unit,
     onCreateNewDrawingLayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
-    var showBrushDropdown by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -115,7 +107,7 @@ fun DrawingPanelBody(
                     .fillMaxHeight()
                     .systemGestureExclusion()
             ) {
-                // Top Mini Action Bar: Undo | Redo | Eyedropper | Layers | Mask Cut | Clear
+                // Top Mini Action Bar: Undo | Redo | Eyedropper | Layers | Mask Cut | Drawing Styles
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -151,7 +143,8 @@ fun DrawingPanelBody(
                             onUpdateState(
                                 drawingState.copy(
                                     isEyedropperActive = !drawingState.isEyedropperActive,
-                                    isMaskBrushActive = false
+                                    isMaskBrushActive = false,
+                                    showBrushLibrary = false
                                 )
                             )
                         }
@@ -189,12 +182,21 @@ fun DrawingPanelBody(
                         }
                     )
                     TopActionIcon(
-                        icon = Icons.Rounded.DeleteOutline,
-                        desc = "Clear drawing",
-                        enabled = drawingState.draftData.strokes.isNotEmpty() || drawingState.draftData.fillColorArgb != null,
-                        active = false,
-                        testTag = "drawing_clear",
-                        onClick = onClearCanvas
+                        icon = Icons.Rounded.GridView,
+                        desc = "Drawing styles",
+                        enabled = true,
+                        active = drawingState.showBrushLibrary,
+                        testTag = "drawing_styles_toggle",
+                        onClick = {
+                            onUpdateState(
+                                drawingState.copy(
+                                    showBrushLibrary = !drawingState.showBrushLibrary,
+                                    showLayersMenu = false,
+                                    isEyedropperActive = false,
+                                    isMaskBrushActive = false
+                                )
+                            )
+                        }
                     )
                 }
 
@@ -239,7 +241,10 @@ fun DrawingPanelBody(
                                 .testTag("drawing_new_layer"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, tint = DrawAccent, modifier = Modifier.size(14.dp))
                                 Text("New", color = DrawAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
@@ -256,18 +261,13 @@ fun DrawingPanelBody(
                                 onSelectBrush = { brush ->
                                     onUpdateState(
                                         drawingState.copy(
+                                            activeTab = DrawingToolTab.BRUSH,
                                             brushType = brush,
-                                            brushHardness = when (brush) {
-                                                DrawingBrushType.AIRBRUSH -> 0.12f
-                                                DrawingBrushType.SOFT -> 0.45f
-                                                DrawingBrushType.CHALK -> 0.65f
-                                                else -> 1f
-                                            },
+                                            brushHardness = if (brush == DrawingBrushType.BLUR) 0.45f else 1f,
                                             showBrushLibrary = false
                                         )
                                     )
-                                },
-                                onClose = { onUpdateState(drawingState.copy(showBrushLibrary = false)) }
+                                }
                             )
                         }
 
@@ -459,68 +459,6 @@ fun DrawingPanelBody(
                                             },
                                             testTagPrefix = "drawing_pressure"
                                         )
-                                        // Brush Type Dropdown + "More brushes..."
-                                        Box {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(34.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(DrawRailBg)
-                                                    .clickable { showBrushDropdown = true }
-                                                    .padding(horizontal = 10.dp)
-                                                    .testTag("drawing_brush_type_button"),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("Brush type", color = DrawTextMuted, fontFamily = InterFont, fontSize = 11.sp)
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Text(drawingState.brushType.label, color = DrawAccent, fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                                                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = DrawTextMuted, modifier = Modifier.size(16.dp))
-                                                }
-                                            }
-                                            DropdownMenu(
-                                                expanded = showBrushDropdown,
-                                                onDismissRequest = { showBrushDropdown = false },
-                                                modifier = Modifier.background(Color(0xFF262A33))
-                                            ) {
-                                                DrawingBrushType.entries.forEach { b ->
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Text(
-                                                                text = b.label,
-                                                                color = if (b == drawingState.brushType) DrawAccent else DrawTextPrimary,
-                                                                fontFamily = InterFont,
-                                                                fontWeight = if (b == drawingState.brushType) FontWeight.Bold else FontWeight.Normal
-                                                            )
-                                                        },
-                                                        onClick = {
-                                                            showBrushDropdown = false
-                                                            onUpdateState(
-                                                                drawingState.copy(
-                                                                    brushType = b,
-                                                                    brushHardness = when (b) {
-                                                                        DrawingBrushType.AIRBRUSH -> 0.12f
-                                                                        DrawingBrushType.SOFT -> 0.45f
-                                                                        DrawingBrushType.CHALK -> 0.65f
-                                                                        else -> 1f
-                                                                    }
-                                                                )
-                                                            )
-                                                        }
-                                                    )
-                                                }
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text("More brushes...", color = DrawAccent, fontWeight = FontWeight.SemiBold)
-                                                    },
-                                                    onClick = {
-                                                        showBrushDropdown = false
-                                                        onUpdateState(drawingState.copy(showBrushLibrary = true))
-                                                    }
-                                                )
-                                            }
-                                        }
 
                                         // Expandable Advanced Section (Spacing / Flow / Grain)
                                         Row(
@@ -587,16 +525,36 @@ fun DrawingPanelBody(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                DrawingRailButton(Icons.Rounded.Brush, "Brush", drawingState.activeTab == DrawingToolTab.BRUSH && !drawingState.isMaskBrushActive, "drawing_tab_brush") {
+                DrawingRailButton(
+                    Icons.Rounded.Brush,
+                    "Brush",
+                    drawingState.activeTab == DrawingToolTab.BRUSH && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    "drawing_tab_brush"
+                ) {
                     onUpdateState(drawingState.copy(activeTab = DrawingToolTab.BRUSH, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
                 }
-                DrawingRailButton(Icons.Rounded.AutoFixOff, "Eraser", drawingState.activeTab == DrawingToolTab.ERASER && !drawingState.isMaskBrushActive, "drawing_tab_eraser") {
+                DrawingRailButton(
+                    Icons.Rounded.AutoFixOff,
+                    "Eraser",
+                    drawingState.activeTab == DrawingToolTab.ERASER && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    "drawing_tab_eraser"
+                ) {
                     onUpdateState(drawingState.copy(activeTab = DrawingToolTab.ERASER, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
                 }
-                DrawingRailButton(Icons.Rounded.FormatColorFill, "Fill", drawingState.activeTab == DrawingToolTab.FILL && !drawingState.isMaskBrushActive, "drawing_tab_fill") {
+                DrawingRailButton(
+                    Icons.Rounded.FormatColorFill,
+                    "Fill",
+                    drawingState.activeTab == DrawingToolTab.FILL && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    "drawing_tab_fill"
+                ) {
                     onUpdateState(drawingState.copy(activeTab = DrawingToolTab.FILL, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
                 }
-                DrawingRailButton(Icons.Rounded.Tune, "Settings", drawingState.activeTab == DrawingToolTab.SETTINGS && !drawingState.isMaskBrushActive, "drawing_tab_settings") {
+                DrawingRailButton(
+                    Icons.Rounded.Tune,
+                    "Settings",
+                    drawingState.activeTab == DrawingToolTab.SETTINGS && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    "drawing_tab_settings"
+                ) {
                     onUpdateState(drawingState.copy(activeTab = DrawingToolTab.SETTINGS, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
                 }
             }

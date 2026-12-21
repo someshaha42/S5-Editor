@@ -223,15 +223,18 @@ fun DrawingCanvasOverlay(
                             }
                             change.consume()
                             cursorPos = change.position
-                            pts.add(
-                                DrawingPoint(
-                                    x = (change.position.x / w).coerceIn(0f, 1f),
-                                    y = (change.position.y / h).coerceIn(0f, 1f),
-                                    pressure = change.pressure.takeIf { it > 0f } ?: 1f,
-                                    timestampMs = change.uptimeMillis
-                                )
+                            val nextPt = DrawingPoint(
+                                x = (change.position.x / w).coerceIn(0f, 1f),
+                                y = (change.position.y / h).coerceIn(0f, 1f),
+                                pressure = change.pressure.takeIf { it > 0f } ?: 1f,
+                                timestampMs = change.uptimeMillis
                             )
-                            activeStroke = activeStroke?.copy(points = pts.toList())
+                            if (!isEraser && st.brushType.isDragShape) {
+                                activeStroke = activeStroke?.copy(points = listOf(startPt, nextPt))
+                            } else {
+                                pts.add(nextPt)
+                                activeStroke = activeStroke?.copy(points = pts.toList())
+                            }
                         }
                     }
                 }
