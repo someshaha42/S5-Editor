@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,16 +23,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Colorize
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,30 +51,27 @@ import androidx.compose.ui.unit.sp
 import com.example.core.model.DrawingBrushType
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.DrawingEraseMode
-import com.example.core.model.DrawingPressureMode
+import com.example.core.model.DrawingRulerState
 import com.example.core.model.DrawingToolTab
-import com.example.core.model.EditorLayer
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.LocalS5Palette
 import kotlin.math.roundToInt
 
 /**
  * Compact centered Drawing Option Panel:
- * - Top action bar: Undo, Redo, Eyedropper, Drawing Layers, Mask Cut, Drawing Styles Grid
+ * - Top action bar: Undo, Redo, Eyedropper, Scale & Stabilizer, Mask Cut, Drawing Styles Grid
  * - Right vertical 4-tab rail: Brush, Eraser, Fill, Settings
- * - Left pane: Active tool controls or the label-free 2-column square Drawing Styles gallery.
+ * - Left pane: Active tool controls, vertically scrollable Scale + Real-Time Stabilizer view,
+ *   or the label-free 2-column square Drawing Styles gallery.
  *   (Full canvas Reset sits in the Option Panel top header directly to the left of [✓].)
  */
 @Composable
 fun DrawingPanelBody(
     drawingState: DrawingEditorState,
-    drawingLayers: List<EditorLayer>,
     onUpdateState: (DrawingEditorState) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onCutSelectionToNewLayer: () -> Unit,
-    onSelectDrawingLayer: (String) -> Unit,
-    onCreateNewDrawingLayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -107,7 +100,7 @@ fun DrawingPanelBody(
                     .fillMaxHeight()
                     .systemGestureExclusion()
             ) {
-                // Top Mini Action Bar: Undo | Redo | Eyedropper | Layers | Mask Cut | Drawing Styles
+                // Top Mini Action Bar: Undo | Redo | Eyedropper | Scale & Stabilizer | Mask Cut | Drawing Styles
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,22 +137,25 @@ fun DrawingPanelBody(
                                 drawingState.copy(
                                     isEyedropperActive = !drawingState.isEyedropperActive,
                                     isMaskBrushActive = false,
+                                    showScalePanel = false,
                                     showBrushLibrary = false
                                 )
                             )
                         }
                     )
                     TopActionIcon(
-                        icon = Icons.Rounded.Layers,
-                        desc = "Drawing layers",
+                        icon = Icons.Rounded.Straighten,
+                        desc = "Scale and Stabilizer",
                         enabled = true,
-                        active = drawingState.showLayersMenu,
-                        testTag = "drawing_layers_toggle",
+                        active = drawingState.showScalePanel,
+                        testTag = "drawing_scale_toggle",
                         onClick = {
                             onUpdateState(
                                 drawingState.copy(
-                                    showLayersMenu = !drawingState.showLayersMenu,
-                                    showBrushLibrary = false
+                                    showScalePanel = !drawingState.showScalePanel,
+                                    showBrushLibrary = false,
+                                    isEyedropperActive = false,
+                                    isMaskBrushActive = false
                                 )
                             )
                         }
@@ -175,7 +171,7 @@ fun DrawingPanelBody(
                                 drawingState.copy(
                                     isMaskBrushActive = !drawingState.isMaskBrushActive,
                                     isEyedropperActive = false,
-                                    showLayersMenu = false,
+                                    showScalePanel = false,
                                     showBrushLibrary = false
                                 )
                             )
@@ -191,65 +187,13 @@ fun DrawingPanelBody(
                             onUpdateState(
                                 drawingState.copy(
                                     showBrushLibrary = !drawingState.showBrushLibrary,
-                                    showLayersMenu = false,
+                                    showScalePanel = false,
                                     isEyedropperActive = false,
                                     isMaskBrushActive = false
                                 )
                             )
                         }
                     )
-                }
-
-                // Inline Layers strip when Layers icon is toggled
-                if (drawingState.showLayersMenu) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF262B34))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        drawingLayers.take(3).forEach { dl ->
-                            val isActive = dl.id == drawingState.activeDrawingLayerId
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isActive) DrawAccent else DrawControlBg)
-                                    .clickable { onSelectDrawingLayer(dl.id) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = dl.name.take(10),
-                                    color = if (isActive) Color.White else DrawTextPrimary,
-                                    fontFamily = InterFont,
-                                    fontSize = 10.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DrawControlBg)
-                                .border(1.dp, DrawAccent, RoundedCornerShape(6.dp))
-                                .clickable(onClick = onCreateNewDrawingLayer)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("drawing_new_layer"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = DrawAccent, modifier = Modifier.size(14.dp))
-                                Text("New", color = DrawAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
                 }
 
                 // Active inner pane
@@ -267,6 +211,38 @@ fun DrawingPanelBody(
                                             showBrushLibrary = false
                                         )
                                     )
+                                }
+                            )
+                        }
+
+                        drawingState.showScalePanel -> {
+                            DrawingScaleAndStabilizerView(
+                                ruler = drawingState.ruler,
+                                stabilizerConstant = drawingState.stabilizerConstant,
+                                stabilizerFastStrokes = drawingState.stabilizerFastStrokes,
+                                onSelectRulerType = { type ->
+                                    onUpdateState(
+                                        drawingState.copy(
+                                            ruler = if (type == drawingState.ruler.type) {
+                                                drawingState.ruler
+                                            } else {
+                                                DrawingRulerState(type = type)
+                                            }
+                                        )
+                                    )
+                                },
+                                onResetRuler = {
+                                    onUpdateState(
+                                        drawingState.copy(
+                                            ruler = DrawingRulerState(type = drawingState.ruler.type)
+                                        )
+                                    )
+                                },
+                                onConstantChange = { value ->
+                                    onUpdateState(drawingState.copy(stabilizerConstant = value))
+                                },
+                                onFastStrokesChange = { value ->
+                                    onUpdateState(drawingState.copy(stabilizerFastStrokes = value))
                                 }
                             )
                         }
@@ -326,7 +302,7 @@ fun DrawingPanelBody(
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 when (drawingState.activeTab) {
                                     DrawingToolTab.BRUSH -> {
@@ -450,63 +426,6 @@ fun DrawingPanelBody(
                                             onValueChange = { onUpdateState(drawingState.copy(brushSmoothing = (it / 100f).coerceIn(0f, 1f))) },
                                             testTag = "drawing_settings_smoothing"
                                         )
-                                        DrawingSegmentedRow(
-                                            label = "Pressure",
-                                            options = DrawingPressureMode.entries.map { it.label },
-                                            selectedIndex = drawingState.pressureMode.ordinal,
-                                            onSelect = { idx ->
-                                                onUpdateState(drawingState.copy(pressureMode = DrawingPressureMode.entries[idx]))
-                                            },
-                                            testTagPrefix = "drawing_pressure"
-                                        )
-
-                                        // Expandable Advanced Section (Spacing / Flow / Grain)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(30.dp)
-                                                .clickable {
-                                                    onUpdateState(drawingState.copy(showAdvancedSettings = !drawingState.showAdvancedSettings))
-                                                }
-                                                .padding(horizontal = 4.dp)
-                                                .testTag("drawing_advanced_toggle"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Advanced", color = DrawTextMuted, fontFamily = InterFont, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                            Icon(
-                                                imageVector = if (drawingState.showAdvancedSettings) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                contentDescription = null,
-                                                tint = DrawTextMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        if (drawingState.showAdvancedSettings) {
-                                            DrawingSliderRow(
-                                                label = "Spacing",
-                                                value = drawingState.spacing * 100f,
-                                                range = 0f..100f,
-                                                valueText = "${(drawingState.spacing * 100f).roundToInt()}%",
-                                                onValueChange = { onUpdateState(drawingState.copy(spacing = (it / 100f).coerceIn(0f, 1f))) },
-                                                testTag = "drawing_spacing"
-                                            )
-                                            DrawingSliderRow(
-                                                label = "Flow",
-                                                value = drawingState.flow * 100f,
-                                                range = 5f..100f,
-                                                valueText = "${(drawingState.flow * 100f).roundToInt()}%",
-                                                onValueChange = { onUpdateState(drawingState.copy(flow = (it / 100f).coerceIn(0.05f, 1f))) },
-                                                testTag = "drawing_flow"
-                                            )
-                                            DrawingSliderRow(
-                                                label = "Grain",
-                                                value = drawingState.grain * 100f,
-                                                range = 0f..100f,
-                                                valueText = "${(drawingState.grain * 100f).roundToInt()}%",
-                                                onValueChange = { onUpdateState(drawingState.copy(grain = (it / 100f).coerceIn(0f, 1f))) },
-                                                testTag = "drawing_grain"
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -528,34 +447,34 @@ fun DrawingPanelBody(
                 DrawingRailButton(
                     Icons.Rounded.Brush,
                     "Brush",
-                    drawingState.activeTab == DrawingToolTab.BRUSH && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    drawingState.activeTab == DrawingToolTab.BRUSH && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_brush"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.BRUSH, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.BRUSH, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
                 }
                 DrawingRailButton(
                     Icons.Rounded.AutoFixOff,
                     "Eraser",
-                    drawingState.activeTab == DrawingToolTab.ERASER && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    drawingState.activeTab == DrawingToolTab.ERASER && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_eraser"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.ERASER, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.ERASER, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
                 }
                 DrawingRailButton(
                     Icons.Rounded.FormatColorFill,
                     "Fill",
-                    drawingState.activeTab == DrawingToolTab.FILL && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    drawingState.activeTab == DrawingToolTab.FILL && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_fill"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.FILL, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.FILL, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
                 }
                 DrawingRailButton(
                     Icons.Rounded.Tune,
                     "Settings",
-                    drawingState.activeTab == DrawingToolTab.SETTINGS && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary,
+                    drawingState.activeTab == DrawingToolTab.SETTINGS && !drawingState.isMaskBrushActive && !drawingState.showBrushLibrary && !drawingState.showScalePanel,
                     "drawing_tab_settings"
                 ) {
-                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.SETTINGS, isMaskBrushActive = false, showBrushLibrary = false, isEyedropperActive = false))
+                    onUpdateState(drawingState.copy(activeTab = DrawingToolTab.SETTINGS, isMaskBrushActive = false, showBrushLibrary = false, showScalePanel = false, isEyedropperActive = false))
                 }
             }
         }

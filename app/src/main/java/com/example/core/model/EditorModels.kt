@@ -522,6 +522,27 @@ data class DrawingStroke(
 )
 
 @Serializable
+enum class DrawingRulerType(val label: String) {
+    OFF("OFF"),
+    STRAIGHT("Straight"),
+    CIRCULAR("Circular"),
+    ELLIPTICAL("Elliptical"),
+    RADIAL("Radial")
+}
+
+@Serializable
+data class DrawingRulerState(
+    val type: DrawingRulerType = DrawingRulerType.OFF,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val angleDeg: Float = 0f,
+    val radiusNorm: Float = 0.22f,
+    val ellipseRadiusX: Float = 0.17f,
+    val ellipseRadiusY: Float = 0.30f,
+    val radialRayCount: Int = 24
+)
+
+@Serializable
 data class DrawingLayerData(
     val strokes: List<DrawingStroke> = emptyList(),
     val fillColorArgb: Long? = null
@@ -539,6 +560,9 @@ data class DrawingEditorState(
     val spacing: Float = 0f,
     val flow: Float = 1f,
     val grain: Float = 0f,
+    val stabilizerConstant: Int = 0,
+    val stabilizerFastStrokes: Int = 0,
+    val ruler: DrawingRulerState = DrawingRulerState(),
     val eraserSize: Float = 64f,
     val eraseMode: DrawingEraseMode = DrawingEraseMode.PIXELS,
     val eraserHardness: Float = 1f,
@@ -546,7 +570,7 @@ data class DrawingEditorState(
     val isMaskBrushActive: Boolean = false,
     val maskBrushOn: Boolean = true,
     val isEyedropperActive: Boolean = false,
-    val showLayersMenu: Boolean = false,
+    val showScalePanel: Boolean = false,
     val showBrushLibrary: Boolean = false,
     val showAdvancedSettings: Boolean = false,
     val activeDrawingLayerId: String? = null,

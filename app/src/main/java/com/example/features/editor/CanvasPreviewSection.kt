@@ -83,6 +83,7 @@ import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasExportBackground
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.DrawingLayerData
+import com.example.core.model.DrawingRulerState
 import com.example.core.model.DrawingStroke
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
@@ -154,6 +155,7 @@ fun CanvasPreviewSection(
     onDrawingEraseWholeStroke: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onDrawingFillCanvas: () -> Unit = {},
     onDrawingEyedropperColor: (Long) -> Unit = {},
+    onDrawingUpdateRuler: (DrawingRulerState) -> Unit = {},
     onDoubleTapTextLayer: (String) -> Unit = {},
     gestureBridge: CanvasGestureBridge = rememberCanvasGestureBridge(),
     modifier: Modifier = Modifier
@@ -412,6 +414,7 @@ fun CanvasPreviewSection(
                         onEraseWholeStrokeAt = onDrawingEraseWholeStroke,
                         onFillCanvas = onDrawingFillCanvas,
                         onPickEyedropperColor = onDrawingEyedropperColor,
+                        onUpdateRuler = onDrawingUpdateRuler,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

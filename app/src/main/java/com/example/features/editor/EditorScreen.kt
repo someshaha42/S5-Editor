@@ -376,6 +376,7 @@ fun EditorScreen(
                     onDrawingEraseWholeStroke = { x, y, r -> viewModel.eraseWholeDrawingStrokeAt(x, y, r) },
                     onDrawingFillCanvas = { viewModel.fillDrawingCanvas() },
                     onDrawingEyedropperColor = { viewModel.onDrawingEyedropperColorPicked(it) },
+                    onDrawingUpdateRuler = { viewModel.updateDrawingRuler(it) },
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
                     modifier = Modifier
@@ -517,8 +518,6 @@ fun EditorScreen(
                                 onDrawingRedo = { viewModel.redoDrawingStroke() },
                                 onDrawingClear = { viewModel.clearDrawingCanvas() },
                                 onDrawingCutToNewLayer = { viewModel.cutDrawingMaskToNewLayer() },
-                                onDrawingSelectLayer = { viewModel.selectDrawingLayerToEdit(it) },
-                                onDrawingCreateNewLayer = { viewModel.createNewDrawingLayerInEditor() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)

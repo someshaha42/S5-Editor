@@ -19,6 +19,7 @@ import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.DrawingLayerData
+import com.example.core.model.DrawingRulerState
 import com.example.core.model.DrawingStroke
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorMode
@@ -1485,6 +1486,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateDrawingRuler(ruler: DrawingRulerState) {
+        _uiState.update { state ->
+            state.copy(drawingEditor = state.drawingEditor.copy(ruler = ruler))
+        }
+    }
+
     fun selectDrawingLayerToEdit(layerId: String) {
         val project = _uiState.value.activeProject ?: return
         val target = project.layers.firstOrNull { it.id == layerId && it.type == LayerType.DRAWING } ?: return
@@ -1497,7 +1504,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     undoStack = emptyList(),
                     redoStack = emptyList(),
                     maskStrokes = emptyList(),
-                    showLayersMenu = false
+                    showScalePanel = false
                 )
             )
         }
@@ -1529,7 +1536,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     undoStack = emptyList(),
                     redoStack = emptyList(),
                     maskStrokes = emptyList(),
-                    showLayersMenu = false
+                    showScalePanel = false
                 )
             )
         }

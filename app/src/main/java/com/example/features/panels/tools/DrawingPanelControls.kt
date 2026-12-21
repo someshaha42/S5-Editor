@@ -9,8 +9,10 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,8 +24,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Flare
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -55,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import com.example.core.model.DrawingBrushType
 import com.example.core.model.DrawingLayerData
 import com.example.core.model.DrawingPoint
+import com.example.core.model.DrawingRulerState
+import com.example.core.model.DrawingRulerType
 import com.example.core.model.DrawingStroke
 import com.example.features.drawing.DrawingCanvasEngine
 import com.example.ui.theme.InterFont
@@ -108,7 +121,7 @@ internal fun DrawingSliderRow(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                modifier = Modifier.width(62.dp)
+                modifier = Modifier.width(74.dp)
             )
         }
         Canvas(
@@ -656,6 +669,333 @@ private fun brushAccessibilityName(brush: DrawingBrushType): String = when (brus
     DrawingBrushType.MOSAIC -> "Mosaic style"
     DrawingBrushType.BLUR -> "Blur style"
     DrawingBrushType.DIP_PEN -> "Dip pen style"
+}
+
+@Composable
+internal fun DrawingScaleAndStabilizerView(
+    ruler: DrawingRulerState,
+    stabilizerConstant: Int,
+    stabilizerFastStrokes: Int,
+    onSelectRulerType: (DrawingRulerType) -> Unit,
+    onResetRuler: () -> Unit,
+    onConstantChange: (Int) -> Unit,
+    onFastStrokesChange: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DrawPanelBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .testTag("drawing_scale_stabilizer_scroll"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Section 1: Scale (Ruler) — ONLY the 4 rulers + OFF used in the video
+        Text(
+            text = "Scale",
+            color = DrawTextPrimary,
+            fontFamily = InterFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(DrawRailBg)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DrawingRulerType.entries.forEach { rulerType ->
+                val isActive = ruler.type == rulerType
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isActive) DrawAccent else Color.Transparent)
+                        .clickable(role = Role.RadioButton) { onSelectRulerType(rulerType) }
+                        .semantics {
+                            selected = isActive
+                            contentDescription = "Scale ${rulerType.label}"
+                        }
+                        .testTag("drawing_ruler_${rulerType.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (rulerType) {
+                        DrawingRulerType.OFF -> {
+                            Text(
+                                text = "OFF",
+                                color = if (isActive) Color.White else DrawTextMuted,
+                                fontFamily = InterFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+                        DrawingRulerType.STRAIGHT -> {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                val c = if (isActive) Color.White else DrawTextPrimary
+                                drawLine(c, Offset(2f, size.height - 2f), Offset(size.width - 2f, 2f), strokeWidth = 2.2.dp.toPx())
+                            }
+                        }
+                        DrawingRulerType.CIRCULAR -> {
+                            Icon(
+                                imageVector = Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (isActive) Color.White else DrawTextPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        DrawingRulerType.ELLIPTICAL -> {
+                            Canvas(modifier = Modifier.size(20.dp)) {
+                                val c = if (isActive) Color.White else DrawTextPrimary
+                                drawOval(
+                                    color = c,
+                                    topLeft = Offset(size.width * 0.22f, size.height * 0.08f),
+                                    size = Size(size.width * 0.56f, size.height * 0.84f),
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                            }
+                        }
+                        DrawingRulerType.RADIAL -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Flare,
+                                contentDescription = null,
+                                tint = if (isActive) Color.White else DrawTextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (ruler.type != DrawingRulerType.OFF) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${ruler.type.label} Ruler active",
+                    color = DrawAccent,
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(DrawControlBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                        .clickable(onClick = onResetRuler)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("drawing_ruler_reset"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Center",
+                        color = DrawTextPrimary,
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+            Text(
+                text = "Drag + to move, ○ to adjust, draw anywhere to snap.",
+                color = DrawTextMuted,
+                fontFamily = InterFont,
+                fontSize = 10.sp
+            )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 1.dp)
+
+        // Section 2: Stabilizer — Real Time ONLY (Constant + Fast Strokes)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Stabilizer",
+                color = DrawTextPrimary,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DrawAccent.copy(alpha = 0.18f))
+                    .border(1.dp, DrawAccent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "Real Time",
+                    color = DrawAccent,
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp
+                )
+            }
+        }
+
+        StabilizerSliderRow(
+            label = "Constant",
+            value = stabilizerConstant,
+            onValueChange = onConstantChange,
+            testTag = "drawing_stabilizer_constant"
+        )
+
+        StabilizerSliderRow(
+            label = "Fast Strokes",
+            value = stabilizerFastStrokes,
+            onValueChange = onFastStrokesChange,
+            testTag = "drawing_stabilizer_fast"
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun StabilizerSliderRow(
+    label: String,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    testTag: String
+) {
+    val clamped = value.coerceIn(0, 100)
+    val fraction = clamped / 100f
+    val latestOnChange by rememberUpdatedState(onValueChange)
+
+    fun emitAt(x: Float, widthPx: Float, thumbRadiusPx: Float) {
+        val usable = (widthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)
+        val norm = ((x - thumbRadiusPx) / usable).coerceIn(0f, 1f)
+        latestOnChange((norm * 100f).roundToInt().coerceIn(0, 100))
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                color = DrawTextPrimary,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp
+            )
+            Text(
+                text = if (clamped == 0) "OFF" else clamped.toString(),
+                color = if (clamped == 0) DrawTextMuted else DrawAccent,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(DrawRailBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable(enabled = clamped > 0) { onValueChange((clamped - 5).coerceAtLeast(0)) }
+                    .semantics { contentDescription = "Decrease $label" }
+                    .testTag("${testTag}_minus"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Remove, contentDescription = null, tint = DrawTextPrimary, modifier = Modifier.size(14.dp))
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        val thumbR = 8.dp.toPx()
+                        detectTapGestures { pos -> emitAt(pos.x, size.width.toFloat(), thumbR) }
+                    }
+                    .pointerInput(Unit) {
+                        val thumbR = 8.dp.toPx()
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            emitAt(change.position.x, size.width.toFloat(), thumbR)
+                        }
+                    }
+                    .semantics { contentDescription = label }
+                    .testTag(testTag)
+            ) {
+                val trackHeight = 4.dp.toPx()
+                val thumbRadius = 8.dp.toPx()
+                val centerY = size.height * 0.5f
+                val left = thumbRadius
+                val usableWidth = (size.width - thumbRadius * 2f).coerceAtLeast(1f)
+                val thumbX = left + usableWidth * fraction
+                val corner = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
+
+                drawRoundRect(
+                    color = DrawControlBg,
+                    topLeft = Offset(left, centerY - trackHeight * 0.5f),
+                    size = Size(usableWidth, trackHeight),
+                    cornerRadius = corner
+                )
+                if (thumbX > left) {
+                    drawRoundRect(
+                        color = DrawAccent,
+                        topLeft = Offset(left, centerY - trackHeight * 0.5f),
+                        size = Size(thumbX - left, trackHeight),
+                        cornerRadius = corner
+                    )
+                }
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    radius = thumbRadius + 1.dp.toPx(),
+                    center = Offset(thumbX, centerY)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbRadius,
+                    center = Offset(thumbX, centerY)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(DrawRailBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable(enabled = clamped < 100) { onValueChange((clamped + 5).coerceAtMost(100)) }
+                    .semantics { contentDescription = "Increase $label" }
+                    .testTag("${testTag}_plus"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = DrawTextPrimary, modifier = Modifier.size(14.dp))
+            }
+        }
+    }
 }
 
 @Composable

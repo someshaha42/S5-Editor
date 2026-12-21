@@ -115,8 +115,6 @@ fun OptionPanelSection(
     onDrawingRedo: () -> Unit = {},
     onDrawingClear: () -> Unit = {},
     onDrawingCutToNewLayer: () -> Unit = {},
-    onDrawingSelectLayer: (String) -> Unit = {},
-    onDrawingCreateNewLayer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -255,13 +253,10 @@ fun OptionPanelSection(
                 when (panel) {
                     OptionPanelType.DRAWING -> DrawingPanelBody(
                         drawingState = state.drawingEditor,
-                        drawingLayers = state.activeProject?.layers.orEmpty().filter { it.type == LayerType.DRAWING },
                         onUpdateState = onUpdateDrawingState,
                         onUndo = onDrawingUndo,
                         onRedo = onDrawingRedo,
-                        onCutSelectionToNewLayer = onDrawingCutToNewLayer,
-                        onSelectDrawingLayer = onDrawingSelectLayer,
-                        onCreateNewDrawingLayer = onDrawingCreateNewLayer
+                        onCutSelectionToNewLayer = onDrawingCutToNewLayer
                     )
                     OptionPanelType.SHADOW -> ShadowPanelBody(
                         effects = state.draftShadow,
