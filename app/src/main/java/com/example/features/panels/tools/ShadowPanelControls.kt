@@ -54,11 +54,6 @@ import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import kotlin.math.roundToInt
 
-private val ShadowPaletteSwatches = listOf(
-    0xFF000000L, 0xFFFFFFFFL, 0xFFEF4444L, 0xFFEF6C44L, 0xFFF6C334L,
-    0xFF22C55EL, 0xFF06B6D4L, 0xFF3B82F6L, 0xFF8B5CF6L, 0xFFEC4899L, 0xFF6B7280L
-)
-
 @Composable
 internal fun PlacementSegmentedBar(selected: EffectPlacement, onSelect: (EffectPlacement) -> Unit) {
     Row(
@@ -94,62 +89,13 @@ internal fun PlacementSegmentedBar(selected: EffectPlacement, onSelect: (EffectP
 }
 
 @Composable
-internal fun EffectColorRow(colorArgb: Long, expanded: Boolean, onToggleExpanded: () -> Unit, onSelectColor: (Long) -> Unit) {
-    val r = ((colorArgb shr 16) and 0xFF).toInt()
-    val g = ((colorArgb shr 8) and 0xFF).toInt()
-    val b = (colorArgb and 0xFF).toInt()
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(ShadowSegmentBg)
-                .clickable(onClick = onToggleExpanded)
-                .padding(horizontal = 4.dp)
-                .testTag("shadow_color_row"),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ShadowControlBg)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Color", color = ShadowAccentOrange, fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-            }
-            Box(modifier = Modifier.weight(1f))
-            Text("$r $g $b", color = ShadowTextMuted, fontFamily = JetBrainsMonoFont, fontSize = 11.sp, modifier = Modifier.padding(end = 10.dp))
-            Box(modifier = Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).background(Color(colorArgb)).border(2.dp, Color.White, RoundedCornerShape(5.dp)))
-            Box(modifier = Modifier.width(6.dp))
-        }
-        if (expanded) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(ShadowControlBg).padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShadowPaletteSwatches.forEach { swatch ->
-                    val isSelected = (swatch and 0xFFFFFFL) == (colorArgb and 0xFFFFFFL)
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(swatch))
-                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) ShadowAccentOrange else Color.White.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-                            .clickable { onSelectColor(swatch) }
-                            .semantics {
-                                contentDescription = "Pick color"
-                                selected = isSelected
-                            }
-                    )
-                }
-            }
-        }
-    }
+internal fun EffectColorRow(colorArgb: Long, onSelectColor: (Long) -> Unit) {
+    UnifiedColorButton(
+        label = "Color",
+        colorArgb = colorArgb,
+        onColorChange = onSelectColor,
+        testTag = "shadow_color_row"
+    )
 }
 
 @Composable

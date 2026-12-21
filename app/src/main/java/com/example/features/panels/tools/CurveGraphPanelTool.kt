@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -58,22 +60,18 @@ import com.example.ui.theme.LocalS5Palette
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private val GraphBackdrop = Color(0xFF474C57)
-private val GraphRailBg = Color(0xFF2B2F37)
-private val GraphActiveTabBg = Color(0xFF191C22)
-private val GraphAccentOrange = Color(0xFFEF6C44)
-private val GraphHandleYellow = Color(0xFFF6C334)
-private val GraphCurveHalo = Color(0x80FFFFFF)
-private val GraphGridMinor = Color(0x22FFFFFF)
-private val GraphGridMajor = Color(0x45FFFFFF)
-private val GraphFrameStroke = Color(0x90FFFFFF)
-private val GraphInactiveIcon = Color(0xFFDDE1E8)
+private val ValueGraphOuterBg = Color(0xFF141820)
+private val ValueGraphCardBg = Color(0xFF1A1E26)
+private val ValueGraphGridLine = Color(0x16FFFFFF)
+private val ValueGraphRed = Color(0xFFFF2A1A)
+private val ValueGraphWhite = Color(0xFFF3F5F8)
 
 /**
- * Embedded bottom Option Panel body for the 3-tab Keyframe Graph editor
- * matching the reference video:
- * - Left: clean interactive graph canvas (Bezier / Bounce / Step)
- * - Right: vertical 3-tab rail with live mini curve icons
+ * Unified Keyframe "Value Graph" Option Panel:
+ * - Crisp white-bordered rounded grid box with bold white "Value Graph" label inside top-left
+ * - Bold red curve (#FF2A1A), solid red endpoint dots, solid red tangent arms
+ * - Draggable red circular handles with 4 diagonal red mini-arrows (↗ ↖ ↘ ↙)
+ * - Centered bottom row of 3 rounded-square mode buttons (Bezier / Bounce / Step)
  * - Every tab switch and handle drag applies LIVE to the active keyframe segment.
  */
 @Composable
@@ -90,42 +88,33 @@ fun CurveGraphPanelBody(
     val latestUpdateBounce by rememberUpdatedState(onUpdateBounce)
     val latestUpdateStep by rememberUpdatedState(onUpdateStep)
 
-    val palette = LocalS5Palette.current
-    // 0 = none, 1 = primary/p1/yellow, 2 = secondary/p2/white
+    // 0 = none, 1 = primary/p1/stepCount, 2 = secondary/p2/ramp
     var activeHandle by remember(state.activeTab) { mutableIntStateOf(0) }
 
-    // Generous outer margins keep every handle far away from Android edge-swipe back & home gestures.
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bgTop)
-            .padding(start = 34.dp, end = 28.dp, top = 12.dp, bottom = 18.dp),
-        contentAlignment = Alignment.Center
+            .background(ValueGraphOuterBg)
+            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
     ) {
-        Row(
+        // Interactive Value Graph Box (extra outer pad allows handles & diagonal arrows to sit cleanly on the border)
+        Box(
             modifier = Modifier
                 .widthIn(max = 380.dp)
                 .fillMaxWidth()
-                .heightIn(max = 260.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, palette.borderSubtle.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
-                .background(GraphBackdrop)
-        ) {
-            // Left: Interactive Graph Canvas
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .systemGestureExclusion()
-                    .pointerInput(state.activeTab) {
-                        detectDragGestures(
-                            onDragStart = { startOffset ->
-                                val padX = 24.dp.toPx()
-                                val padY = 22.dp.toPx()
-                                val w = (size.width - padX * 2f).coerceAtLeast(1f)
-                                val h = (size.height - padY * 2f).coerceAtLeast(1f)
-                                val st = latestState
+                .weight(1f, fill = true)
+                .heightIn(min = 136.dp, max = 212.dp)
+                .systemGestureExclusion()
+                .pointerInput(state.activeTab) {
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val padX = 20.dp.toPx()
+                            val padY = 18.dp.toPx()
+                            val w = (size.width - padX * 2f).coerceAtLeast(1f)
+                            val h = (size.height - padY * 2f).coerceAtLeast(1f)
+                            val st = latestState
 
                             when (st.activeTab) {
                                 KeyframeGraphTab.BEZIER -> {
@@ -151,15 +140,15 @@ fun CurveGraphPanelBody(
                                 KeyframeGraphTab.STEP -> {
                                     val safeStep = KeyframeGraphService.sanitizeStep(st.draftStep)
                                     val stepX = (1f / safeStep.stepCount.toFloat()).coerceIn(0.05f, 1f)
-                                    val yellowPos = Offset(padX + stepX * w, padY + h)
-                                    val whiteXNorm = (stepX + safeStep.rampSmoothness * (1f - stepX)).coerceIn(0f, 1f)
-                                    val whitePos = Offset(
-                                        padX + whiteXNorm * w,
+                                    val h1Pos = Offset(padX + stepX * w, padY + h)
+                                    val h2XNorm = (stepX + safeStep.rampSmoothness * (1f - stepX)).coerceIn(0f, 1f)
+                                    val h2Pos = Offset(
+                                        padX + h2XNorm * w,
                                         padY + (1f - safeStep.strength.coerceIn(0.08f, 1f)) * h
                                     )
-                                    val dYellow = hypot(startOffset.x - yellowPos.x, startOffset.y - yellowPos.y)
-                                    val dWhite = hypot(startOffset.x - whitePos.x, startOffset.y - whitePos.y)
-                                    activeHandle = if (dYellow <= dWhite) 1 else 2
+                                    val d1 = hypot(startOffset.x - h1Pos.x, startOffset.y - h1Pos.y)
+                                    val d2 = hypot(startOffset.x - h2Pos.x, startOffset.y - h2Pos.y)
+                                    activeHandle = if (d1 <= d2) 1 else 2
                                 }
                             }
                         },
@@ -167,8 +156,8 @@ fun CurveGraphPanelBody(
                         onDragCancel = { activeHandle = 0 }
                     ) { change, _ ->
                         change.consume()
-                        val padX = 24.dp.toPx()
-                        val padY = 22.dp.toPx()
+                        val padX = 20.dp.toPx()
+                        val padY = 18.dp.toPx()
                         val w = (size.width - padX * 2f).coerceAtLeast(1f)
                         val h = (size.height - padY * 2f).coerceAtLeast(1f)
                         val nx = ((change.position.x - padX) / w).coerceIn(0f, 1f)
@@ -191,14 +180,12 @@ fun CurveGraphPanelBody(
                             KeyframeGraphTab.STEP -> {
                                 val currentStep = KeyframeGraphService.sanitizeStep(st.draftStep)
                                 if (activeHandle == 1) {
-                                    // Yellow handle: drag horizontally to control number of steps
                                     val safeX = nx.coerceIn(0.05f, 1f)
                                     val newCount = (1f / safeX)
                                         .roundToInt()
                                         .coerceIn(KeyframeGraphService.MIN_STEP_COUNT, KeyframeGraphService.MAX_STEP_COUNT)
                                     latestUpdateStep(currentStep.copy(stepCount = newCount))
                                 } else if (activeHandle == 2) {
-                                    // White handle: horizontal drag past yellow smooths risers; vertical drag blends strength
                                     val stepX = (1f / currentStep.stepCount.toFloat()).coerceIn(0.05f, 1f)
                                     val denom = (1f - stepX).coerceAtLeast(0.05f)
                                     val smoothness = ((nx - stepX) / denom).coerceIn(0f, 1f)
@@ -220,50 +207,73 @@ fun CurveGraphPanelBody(
                     .fillMaxSize()
                     .testTag("keyframe_graph_canvas")
             ) {
-                val padX = 24.dp.toPx()
-                val padY = 22.dp.toPx()
+                val padX = 20.dp.toPx()
+                val padY = 18.dp.toPx()
                 val w = (size.width - padX * 2f).coerceAtLeast(1f)
                 val h = (size.height - padY * 2f).coerceAtLeast(1f)
+                val cornerPx = 12.dp.toPx()
                 val origin = Offset(padX, padY + h)
                 val endPt = Offset(padX + w, padY)
 
-                // Fine grid background (20 x 20 minor divisions, major every 5)
-                val minorDiv = 20
-                for (i in 0..minorDiv) {
-                    val isMajor = i % 5 == 0
-                    val x = padX + (w * i / minorDiv.toFloat())
-                    val y = padY + (h * i / minorDiv.toFloat())
-                    val color = if (isMajor) GraphGridMajor else GraphGridMinor
-                    val strokeW = if (isMajor) 1.dp.toPx() else 0.7.dp.toPx()
-                    drawLine(color, Offset(x, padY), Offset(x, padY + h), strokeW)
-                    drawLine(color, Offset(padX, y), Offset(padX + w, y), strokeW)
-                }
-
-                // Dashed outer frame matching the reference video
-                val frameDash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
-                drawRect(
-                    color = GraphFrameStroke,
+                // Dark inner graph card background
+                drawRoundRect(
+                    color = ValueGraphCardBg,
                     topLeft = Offset(padX, padY),
                     size = Size(w, h),
-                    style = Stroke(width = 1.dp.toPx(), pathEffect = frameDash)
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
                 )
 
-                // Vertical dashed playhead progress line within the keyframe segment
+                // Subtle uniform grid inside the rounded border
+                val gridPath = Path().apply {
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            left = padX,
+                            top = padY,
+                            right = padX + w,
+                            bottom = padY + h,
+                            radiusX = cornerPx,
+                            radiusY = cornerPx
+                        )
+                    )
+                }
+                clipPath(gridPath) {
+                    val cols = 12
+                    val rows = 7
+                    val gridStroke = 0.9.dp.toPx()
+                    for (i in 1 until cols) {
+                        val x = padX + (w * i / cols.toFloat())
+                        drawLine(ValueGraphGridLine, Offset(x, padY), Offset(x, padY + h), gridStroke)
+                    }
+                    for (j in 1 until rows) {
+                        val y = padY + (h * j / rows.toFloat())
+                        drawLine(ValueGraphGridLine, Offset(padX, y), Offset(padX + w, y), gridStroke)
+                    }
+                }
+
+                // Crisp white rounded outer border
+                drawRoundRect(
+                    color = ValueGraphWhite,
+                    topLeft = Offset(padX, padY),
+                    size = Size(w, h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = 2.6.dp.toPx())
+                )
+
+                // Optional playhead progress line within the keyframe segment
                 val progressLineX = state.segmentProgress?.coerceIn(0f, 1f)
                 if (progressLineX != null) {
                     val px = padX + progressLineX * w
                     drawLine(
-                        color = Color.White.copy(alpha = 0.85f),
-                        start = Offset(px, padY),
-                        end = Offset(px, padY + h),
-                        strokeWidth = 1.8.dp.toPx(),
+                        color = Color.White.copy(alpha = 0.5f),
+                        start = Offset(px, padY + 4.dp.toPx()),
+                        end = Offset(px, padY + h - 4.dp.toPx()),
+                        strokeWidth = 1.4.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
                     )
                 }
 
-                // Build curve path for active tab
+                // Build & draw active curve in bold red
                 val curvePath = Path()
-                val haloPath = Path()
                 when (state.activeTab) {
                     KeyframeGraphTab.BEZIER -> {
                         val valid = BezierCurveService.validateCurve(state.draftCurve)
@@ -273,36 +283,30 @@ fun CurveGraphPanelBody(
                             val yVal = BezierCurveService.evaluate(t, valid).progress
                             val cx = padX + t * w
                             val cy = padY + (1f - yVal) * h
-                            if (i == 0) {
-                                curvePath.moveTo(cx, cy)
-                                haloPath.moveTo(cx, cy - 1.5.dp.toPx())
-                            } else {
-                                curvePath.lineTo(cx, cy)
-                                haloPath.lineTo(cx, cy - 1.5.dp.toPx())
-                            }
+                            if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
 
-                        // Soft white underglow curve + crisp coral-orange main curve
-                        drawPath(haloPath, color = GraphCurveHalo, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
-                        drawPath(curvePath, color = GraphAccentOrange, style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-                        // Solid white tangent arms + white circular handles
                         val p1 = Offset(padX + valid.controlPoint1.x * w, padY + (1f - valid.controlPoint1.y) * h)
                         val p2 = Offset(padX + valid.controlPoint2.x * w, padY + (1f - valid.controlPoint2.y) * h)
-                        drawLine(Color.White, origin, p1, strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(Color.White, endPt, p2, strokeWidth = 2.6.dp.toPx(), cap = StrokeCap.Round)
 
-                        // Small orange endpoint dots
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = origin)
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = endPt)
+                        // Solid red tangent arms
+                        drawLine(ValueGraphRed, origin, p1, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(ValueGraphRed, endPt, p2, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
 
-                        // White circular handles (slightly larger halo when actively dragged)
-                        val r1 = if (activeHandle == 1) 11.5.dp.toPx() else 10.dp.toPx()
-                        val r2 = if (activeHandle == 2) 11.5.dp.toPx() else 10.dp.toPx()
-                        if (activeHandle == 1) drawCircle(Color.White.copy(alpha = 0.25f), radius = 19.dp.toPx(), center = p1)
-                        if (activeHandle == 2) drawCircle(Color.White.copy(alpha = 0.25f), radius = 19.dp.toPx(), center = p2)
-                        drawCircle(Color.White, radius = r1, center = p1)
-                        drawCircle(Color.White, radius = r2, center = p2)
+                        // Bold red S-curve
+                        drawPath(
+                            curvePath,
+                            color = ValueGraphRed,
+                            style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        // Solid red endpoint circles
+                        drawCircle(ValueGraphRed, radius = 8.dp.toPx(), center = origin)
+                        drawCircle(ValueGraphRed, radius = 8.dp.toPx(), center = endPt)
+
+                        // Draggable red handles with 4 diagonal red mini-arrows
+                        drawFourWayArrowHandle(center = p1, isActive = activeHandle == 1, color = ValueGraphRed)
+                        drawFourWayArrowHandle(center = p2, isActive = activeHandle == 2, color = ValueGraphRed)
                     }
 
                     KeyframeGraphTab.BOUNCE -> {
@@ -313,32 +317,23 @@ fun CurveGraphPanelBody(
                             val yVal = KeyframeGraphService.evaluateBounce(t, safeBounce)
                             val cx = padX + t * w
                             val cy = padY + (1f - yVal) * h
-                            if (i == 0) {
-                                curvePath.moveTo(cx, cy)
-                                haloPath.moveTo(cx, cy - 1.2.dp.toPx())
-                            } else {
-                                curvePath.lineTo(cx, cy)
-                                haloPath.lineTo(cx, cy - 1.2.dp.toPx())
-                            }
+                            if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
 
-                        drawPath(haloPath, color = GraphCurveHalo, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        drawPath(curvePath, color = GraphAccentOrange, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(
+                            curvePath,
+                            color = ValueGraphRed,
+                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
 
-                        // Small orange endpoint dots
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = origin)
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = endPt)
+                        drawCircle(ValueGraphRed, radius = 7.5.dp.toPx(), center = origin)
+                        drawCircle(ValueGraphRed, radius = 7.5.dp.toPx(), center = endPt)
 
-                        // Single yellow draggable valley handle
                         val handlePos = Offset(
                             padX + safeBounce.handleX * w,
                             padY + (1f - safeBounce.handleY) * h
                         )
-                        val r = if (activeHandle == 1) 12.dp.toPx() else 10.5.dp.toPx()
-                        if (activeHandle == 1) {
-                            drawCircle(GraphHandleYellow.copy(alpha = 0.28f), radius = 20.dp.toPx(), center = handlePos)
-                        }
-                        drawCircle(GraphHandleYellow, radius = r, center = handlePos)
+                        drawFourWayArrowHandle(center = handlePos, isActive = activeHandle == 1, color = ValueGraphRed)
                     }
 
                     KeyframeGraphTab.STEP -> {
@@ -349,97 +344,135 @@ fun CurveGraphPanelBody(
                             val yVal = KeyframeGraphService.evaluateStep(t, safeStep)
                             val cx = padX + t * w
                             val cy = padY + (1f - yVal) * h
-                            if (i == 0) {
-                                curvePath.moveTo(cx, cy)
-                                haloPath.moveTo(cx, cy - 1.2.dp.toPx())
-                            } else {
-                                curvePath.lineTo(cx, cy)
-                                haloPath.lineTo(cx, cy - 1.2.dp.toPx())
-                            }
+                            if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
 
-                        drawPath(haloPath, color = GraphCurveHalo, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        drawPath(curvePath, color = GraphAccentOrange, style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-                        // Small orange endpoint dots
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = origin)
-                        drawCircle(GraphAccentOrange, radius = 4.dp.toPx(), center = endPt)
-
-                        // Yellow bottom step-count handle + white ramp/strength handle connected by white line
                         val stepX = (1f / safeStep.stepCount.toFloat()).coerceIn(0.05f, 1f)
-                        val yellowPos = Offset(padX + stepX * w, padY + h)
-                        val whiteXNorm = (stepX + safeStep.rampSmoothness * (1f - stepX)).coerceIn(0f, 1f)
-                        val whitePos = Offset(
-                            padX + whiteXNorm * w,
+                        val h1Pos = Offset(padX + stepX * w, padY + h)
+                        val h2XNorm = (stepX + safeStep.rampSmoothness * (1f - stepX)).coerceIn(0f, 1f)
+                        val h2Pos = Offset(
+                            padX + h2XNorm * w,
                             padY + (1f - safeStep.strength.coerceIn(0.08f, 1f)) * h
                         )
 
                         drawLine(
-                            color = Color.White,
-                            start = yellowPos,
-                            end = whitePos,
-                            strokeWidth = 2.6.dp.toPx(),
+                            color = ValueGraphRed,
+                            start = h1Pos,
+                            end = h2Pos,
+                            strokeWidth = 3.dp.toPx(),
                             cap = StrokeCap.Round
                         )
 
-                        val ry = if (activeHandle == 1) 12.dp.toPx() else 10.5.dp.toPx()
-                        val rw = if (activeHandle == 2) 12.dp.toPx() else 10.5.dp.toPx()
-                        if (activeHandle == 1) {
-                            drawCircle(GraphHandleYellow.copy(alpha = 0.28f), radius = 20.dp.toPx(), center = yellowPos)
-                        }
-                        if (activeHandle == 2) {
-                            drawCircle(Color.White.copy(alpha = 0.28f), radius = 20.dp.toPx(), center = whitePos)
-                        }
-                        drawCircle(GraphHandleYellow, radius = ry, center = yellowPos)
-                        drawCircle(Color.White, radius = rw, center = whitePos)
+                        drawPath(
+                            curvePath,
+                            color = ValueGraphRed,
+                            style = Stroke(width = 3.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        drawCircle(ValueGraphRed, radius = 7.5.dp.toPx(), center = origin)
+                        drawCircle(ValueGraphRed, radius = 7.5.dp.toPx(), center = endPt)
+
+                        drawFourWayArrowHandle(center = h1Pos, isActive = activeHandle == 1, color = ValueGraphRed)
+                        drawFourWayArrowHandle(center = h2Pos, isActive = activeHandle == 2, color = ValueGraphRed)
                     }
                 }
             }
 
+            // Bold white "Value Graph" label positioned inside top-left of the grid box
+            Text(
+                text = "Value\nGraph",
+                color = ValueGraphWhite,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 19.sp,
+                lineHeight = 20.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 34.dp, top = 28.dp)
+            )
+
             if (state.segment == null) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(end = 30.dp, top = 26.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xAA191C22))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .background(Color(0xBB141820))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "Add 2+ keyframes to animate",
-                        color = Color(0xFFDDE1E8),
+                        text = "Add 2+ keyframes",
+                        color = ValueGraphWhite.copy(alpha = 0.85f),
                         fontFamily = InterFont,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp
+                        fontSize = 10.sp
                     )
                 }
             }
         }
 
-        // Right: Vertical 3-Tab Graph Style Rail matching the reference video
-        Column(
-            modifier = Modifier
-                .width(62.dp)
-                .fillMaxHeight()
-                .background(GraphRailBg)
-                .padding(horizontal = 6.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
+        // Bottom centered row of 3 rounded-square buttons matching reference image
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             KeyframeGraphTab.entries.forEach { tab ->
-                val isSelected = state.activeTab == tab
                 GraphStyleTabButton(
                     tab = tab,
-                    isSelected = isSelected,
-                    onClick = { onSelectTab(tab) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
+                    isSelected = state.activeTab == tab,
+                    onClick = { onSelectTab(tab) }
                 )
             }
         }
     }
+}
+
+/**
+ * Draws the reference red circular draggable handle surrounded by 4 diagonal red mini-arrows.
+ */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFourWayArrowHandle(
+    center: Offset,
+    isActive: Boolean,
+    color: Color
+) {
+    val circleR = if (isActive) 10.dp.toPx() else 8.8.dp.toPx()
+    val shaftStart = circleR - 1.dp.toPx()
+    val shaftEnd = if (isActive) 18.5.dp.toPx() else 16.5.dp.toPx()
+    val headLen = 4.2.dp.toPx()
+    val shaftStroke = 2.dp.toPx()
+
+    if (isActive) {
+        drawCircle(color.copy(alpha = 0.24f), radius = 23.dp.toPx(), center = center)
     }
+
+    // 4 diagonal mini-arrows: ↗ (-45°), ↘ (45°), ↙ (135°), ↖ (225°)
+    val angles = listOf(-45.0, 45.0, 135.0, 225.0)
+    angles.forEach { deg ->
+        val rad = Math.toRadians(deg)
+        val dx = kotlin.math.cos(rad).toFloat()
+        val dy = kotlin.math.sin(rad).toFloat()
+        val start = Offset(center.x + dx * shaftStart, center.y + dy * shaftStart)
+        val tip = Offset(center.x + dx * shaftEnd, center.y + dy * shaftEnd)
+        drawLine(color, start, tip, strokeWidth = shaftStroke, cap = StrokeCap.Round)
+
+        val leftRad = Math.toRadians(deg + 145.0)
+        val rightRad = Math.toRadians(deg - 145.0)
+        val wingL = Offset(
+            tip.x + kotlin.math.cos(leftRad).toFloat() * headLen,
+            tip.y + kotlin.math.sin(leftRad).toFloat() * headLen
+        )
+        val wingR = Offset(
+            tip.x + kotlin.math.cos(rightRad).toFloat() * headLen,
+            tip.y + kotlin.math.sin(rightRad).toFloat() * headLen
+        )
+        drawLine(color, tip, wingL, strokeWidth = shaftStroke, cap = StrokeCap.Round)
+        drawLine(color, tip, wingR, strokeWidth = shaftStroke, cap = StrokeCap.Round)
+    }
+
+    // Solid center circle
+    drawCircle(Color(0x66000000), radius = circleR + 1.2.dp.toPx(), center = center)
+    drawCircle(color, radius = circleR, center = center)
 }
 
 @Composable
@@ -449,18 +482,17 @@ private fun GraphStyleTabButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (isSelected) GraphActiveTabBg else Color.Transparent
-    val borderMod = if (isSelected) {
-        Modifier.border(1.dp, GraphAccentOrange.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-    } else {
-        Modifier
-    }
+    val accentColor = if (isSelected) ValueGraphRed else ValueGraphWhite
+    val borderWidth = if (isSelected) 2.2.dp else 1.8.dp
 
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
+            .width(54.dp)
+            .heightIn(min = 46.dp, max = 46.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(bgColor)
-            .then(borderMod)
+            .background(Color(0xFF181C24))
+            .border(borderWidth, accentColor, RoundedCornerShape(12.dp))
             .semantics {
                 contentDescription = "${tab.label} graph style"
                 selected = isSelected
@@ -469,95 +501,84 @@ private fun GraphStyleTabButton(
             .testTag("keyframe_graph_tab_${tab.name.lowercase()}"),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(38.dp)) {
+        Canvas(modifier = Modifier.size(30.dp)) {
             val w = size.width
             val h = size.height
-            val pad = 4.dp.toPx()
+            val pad = 3.dp.toPx()
             val gw = w - pad * 2f
             val gh = h - pad * 2f
-            val strokeColor = if (isSelected) GraphAccentOrange else GraphInactiveIcon
-            val detailColor = if (isSelected) Color.White else GraphInactiveIcon
 
             when (tab) {
                 KeyframeGraphTab.BEZIER -> {
-                    // Subtle S-curve with two tangent handle dots
+                    // S-curve with tangent stubs & filled endpoint circles
                     val path = Path().apply {
-                        moveTo(pad, pad + gh)
+                        moveTo(pad + gw * 0.08f, pad + gh * 0.86f)
                         cubicTo(
-                            pad + gw * 0.55f, pad + gh,
-                            pad + gw * 0.45f, pad,
-                            pad + gw, pad
+                            pad + gw * 0.48f, pad + gh * 0.84f,
+                            pad + gw * 0.52f, pad + gh * 0.16f,
+                            pad + gw * 0.92f, pad + gh * 0.14f
                         )
                     }
                     drawLine(
-                        color = detailColor.copy(alpha = if (isSelected) 0.9f else 0.7f),
-                        start = Offset(pad, pad + gh),
-                        end = Offset(pad + gw * 0.48f, pad + gh),
-                        strokeWidth = 1.6.dp.toPx(),
+                        color = accentColor,
+                        start = Offset(pad + gw * 0.08f, pad + gh * 0.86f),
+                        end = Offset(pad + gw * 0.36f, pad + gh * 0.86f),
+                        strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = detailColor.copy(alpha = if (isSelected) 0.9f else 0.7f),
-                        start = Offset(pad + gw, pad),
-                        end = Offset(pad + gw * 0.52f, pad),
-                        strokeWidth = 1.6.dp.toPx(),
+                        color = accentColor,
+                        start = Offset(pad + gw * 0.92f, pad + gh * 0.14f),
+                        end = Offset(pad + gw * 0.64f, pad + gh * 0.14f),
+                        strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawPath(
                         path = path,
-                        color = strokeColor,
+                        color = accentColor,
                         style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
                     )
-                    drawCircle(detailColor, radius = 2.5.dp.toPx(), center = Offset(pad + gw * 0.48f, pad + gh))
-                    drawCircle(detailColor, radius = 2.5.dp.toPx(), center = Offset(pad + gw * 0.52f, pad))
+                    drawCircle(accentColor, radius = 3.dp.toPx(), center = Offset(pad + gw * 0.10f, pad + gh * 0.86f))
+                    drawCircle(accentColor, radius = 3.dp.toPx(), center = Offset(pad + gw * 0.90f, pad + gh * 0.14f))
                 }
 
                 KeyframeGraphTab.BOUNCE -> {
-                    // Damped oscillating wave icon
-                    val sampleBounce = BounceCurveData(handleX = 0.24f, handleY = 0.22f)
-                    val path = Path()
-                    val steps = 48
-                    for (i in 0..steps) {
-                        val t = i.toFloat() / steps.toFloat()
-                        val y = KeyframeGraphService.evaluateBounce(t, sampleBounce)
-                        val px = pad + t * gw
-                        val py = pad + (1f - y) * gh
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    // Ascending zigzag wave icon matching reference middle button
+                    val zigPath = Path().apply {
+                        moveTo(pad + gw * 0.04f, pad + gh * 0.84f)
+                        lineTo(pad + gw * 0.18f, pad + gh * 0.42f)
+                        lineTo(pad + gw * 0.32f, pad + gh * 0.74f)
+                        lineTo(pad + gw * 0.48f, pad + gh * 0.34f)
+                        lineTo(pad + gw * 0.62f, pad + gh * 0.64f)
+                        lineTo(pad + gw * 0.78f, pad + gh * 0.24f)
+                        lineTo(pad + gw * 0.92f, pad + gh * 0.50f)
+                        lineTo(pad + gw * 0.98f, pad + gh * 0.18f)
                     }
                     drawPath(
-                        path = path,
-                        color = strokeColor,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        path = zigPath,
+                        color = accentColor,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
 
                 KeyframeGraphTab.STEP -> {
-                    // Staircase icon with dot on the step riser
+                    // Crisp staircase icon matching reference right button
                     val stepPath = Path().apply {
-                        moveTo(pad, pad + gh)
-                        lineTo(pad + gw * 0.33f, pad + gh)
-                        lineTo(pad + gw * 0.33f, pad + gh * 0.58f)
-                        lineTo(pad + gw * 0.66f, pad + gh * 0.58f)
-                        lineTo(pad + gw * 0.66f, pad + gh * 0.20f)
-                        lineTo(pad + gw, pad + gh * 0.20f)
+                        moveTo(pad + gw * 0.04f, pad + gh * 0.82f)
+                        lineTo(pad + gw * 0.34f, pad + gh * 0.82f)
+                        lineTo(pad + gw * 0.34f, pad + gh * 0.50f)
+                        lineTo(pad + gw * 0.66f, pad + gh * 0.50f)
+                        lineTo(pad + gw * 0.66f, pad + gh * 0.18f)
+                        lineTo(pad + gw * 0.96f, pad + gh * 0.18f)
                     }
                     drawPath(
                         path = stepPath,
-                        color = strokeColor,
+                        color = accentColor,
                         style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                    drawCircle(
-                        color = detailColor,
-                        radius = 2.4.dp.toPx(),
-                        center = Offset(pad + gw * 0.33f, pad + gh)
-                    )
-                    drawCircle(
-                        color = detailColor,
-                        radius = 2.2.dp.toPx(),
-                        center = Offset(pad + gw * 0.33f, pad + gh * 0.24f)
                     )
                 }
             }
         }
     }
 }
+

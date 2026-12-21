@@ -67,7 +67,6 @@ fun TextPanelBody(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val fonts = listOf("Bebas Neue", "Permanent Marker", "Inter", "JetBrains Mono")
-    val colors = listOf(0xFFFFFFFF, 0xFF000000, 0xFFE51E2A, 0xFFFFD54F, 0xFF22C55E, 0xFF38BDF8, 0xFFE879F9)
 
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
@@ -151,22 +150,12 @@ fun TextPanelBody(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                colors.forEach { c ->
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .border(
-                                width = if (style.colorArgb == c) 2.5.dp else 1.dp,
-                                color = if (style.colorArgb == c) S5Red else Color.Gray,
-                                shape = CircleShape
-                            )
-                            .clickable { onUpdate(style.copy(colorArgb = c)) }
-                    )
-                }
-            }
+            UnifiedColorButton(
+                label = "Color",
+                colorArgb = style.colorArgb,
+                onColorChange = { onUpdate(style.copy(colorArgb = it)) },
+                testTag = "text_color_button"
+            )
             CompactLabeledSlider("Size", style.fontSizeSp, 14f..96f, "${style.fontSizeSp.roundToInt()}", Modifier.fillMaxWidth()) {
                 onUpdate(style.copy(fontSizeSp = it))
             }

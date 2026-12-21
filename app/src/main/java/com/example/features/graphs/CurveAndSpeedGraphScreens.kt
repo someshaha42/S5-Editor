@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -76,6 +77,7 @@ import com.example.core.model.SpeedGraphEditorState
 import com.example.core.model.SpeedGraphPreset
 import com.example.core.service.BezierCurveService
 import com.example.core.service.SpeedGraphCalculationService
+import com.example.features.panels.tools.drawFourWayArrowHandle
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
@@ -85,12 +87,11 @@ import kotlinx.coroutines.delay
 import kotlin.math.hypot
 
 /**
- * Cubic Bezier Curve Graph Editor matching Screenshot_20261219_184910.jpg:
- * - Fixed green endpoints at (0,0) and (1,1)
- * - Two independent draggable white control handles with red 360° directional arrows
- * - Dashed red guide lines
- * - Presets dropdown: Custom Curve, Linear, Ease In, Ease Out, Ease In Out
- * - Mathematically controls actual keyframe interpolation via X(u)=t solver!
+ * Full-screen/overlay Value Graph Editor unified with the bottom panel style:
+ * - Dark card, crisp white rounded outer border, uniform subtle grid
+ * - Bold white "Value Graph" label inside top-left
+ * - Bold red curve (#FF2A1A), solid red endpoints, solid red tangent arms
+ * - Draggable red circular handles with 4 diagonal red mini-arrows
  */
 @Composable
 fun CurveGraphEditorOverlay(
@@ -103,6 +104,12 @@ fun CurveGraphEditorOverlay(
 ) {
     BackHandler(onBack = onDismiss)
     val palette = LocalS5Palette.current
+    val graphOuterBg = Color(0xFF141820)
+    val graphCardBg = Color(0xFF1A1E26)
+    val graphGridLine = Color(0x16FFFFFF)
+    val graphRed = Color(0xFFFF2A1A)
+    val graphWhite = Color(0xFFF3F5F8)
+
     var showPresets by remember { mutableStateOf(false) }
     var activeHandle by remember { mutableStateOf(0) } // 1 or 2
 
@@ -120,8 +127,8 @@ fun CurveGraphEditorOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(palette.cardSurface)
-                .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+                .background(graphOuterBg)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
                 .clickable(enabled = false) {}
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -132,8 +139,8 @@ fun CurveGraphEditorOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Curve Graph",
-                    color = palette.textPrimary,
+                    text = "Value Graph",
+                    color = graphWhite,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp
@@ -141,28 +148,26 @@ fun CurveGraphEditorOverlay(
                 Text(
                     text = "P1(${"%.2f".format(state.draftCurve.controlPoint1.x)}, ${"%.2f".format(state.draftCurve.controlPoint1.y)})  " +
                         "P2(${"%.2f".format(state.draftCurve.controlPoint2.x)}, ${"%.2f".format(state.draftCurve.controlPoint2.y)})",
-                    color = palette.textMuted,
+                    color = Color(0xFFB4BCC8),
                     fontFamily = JetBrainsMonoFont,
                     fontSize = 11.sp
                 )
             }
 
-            // Interactive Cubic Bezier Canvas
+            // Interactive Value Graph Canvas
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(240.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.canvasBackdrop)
-                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                    .height(248.dp)
                     .pointerInput(state.draftCurve) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                val pad = 28f
-                                val w = (size.width - pad * 2).coerceAtLeast(1f)
-                                val h = (size.height - pad * 2).coerceAtLeast(1f)
-                                val p1 = Offset(pad + state.draftCurve.controlPoint1.x * w, pad + (1f - state.draftCurve.controlPoint1.y) * h)
-                                val p2 = Offset(pad + state.draftCurve.controlPoint2.x * w, pad + (1f - state.draftCurve.controlPoint2.y) * h)
+                                val padX = 22.dp.toPx()
+                                val padY = 20.dp.toPx()
+                                val w = (size.width - padX * 2).coerceAtLeast(1f)
+                                val h = (size.height - padY * 2).coerceAtLeast(1f)
+                                val p1 = Offset(padX + state.draftCurve.controlPoint1.x * w, padY + (1f - state.draftCurve.controlPoint1.y) * h)
+                                val p2 = Offset(padX + state.draftCurve.controlPoint2.x * w, padY + (1f - state.draftCurve.controlPoint2.y) * h)
                                 val d1 = hypot(offset.x - p1.x, offset.y - p1.y)
                                 val d2 = hypot(offset.x - p2.x, offset.y - p2.y)
                                 activeHandle = if (d1 <= d2) 1 else 2
@@ -171,11 +176,12 @@ fun CurveGraphEditorOverlay(
                             onDragCancel = { activeHandle = 0 }
                         ) { change, _ ->
                             change.consume()
-                            val pad = 28f
-                            val w = (size.width - pad * 2).coerceAtLeast(1f)
-                            val h = (size.height - pad * 2).coerceAtLeast(1f)
-                            val nx = ((change.position.x - pad) / w).coerceIn(0f, 1f)
-                            val ny = (1f - (change.position.y - pad) / h).coerceIn(0f, 1f)
+                            val padX = 22.dp.toPx()
+                            val padY = 20.dp.toPx()
+                            val w = (size.width - padX * 2).coerceAtLeast(1f)
+                            val h = (size.height - padY * 2).coerceAtLeast(1f)
+                            val nx = ((change.position.x - padX) / w).coerceIn(0f, 1f)
+                            val ny = (1f - (change.position.y - padY) / h).coerceIn(0f, 1f)
                             val updatedPt = BezierControlPoint(nx, ny)
                             if (activeHandle == 1) {
                                 onUpdateHandles(updatedPt, state.draftCurve.controlPoint2)
@@ -186,69 +192,91 @@ fun CurveGraphEditorOverlay(
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val pad = 28f
-                    val w = size.width - pad * 2
-                    val h = size.height - pad * 2
+                    val padX = 22.dp.toPx()
+                    val padY = 20.dp.toPx()
+                    val w = size.width - padX * 2
+                    val h = size.height - padY * 2
+                    val cornerPx = 14.dp.toPx()
 
-                    // 3x3 Grid
-                    for (i in 0..3) {
-                        val x = pad + (w / 3f) * i
-                        val y = pad + (h / 3f) * i
-                        drawLine(palette.divider, Offset(x, pad), Offset(x, pad + h), 1.5f)
-                        drawLine(palette.divider, Offset(pad, y), Offset(pad + w, y), 1.5f)
+                    drawRoundRect(
+                        color = graphCardBg,
+                        topLeft = Offset(padX, padY),
+                        size = androidx.compose.ui.geometry.Size(w, h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+                    )
+
+                    val clipRectPath = Path().apply {
+                        addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                left = padX,
+                                top = padY,
+                                right = padX + w,
+                                bottom = padY + h,
+                                radiusX = cornerPx,
+                                radiusY = cornerPx
+                            )
+                        )
+                    }
+                    clipPath(clipRectPath) {
+                        for (i in 1 until 12) {
+                            val x = padX + (w / 12f) * i
+                            drawLine(graphGridLine, Offset(x, padY), Offset(x, padY + h), 0.9.dp.toPx())
+                        }
+                        for (j in 1 until 7) {
+                            val y = padY + (h / 7f) * j
+                            drawLine(graphGridLine, Offset(padX, y), Offset(padX + w, y), 0.9.dp.toPx())
+                        }
                     }
 
-                    val p0 = Offset(pad, pad + h)
-                    val p3 = Offset(pad + w, pad)
-                    val p1 = Offset(pad + state.draftCurve.controlPoint1.x * w, pad + (1f - state.draftCurve.controlPoint1.y) * h)
-                    val p2 = Offset(pad + state.draftCurve.controlPoint2.x * w, pad + (1f - state.draftCurve.controlPoint2.y) * h)
+                    drawRoundRect(
+                        color = graphWhite,
+                        topLeft = Offset(padX, padY),
+                        size = androidx.compose.ui.geometry.Size(w, h),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
 
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                    // Dashed red guide frame matching Screenshot_20261219_184910.jpg
-                    drawLine(S5Red.copy(alpha = 0.65f), p0, Offset(p0.x, p3.y), 2f, pathEffect = dash)
-                    drawLine(S5Red.copy(alpha = 0.65f), Offset(p0.x, p3.y), p2, 2f, pathEffect = dash)
-                    drawLine(S5Red.copy(alpha = 0.65f), p1, Offset(p3.x, p0.y), 2f, pathEffect = dash)
-                    drawLine(S5Red.copy(alpha = 0.65f), Offset(p3.x, p0.y), p3, 2f, pathEffect = dash)
+                    val p0 = Offset(padX, padY + h)
+                    val p3 = Offset(padX + w, padY)
+                    val p1 = Offset(padX + state.draftCurve.controlPoint1.x * w, padY + (1f - state.draftCurve.controlPoint1.y) * h)
+                    val p2 = Offset(padX + state.draftCurve.controlPoint2.x * w, padY + (1f - state.draftCurve.controlPoint2.y) * h)
 
-                    // Solid white tangent arms
-                    drawLine(Color.White, p0, p1, 3f)
-                    drawLine(Color.White, p3, p2, 3f)
+                    // Solid red tangent arms
+                    drawLine(graphRed, p0, p1, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(graphRed, p3, p2, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
 
-                    // Green cubic Bezier curve sampled via real X(u)=t evaluation
+                    // Bold red cubic Bezier curve
                     val curvePath = Path()
-                    val steps = 64
+                    val steps = 72
                     for (i in 0..steps) {
                         val t = i.toFloat() / steps.toFloat()
                         val eval = BezierCurveService.evaluate(t, state.draftCurve)
-                        val cx = pad + t * w
-                        val cy = pad + (1f - eval.progress) * h
+                        val cx = padX + t * w
+                        val cy = padY + (1f - eval.progress) * h
                         if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                     }
-                    drawPath(curvePath, color = S5Green, style = Stroke(width = 5f, cap = StrokeCap.Round))
+                    drawPath(curvePath, color = graphRed, style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round))
 
-                    // Fixed Green endpoints
-                    drawCircle(S5Green, radius = 9f, center = p0)
-                    drawCircle(S5Green, radius = 9f, center = p3)
+                    // Solid red endpoints
+                    drawCircle(graphRed, radius = 8.dp.toPx(), center = p0)
+                    drawCircle(graphRed, radius = 8.dp.toPx(), center = p3)
 
-                    // 360-degree directional indicator ticks around handles
-                    listOf(p1, p2).forEach { center ->
-                        val tickR = 26f
-                        for (a in 0 until 8) {
-                            val rad = Math.toRadians(a * 45.0)
-                            val start = Offset(
-                                center.x + (15f * kotlin.math.cos(rad)).toFloat(),
-                                center.y + (15f * kotlin.math.sin(rad)).toFloat()
-                            )
-                            val end = Offset(
-                                center.x + (tickR * kotlin.math.cos(rad)).toFloat(),
-                                center.y + (tickR * kotlin.math.sin(rad)).toFloat()
-                            )
-                            drawLine(S5Red, start, end, 2.5f, cap = StrokeCap.Round)
-                        }
-                        drawCircle(Color.White, radius = 12f, center = center)
-                        drawCircle(S5Green, radius = 12f, center = center, style = Stroke(2f))
-                    }
+                    // 4-way red arrow handles
+                    drawFourWayArrowHandle(p1, activeHandle == 1, graphRed)
+                    drawFourWayArrowHandle(p2, activeHandle == 2, graphRed)
                 }
+
+                Text(
+                    text = "Value\nGraph",
+                    color = graphWhite,
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp,
+                    lineHeight = 21.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 36.dp, top = 32.dp)
+                )
             }
 
             // Bottom row: [Reset]  [Preset Dropdown]  [Confirm ✓]
@@ -261,37 +289,38 @@ fun CurveGraphEditorOverlay(
                     onClick = onReset,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.cardElevated)
+                        .background(graphCardBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
                 ) {
-                    Icon(Icons.Rounded.Refresh, stringResource(R.string.action_reset), tint = palette.textPrimary)
+                    Icon(Icons.Rounded.Refresh, stringResource(R.string.action_reset), tint = graphWhite)
                 }
 
                 Box {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(palette.cardElevated)
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(10.dp))
+                            .background(graphCardBg)
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                             .clickable { showPresets = true }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(state.draftPreset.label, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
-                        Icon(Icons.Rounded.ArrowDropDown, null, tint = palette.textPrimary)
+                        Text(state.draftPreset.label, color = graphWhite, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.ArrowDropDown, null, tint = graphWhite)
                     }
                     DropdownMenu(
                         expanded = showPresets,
                         onDismissRequest = { showPresets = false },
-                        modifier = Modifier.background(palette.cardElevated)
+                        modifier = Modifier.background(graphCardBg)
                     ) {
                         CurvePreset.entries.forEach { preset ->
                             DropdownMenuItem(
                                 text = {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (preset == state.draftPreset) {
-                                            Icon(Icons.Rounded.Check, null, tint = S5Green)
+                                            Icon(Icons.Rounded.Check, null, tint = graphRed)
                                         }
-                                        Text(preset.label, color = palette.textPrimary)
+                                        Text(preset.label, color = graphWhite)
                                     }
                                 },
                                 onClick = {
@@ -307,10 +336,10 @@ fun CurveGraphEditorOverlay(
                     onClick = onConfirm,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.textPrimary)
+                        .background(graphRed)
                         .testTag("curve_confirm_button")
                 ) {
-                    Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = palette.onPrimaryAction)
+                    Icon(Icons.Rounded.Check, stringResource(R.string.action_apply), tint = Color.White)
                 }
             }
         }

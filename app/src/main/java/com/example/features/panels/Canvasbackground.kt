@@ -1,6 +1,5 @@
 package com.example.features.panels
 
-import android.graphics.Color as AndroidColor
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,41 +14,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -63,34 +45,12 @@ import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.EditorLayer
 import com.example.core.model.LayerType
+import com.example.features.panels.tools.UnifiedColorButton
 import com.example.ui.theme.InterFont
-import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
-import com.example.ui.theme.S5Red
 import kotlin.math.ceil
 
 val CanvasBackgroundBlurSteps: List<Dp> = listOf(6.dp, 12.dp, 20.dp, 30.dp, 44.dp)
-
-private val CanvasPresetColors: List<Long> = listOf(
-    0xFFFFFFFF, // White
-    0xFFD1D5DB, // Light Grey
-    0xFF9CA3AF, // Silver Grey
-    0xFF6B7280, // Slate Grey
-    0xFF000000, // Black
-    0xFFF8BBD0, // Soft Pink
-    0xFFF48FB1, // Rose
-    0xFFF26D6D, // Coral Red
-    0xFFE53935, // Red
-    0xFFB71C1C, // Deep Red
-    0xFFFDE68A, // Cream Yellow
-    0xFFFBBF24, // Amber
-    0xFFF97316, // Orange
-    0xFF10B981, // Green
-    0xFF06B6D4, // Cyan
-    0xFF2563EB, // Blue
-    0xFF4F46E5, // Indigo
-    0xFF9333EA  // Purple
-)
 
 /**
  * Shared crisp Black + Dark Grey/Charcoal checkerboard background used by the
@@ -235,7 +195,7 @@ fun CanvasBackgroundPanelBody(
     emptyTargetHint: String? = null
 ) {
     val palette = LocalS5Palette.current
-    var showColorWheelDialog by remember { mutableStateOf(false) }
+    @Suppress("UNUSED_VARIABLE") val unusedEyedropper = isEyedropperActive to onToggleEyedropper
 
     if (emptyTargetHint != null) {
         Box(
@@ -417,239 +377,19 @@ fun CanvasBackgroundPanelBody(
                 letterSpacing = 0.8.sp
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Eyedropper / Pen Drop button (toggles floating draggable color-picker circle on live Canvas)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isEyedropperActive) palette.cardSurface else palette.cardElevated)
-                        .border(
-                            width = if (isEyedropperActive) 2.5.dp else 1.dp,
-                            color = if (isEyedropperActive) palette.selectionBorder else palette.borderSubtle,
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .clickable(onClick = onToggleEyedropper)
-                        .testTag("canvas_bg_eyedropper"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Colorize,
-                        contentDescription = "Pick color directly from canvas",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                // Rainbow Custom Color Picker square
-                val rainbowBrush = remember {
-                    Brush.sweepGradient(
-                        listOf(
-                            Color.Red,
-                            Color.Yellow,
-                            Color.Green,
-                            Color.Cyan,
-                            Color.Blue,
-                            Color.Magenta,
-                            Color.Red
+            UnifiedColorButton(
+                label = "Color",
+                colorArgb = background.colorArgb,
+                onColorChange = { chosenArgb ->
+                    onUpdate(
+                        background.copy(
+                            mode = CanvasBackgroundMode.SOLID_COLOR,
+                            colorArgb = chosenArgb
                         )
                     )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(rainbowBrush)
-                        .border(1.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
-                        .clickable { showColorWheelDialog = true }
-                        .testTag("canvas_bg_custom_picker")
-                )
-
-                Spacer(Modifier.width(10.dp))
-
-                // Touching swatch strip starting with the default Dark Checkerboard swatch
-                Row(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .border(1.dp, palette.borderSubtle.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                ) {
-                    val isCheckerSwatchSelected = background.mode == CanvasBackgroundMode.CHECKERBOARD
-                    Box(
-                        modifier = Modifier
-                            .width(40.dp)
-                            .fillMaxHeight()
-                            .clickable {
-                                onUpdate(background.copy(mode = CanvasBackgroundMode.CHECKERBOARD))
-                            }
-                            .testTag("canvas_bg_swatch_checker")
-                    ) {
-                        DarkCheckerboardBackground(
-                            darkColor = palette.canvasCheckerDark,
-                            lightColor = palette.canvasCheckerLight,
-                            tileSizeDp = 6.dp,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (isCheckerSwatchSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .border(2.5.dp, palette.selectionBorder)
-                            )
-                        }
-                    }
-
-                    CanvasPresetColors.forEachIndexed { index, colorArgb ->
-                        val isSelected = background.mode == CanvasBackgroundMode.SOLID_COLOR &&
-                            background.colorArgb == colorArgb
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .fillMaxHeight()
-                                .background(Color(colorArgb))
-                                .then(
-                                    if (isSelected) Modifier.border(2.5.dp, palette.selectionBorder)
-                                    else Modifier
-                                )
-                                .clickable {
-                                    onUpdate(
-                                        background.copy(
-                                            mode = CanvasBackgroundMode.SOLID_COLOR,
-                                            colorArgb = colorArgb
-                                        )
-                                    )
-                                }
-                                .testTag("canvas_bg_swatch_$index")
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showColorWheelDialog) {
-        CustomColorPickerDialog(
-            initialColor = Color(background.colorArgb),
-            onDismiss = { showColorWheelDialog = false },
-            onSelectColor = { chosen ->
-                showColorWheelDialog = false
-                onUpdate(
-                    background.copy(
-                        mode = CanvasBackgroundMode.SOLID_COLOR,
-                        colorArgb = chosen.toArgb().toLong() and 0xFFFFFFFFL
-                    )
-                )
-            }
-        )
-    }
-}
-
-@Composable
-private fun CustomColorPickerDialog(
-    initialColor: Color,
-    onDismiss: () -> Unit,
-    onSelectColor: (Color) -> Unit
-) {
-    val palette = LocalS5Palette.current
-    val initialHsv = remember(initialColor) {
-        FloatArray(3).also { AndroidColor.colorToHSV(initialColor.toArgb(), it) }
-    }
-    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
-    var sat by remember { mutableFloatStateOf(initialHsv[1]) }
-    var value by remember { mutableFloatStateOf(initialHsv[2]) }
-    val previewColor = Color(AndroidColor.HSVToColor(floatArrayOf(hue, sat, value)))
-    val hexText = "#%06X".format(previewColor.toArgb() and 0xFFFFFF)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.cardElevated,
-        title = {
-            Text(
-                text = "Custom Color",
-                color = palette.textPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.Bold
+                },
+                testTag = "canvas_bg_color_button"
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(previewColor)
-                            .border(1.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
-                    )
-                    Text(
-                        text = hexText,
-                        color = palette.textPrimary,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                }
-
-                Column {
-                    Text("Hue", color = palette.textSecondary, fontSize = 12.sp)
-                    Slider(
-                        value = hue,
-                        onValueChange = { hue = it },
-                        valueRange = 0f..360f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.textPrimary,
-                            activeTrackColor = previewColor,
-                            inactiveTrackColor = palette.borderSubtle
-                        )
-                    )
-                }
-                Column {
-                    Text("Saturation", color = palette.textSecondary, fontSize = 12.sp)
-                    Slider(
-                        value = sat,
-                        onValueChange = { sat = it },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.textPrimary,
-                            activeTrackColor = palette.textPrimary,
-                            inactiveTrackColor = palette.borderSubtle
-                        )
-                    )
-                }
-                Column {
-                    Text("Brightness", color = palette.textSecondary, fontSize = 12.sp)
-                    Slider(
-                        value = value,
-                        onValueChange = { value = it },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.textPrimary,
-                            activeTrackColor = palette.textPrimary,
-                            inactiveTrackColor = palette.borderSubtle
-                        )
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = palette.textSecondary)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSelectColor(previewColor) }) {
-                Text("Apply", color = S5Red, fontWeight = FontWeight.Bold)
-            }
         }
-    )
+    }
 }

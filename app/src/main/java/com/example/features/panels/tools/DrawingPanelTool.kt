@@ -329,9 +329,11 @@ fun DrawingPanelBody(
                                             onValueChange = { onUpdateState(drawingState.copy(brushSize = it)) },
                                             testTag = "drawing_brush_size"
                                         )
-                                        DrawingHsvColorPicker(
+                                        UnifiedColorButton(
+                                            label = "Color",
                                             colorArgb = drawingState.brushColorArgb,
-                                            onColorChange = { onUpdateState(drawingState.copy(brushColorArgb = it)) }
+                                            onColorChange = { onUpdateState(drawingState.copy(brushColorArgb = it)) },
+                                            testTag = "drawing_brush_color_button"
                                         )
                                     }
 
@@ -404,9 +406,11 @@ fun DrawingPanelBody(
                                                 }
                                             }
                                         }
-                                        DrawingHsvColorPicker(
+                                        UnifiedColorButton(
+                                            label = "Color",
                                             colorArgb = drawingState.brushColorArgb,
-                                            onColorChange = { onUpdateState(drawingState.copy(brushColorArgb = it)) }
+                                            onColorChange = { onUpdateState(drawingState.copy(brushColorArgb = it)) },
+                                            testTag = "drawing_fill_color_button"
                                         )
                                     }
 

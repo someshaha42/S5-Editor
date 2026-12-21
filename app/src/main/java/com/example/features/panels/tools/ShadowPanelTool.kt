@@ -99,7 +99,6 @@ fun ShadowPanelBody(
 ) {
     val palette = LocalS5Palette.current
     var activeKeypad by remember(activeTab) { mutableStateOf<ShadowKeypadField?>(null) }
-    var showColorPicker by remember(activeTab) { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -180,24 +179,18 @@ fun ShadowPanelBody(
                         when (activeTab) {
                             ShadowToolTab.STROKE -> StrokeTabContent(
                                 stroke = effects.stroke,
-                                showColorPicker = showColorPicker,
-                                onToggleColorPicker = { showColorPicker = !showColorPicker },
                                 onReset = onResetActiveEffect,
                                 onUpdate = { onUpdateEffects(effects.copy(stroke = it)) },
                                 onOpenKeypad = { activeKeypad = it }
                             )
                             ShadowToolTab.BORDER -> BorderTabContent(
                                 border = effects.border,
-                                showColorPicker = showColorPicker,
-                                onToggleColorPicker = { showColorPicker = !showColorPicker },
                                 onReset = onResetActiveEffect,
                                 onUpdate = { onUpdateEffects(effects.copy(border = it)) },
                                 onOpenKeypad = { activeKeypad = it }
                             )
                             ShadowToolTab.SHADOW -> ShadowTabContent(
                                 shadow = effects.shadow,
-                                showColorPicker = showColorPicker,
-                                onToggleColorPicker = { showColorPicker = !showColorPicker },
                                 onReset = onResetActiveEffect,
                                 onUpdate = { onUpdateEffects(effects.copy(shadow = it)) },
                                 onOpenKeypad = { activeKeypad = it }
@@ -228,15 +221,13 @@ fun ShadowPanelBody(
 @Composable
 private fun StrokeTabContent(
     stroke: StrokeEffectData,
-    showColorPicker: Boolean,
-    onToggleColorPicker: () -> Unit,
     onReset: () -> Unit,
     onUpdate: (StrokeEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
     EffectHeaderRow("Stroke", stroke.enabled, { onUpdate(stroke.copy(enabled = it)) }, onReset)
     PlacementSegmentedBar(stroke.placement) { onUpdate(stroke.copy(placement = it, enabled = true)) }
-    EffectColorRow(stroke.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(stroke.copy(colorArgb = it, enabled = true)) }
+    EffectColorRow(stroke.colorArgb) { onUpdate(stroke.copy(colorArgb = it, enabled = true)) }
     RulerScrubberRow("Size", stroke.size, 0f, 150f, "%.1f".format(stroke.size), 0.45f, { onUpdate(stroke.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.STROKE_SIZE) }, "shadow_stroke_size")
     StrokeCornerStyleRow(stroke.cornerStyle) { onUpdate(stroke.copy(cornerStyle = it, enabled = true)) }
 }
@@ -244,30 +235,26 @@ private fun StrokeTabContent(
 @Composable
 private fun BorderTabContent(
     border: BorderEffectData,
-    showColorPicker: Boolean,
-    onToggleColorPicker: () -> Unit,
     onReset: () -> Unit,
     onUpdate: (BorderEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
     EffectHeaderRow("Border", border.enabled, { onUpdate(border.copy(enabled = it)) }, onReset)
     PlacementSegmentedBar(border.placement) { onUpdate(border.copy(placement = it, enabled = true)) }
-    EffectColorRow(border.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(border.copy(colorArgb = it, enabled = true)) }
+    EffectColorRow(border.colorArgb) { onUpdate(border.copy(colorArgb = it, enabled = true)) }
     RulerScrubberRow("Size", border.size, 0f, 150f, border.size.roundToInt().toString(), 0.45f, { onUpdate(border.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.BORDER_SIZE) }, "shadow_border_size")
 }
 
 @Composable
 private fun ShadowTabContent(
     shadow: ShadowEffectData,
-    showColorPicker: Boolean,
-    onToggleColorPicker: () -> Unit,
     onReset: () -> Unit,
     onUpdate: (ShadowEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
     EffectHeaderRow("Shadow", shadow.enabled, { onUpdate(shadow.copy(enabled = it)) }, onReset)
     PlacementSegmentedBar(shadow.placement) { onUpdate(shadow.copy(placement = it, enabled = true)) }
-    EffectColorRow(shadow.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(shadow.copy(colorArgb = it, enabled = true)) }
+    EffectColorRow(shadow.colorArgb) { onUpdate(shadow.copy(colorArgb = it, enabled = true)) }
     RulerScrubberRow("Size", shadow.size, 0f, 350f, shadow.size.roundToInt().toString(), 0.8f, { onUpdate(shadow.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_SIZE) }, "shadow_blur_size")
     RulerScrubberRow("Alpha", shadow.alpha * 100f, 0f, 100f, "${(shadow.alpha * 100f).roundToInt()}%", 0.45f, { onUpdate(shadow.copy(alpha = (it / 100f).coerceIn(0f, 1f), enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_ALPHA) }, "shadow_alpha")
     RulerScrubberRow("Pos X", shadow.offsetX, -800f, 800f, shadow.offsetX.roundToInt().toString(), 1.6f, { onUpdate(shadow.copy(offsetX = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_POS_X) }, "shadow_pos_x")
