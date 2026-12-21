@@ -340,3 +340,34 @@ object KeyframeSelectionService {
     fun navigateNext(track: KeyframeTrack?, timestampUs: Long): KeyframeData? =
         TimelineTrackingService.findNextKeyframe(track, timestampUs)
 }
+
+/**
+ * Absolute-timestamp playback clock anchored to display VSYNC frame timestamps.
+ * Prevents cumulative delta/floating-point drift across 24/30/60/90/120 Hz refresh rates
+ * and stalled frames.
+ */
+object PlaybackClockService {
+    fun computeAbsoluteTimeUs(
+        startTimelineUs: Long,
+        startFrameNanos: Long,
+        currentFrameNanos: Long,
+        durationUs: Long
+    ): Long {
+        val safeDuration = durationUs.coerceAtLeast(0L)
+        val safeStart = startTimelineUs.coerceIn(0L, safeDuration)
+        val elapsedNanos = (currentFrameNanos - startFrameNanos).coerceAtLeast(0L)
+        val elapsedUs = elapsedNanos / 1_000L
+        return (safeStart + elapsedUs).coerceIn(0L, safeDuration)
+    }
+
+    fun computeNormalizedProgress(
+        startFrameNanos: Long,
+        currentFrameNanos: Long,
+        durationNanos: Long
+    ): Double {
+        if (durationNanos <= 0L) return 1.0
+        val elapsedNanos = (currentFrameNanos - startFrameNanos).coerceAtLeast(0L)
+        return (elapsedNanos.toDouble() / durationNanos.toDouble()).coerceIn(0.0, 1.0)
+    }
+}
+

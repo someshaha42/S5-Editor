@@ -39,11 +39,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +108,15 @@ fun EditorScreen(
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
     val canvasGestureBridge = rememberCanvasGestureBridge()
     var rootLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    LaunchedEffect(state.playback.isPlaying) {
+        if (!state.playback.isPlaying) return@LaunchedEffect
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                viewModel.onPlaybackFrameNanos(frameNanos)
+            }
+        }
+    }
 
     val visibleCanvasLayers = remember(project.layers, state.playback.currentTimeUs) {
         project.layers

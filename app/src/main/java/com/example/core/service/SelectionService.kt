@@ -109,6 +109,8 @@ object SelectionService {
         val safeRot = if (transform.rotationDeg.isFinite()) transform.rotationDeg else 0f
         val safeRotX = if (transform.rotationXDeg.isFinite()) transform.rotationXDeg else 0f
         val safeRotY = if (transform.rotationYDeg.isFinite()) transform.rotationYDeg else 0f
+        val safeAnchorX = if (transform.anchorX.isFinite()) transform.anchorX else 0.5f
+        val safeAnchorY = if (transform.anchorY.isFinite()) transform.anchorY else 0.5f
         val safeOpacity = if (transform.opacity.isFinite()) transform.opacity.coerceIn(0f, 1f) else 1f
         return transform.copy(
             positionX = safeX,
@@ -119,6 +121,8 @@ object SelectionService {
             rotationDeg = safeRot,
             rotationXDeg = safeRotX,
             rotationYDeg = safeRotY,
+            anchorX = safeAnchorX,
+            anchorY = safeAnchorY,
             opacity = safeOpacity
         )
     }

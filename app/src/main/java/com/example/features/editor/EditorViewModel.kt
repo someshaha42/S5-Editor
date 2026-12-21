@@ -63,6 +63,7 @@ import com.example.core.service.KeyframeInterpolationService
 import com.example.core.service.KeyframeSelectionService
 import com.example.core.service.KeyframeTimelineService
 import com.example.core.service.OneFingerPositionService
+import com.example.core.service.PlaybackClockService
 import com.example.core.service.SelectionService
 import com.example.core.service.SpeedGraphCalculationService
 import com.example.core.service.TimelineTrackingService
@@ -70,7 +71,6 @@ import com.example.core.service.TransformStateService
 import com.example.core.service.TwoFingerGestureService
 import com.example.core.storage.ProjectRepository
 import com.example.features.drawing.DrawingCanvasEngine
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -162,7 +162,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(S5UiState())
     val uiState: StateFlow<S5UiState> = _uiState.asStateFlow()
 
-    private var playbackJob: Job? = null
+    private var playbackStartTimelineUs: Long = 0L
+    private var playbackStartFrameNanos: Long = 0L
+    private var lastPlaybackFrameNanos: Long = 0L
     private var snapshotBeforeGesture: EditorProject? = null
     private var snapshotBeforeTimelineDrag: EditorProject? = null
     private var snapshotBeforeKeyframeDrag: EditorProject? = null
@@ -1183,54 +1185,91 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun startPlayback() {
         val project = _uiState.value.activeProject ?: return
         val duration = project.endingPointUs
-        if (_uiState.value.playback.currentTimeUs >= duration) {
+        val currentTime = _uiState.value.playback.currentTimeUs
+        if (currentTime >= duration) {
             // Stay paused right at the ending point instead of jumping back to 00:00
             scrubTo(duration)
             stopPlayback()
             return
         }
+        playbackStartTimelineUs = currentTime.coerceIn(0L, duration)
+        playbackStartFrameNanos = 0L
+        lastPlaybackFrameNanos = 0L
         _uiState.update { it.copy(playback = it.playback.copy(isPlaying = true, durationUs = duration)) }
-        playbackJob?.cancel()
-        playbackJob = viewModelScope.launch {
-            var lastNanos = System.nanoTime()
-            while (_uiState.value.playback.isPlaying) {
-                delay(16L)
-                val now = System.nanoTime()
-                val deltaUs = ((now - lastNanos) / 1000L).coerceIn(0L, 100_000L)
-                lastNanos = now
-                val currentProject = _uiState.value.activeProject ?: break
-                val endUs = currentProject.endingPointUs
-                val curState = _uiState.value
-                val nextUs = curState.playback.currentTimeUs + deltaUs
-                if (nextUs >= endUs) {
-                    scrubTo(endUs)
-                    stopPlayback()
-                    break
-                } else {
-                    val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(curState.timelineZoomPxPerSec)
-                    val selectedTrack = currentProject.keyframeTracks[curState.selectedLayerId]
-                    val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, nextUs, touchToleranceUs)
-                    _uiState.update {
-                        it.copy(
-                            playback = it.playback.copy(currentTimeUs = nextUs, durationUs = endUs),
-                            activeKeyframeId = activeKf?.id
-                        )
-                    }
-                    syncLiveTransformsAt(currentProject, nextUs)
-                }
+    }
+
+    /**
+     * Driven directly by Compose/Choreographer `withFrameNanos` so every preview tick
+     * aligns precisely with the display refresh cycle (60/90/120 Hz) and evaluates
+     * transforms from an absolute timeline timestamp with zero cumulative drift.
+     */
+    fun onPlaybackFrameNanos(frameNanos: Long) {
+        val curState = _uiState.value
+        if (!curState.playback.isPlaying) return
+        val currentProject = curState.activeProject ?: run {
+            stopPlayback()
+            return
+        }
+        if (playbackStartFrameNanos == 0L) {
+            playbackStartFrameNanos = frameNanos
+            lastPlaybackFrameNanos = frameNanos
+            syncLiveTransformsAt(currentProject, playbackStartTimelineUs)
+            return
+        }
+        if (frameNanos <= lastPlaybackFrameNanos) return
+        lastPlaybackFrameNanos = frameNanos
+
+        val endUs = currentProject.endingPointUs
+        val exactTimeUs = PlaybackClockService.computeAbsoluteTimeUs(
+            startTimelineUs = playbackStartTimelineUs,
+            startFrameNanos = playbackStartFrameNanos,
+            currentFrameNanos = frameNanos,
+            durationUs = endUs
+        )
+
+        if (exactTimeUs >= endUs) {
+            scrubTo(endUs)
+            stopPlayback()
+            return
+        }
+
+        // Evaluate transforms first so the GPU graphicsLayer reflects the exact frame timestamp
+        syncLiveTransformsAt(currentProject, exactTimeUs)
+
+        val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(curState.timelineZoomPxPerSec)
+        val selectedTrack = currentProject.keyframeTracks[curState.selectedLayerId]
+        val activeKfId = TimelineTrackingService.findKeyframeAt(selectedTrack, exactTimeUs, touchToleranceUs)?.id
+        _uiState.update { state ->
+            val nextPlayback = if (state.playback.currentTimeUs == exactTimeUs && state.playback.durationUs == endUs) {
+                state.playback
+            } else {
+                state.playback.copy(currentTimeUs = exactTimeUs, durationUs = endUs)
+            }
+            if (nextPlayback === state.playback && state.activeKeyframeId == activeKfId) {
+                state
+            } else {
+                state.copy(
+                    playback = nextPlayback,
+                    activeKeyframeId = activeKfId
+                )
             }
         }
     }
 
     fun stopPlayback() {
-        playbackJob?.cancel()
-        playbackJob = null
-        _uiState.update { it.copy(playback = it.playback.copy(isPlaying = false)) }
+        playbackStartFrameNanos = 0L
+        lastPlaybackFrameNanos = 0L
+        _uiState.update { state ->
+            if (!state.playback.isPlaying) state
+            else state.copy(playback = state.playback.copy(isPlaying = false))
+        }
     }
 
     private fun syncLiveTransformsAt(project: EditorProject, timeUs: Long) {
-        val map = mutableMapOf<String, TransformState>()
-        for (layer in project.layers) {
+        val layers = project.layers
+        val map = HashMap<String, TransformState>(layers.size)
+        for (i in layers.indices) {
+            val layer = layers[i]
             val track = project.keyframeTracks[layer.id]
             map[layer.id] = KeyframeInterpolationService.evaluateTrackAt(
                 track = track,
@@ -2355,9 +2394,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 )
             }
-            for (step in 1..20) {
+            val safeFps = fps.coerceAtLeast(1)
+            val totalFrames = ((project.endingPointUs.coerceAtLeast(1L) * safeFps.toLong()) / 1_000_000L)
+                .coerceAtLeast(1L)
+            val sampleSteps = 20
+            for (step in 1..sampleSteps) {
+                if (!isAudioOnly) {
+                    val frameIndex = ((step.toLong() * totalFrames) / sampleSteps.toLong())
+                        .coerceIn(0L, totalFrames)
+                    for (layer in project.layers) {
+                        KeyframeInterpolationService.evaluateFrameAtFps(
+                            track = project.keyframeTracks[layer.id],
+                            frameIndex = frameIndex,
+                            fps = safeFps,
+                            fallbackTransform = layer.baseTransform
+                        )
+                    }
+                }
                 delay(70L)
-                _uiState.update { it.copy(exportProgress = step / 20f) }
+                _uiState.update { it.copy(exportProgress = step / sampleSteps.toFloat()) }
             }
             val entry = ExportHistoryEntry(
                 id = UUID.randomUUID().toString(),

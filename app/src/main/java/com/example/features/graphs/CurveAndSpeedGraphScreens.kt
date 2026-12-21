@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +77,7 @@ import com.example.core.model.GraphEditorState
 import com.example.core.model.SpeedGraphEditorState
 import com.example.core.model.SpeedGraphPreset
 import com.example.core.service.BezierCurveService
+import com.example.core.service.PlaybackClockService
 import com.example.core.service.SpeedGraphCalculationService
 import com.example.features.panels.tools.drawFourWayArrowHandle
 import com.example.ui.theme.InterFont
@@ -83,7 +85,7 @@ import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Green
 import com.example.ui.theme.S5Red
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.hypot
 
 /**
@@ -376,9 +378,17 @@ fun SpeedGraphEditorScreen(
     LaunchedEffect(isPreviewing) {
         if (isPreviewing) {
             previewT = 0f
-            while (previewT < 1f) {
-                delay(16L)
-                previewT = (previewT + 0.015f).coerceAtMost(1f)
+            val durationNanos = 1_100_000_000L
+            var startFrameNanos = 0L
+            while (isActive && previewT < 1f) {
+                withFrameNanos { frameNanos ->
+                    if (startFrameNanos == 0L) startFrameNanos = frameNanos
+                    previewT = PlaybackClockService.computeNormalizedProgress(
+                        startFrameNanos = startFrameNanos,
+                        currentFrameNanos = frameNanos,
+                        durationNanos = durationNanos
+                    ).toFloat()
+                }
             }
             isPreviewing = false
         }
