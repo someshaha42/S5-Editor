@@ -1,5 +1,6 @@
 package com.example.features.drawing
 
+import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,12 +9,15 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.RectF
+import android.util.LruCache
 import com.example.core.model.DrawingBrushType
 import com.example.core.model.DrawingLayerData
 import com.example.core.model.DrawingPoint
 import com.example.core.model.DrawingPressureMode
 import com.example.core.model.DrawingStroke
+import kotlin.math.roundToInt
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -30,6 +34,8 @@ import kotlin.random.Random
  */
 object DrawingCanvasEngine {
 
+    private val effectBitmapCache = LruCache<String, Bitmap>(10)
+
     fun drawDrawingLayer(
         canvas: Canvas,
         width: Float,
@@ -38,7 +44,8 @@ object DrawingCanvasEngine {
         activeStroke: DrawingStroke? = null,
         maskStrokes: List<DrawingStroke> = emptyList(),
         activeMaskStroke: DrawingStroke? = null,
-        density: Float = 1f
+        density: Float = 1f,
+        backdropBitmap: Bitmap? = null
     ) {
         if (width <= 1f || height <= 1f) return
         val hasContent = data.fillColorArgb != null || data.strokes.isNotEmpty() || activeStroke != null
@@ -52,10 +59,10 @@ object DrawingCanvasEngine {
                 canvas.drawRect(0f, 0f, width, height, fillPaint)
             }
             data.strokes.forEach { stroke ->
-                renderStroke(canvas, width, height, stroke, density)
+                renderStroke(canvas, width, height, stroke, density, backdropBitmap)
             }
             if (activeStroke != null) {
-                renderStroke(canvas, width, height, activeStroke, density)
+                renderStroke(canvas, width, height, activeStroke, density, backdropBitmap)
             }
             canvas.restoreToCount(saveCount)
         }
@@ -91,7 +98,8 @@ object DrawingCanvasEngine {
         width: Float,
         height: Float,
         stroke: DrawingStroke,
-        density: Float
+        density: Float,
+        backdropBitmap: Bitmap? = null
     ) {
         if (stroke.points.isEmpty()) return
 
@@ -149,6 +157,7 @@ object DrawingCanvasEngine {
             canvas.rotate(stroke.rotationDeg, cx, cy)
         }
 
+        val geometrySmoothing = if (stroke.brushType.isImageEffectBrush) 0.45f else stroke.smoothing
         val effectiveStroke = if (!stroke.brushType.isDragShape && stroke.points.size >= 3) {
             stroke.copy(
                 points = stabilizeFullStroke(
@@ -157,7 +166,7 @@ object DrawingCanvasEngine {
                     height = height,
                     baseWidth = baseWidth,
                     brushType = stroke.brushType,
-                    smoothing = stroke.smoothing,
+                    smoothing = geometrySmoothing,
                     passes = 1
                 )
             )
@@ -179,8 +188,20 @@ object DrawingCanvasEngine {
             DrawingBrushType.OVAL_FILLED -> renderOval(canvas, width, height, stroke.points, baseWidth, mainColor, filled = true)
             DrawingBrushType.RECT_OUTLINE -> renderRect(canvas, width, height, stroke.points, baseWidth, mainColor, filled = false)
             DrawingBrushType.OVAL_OUTLINE -> renderOval(canvas, width, height, stroke.points, baseWidth, mainColor, filled = false)
-            DrawingBrushType.MOSAIC -> renderMosaic(canvas, width, height, effectiveStroke, baseWidth, r, g, b, mainAlpha)
-            DrawingBrushType.BLUR -> renderFrostedBlur(canvas, width, height, effectiveStroke, baseWidth, r, g, b, baseA, effOpacity)
+            DrawingBrushType.MOSAIC -> {
+                if (backdropBitmap != null && !backdropBitmap.isRecycled && backdropBitmap.width > 1 && backdropBitmap.height > 1) {
+                    renderImageMosaicEffect(canvas, width, height, effectiveStroke, baseWidth, effOpacity, backdropBitmap)
+                } else {
+                    renderMosaic(canvas, width, height, effectiveStroke, baseWidth, r, g, b, mainAlpha)
+                }
+            }
+            DrawingBrushType.BLUR -> {
+                if (backdropBitmap != null && !backdropBitmap.isRecycled && backdropBitmap.width > 1 && backdropBitmap.height > 1) {
+                    renderImageBlurEffect(canvas, width, height, effectiveStroke, baseWidth, effOpacity, backdropBitmap)
+                } else {
+                    renderFrostedBlur(canvas, width, height, effectiveStroke, baseWidth, r, g, b, baseA, effOpacity)
+                }
+            }
             DrawingBrushType.DIP_PEN -> renderDipPen(canvas, width, height, effectiveStroke, baseWidth, mainColor)
         }
 
@@ -517,6 +538,313 @@ object DrawingCanvasEngine {
             strokeJoin = Paint.Join.ROUND
         }
         canvas.drawOval(rect, paint)
+    }
+
+    /**
+     * Localized real image Blur Effect brush:
+     * - Size (`baseWidth`) = Brush Diameter only (does NOT change blur radius)
+     * - Opacity (`effOpacity`) = Effect Opacity
+     * - Hardness (`stroke.hardness`) = Effect Spread / Edge Feathering (0 = sharp, 1 = max feather)
+     * - Smoothing (`stroke.smoothing`) = Effect Strength / Blur Intensity (1 = strongest, 0 = none)
+     */
+    private fun renderImageBlurEffect(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        stroke: DrawingStroke,
+        baseWidth: Float,
+        effOpacity: Float,
+        backdropBitmap: Bitmap
+    ) {
+        val intensity = stroke.smoothing.coerceIn(0f, 1f)
+        if (intensity <= 0.01f) return
+        val blurredBitmap = getOrCreateBlurredBitmap(backdropBitmap, intensity) ?: return
+        drawLocalizedEffectMask(
+            canvas = canvas,
+            width = width,
+            height = height,
+            points = stroke.points,
+            baseWidth = baseWidth,
+            spread = stroke.hardness.coerceIn(0f, 1f),
+            opacity = effOpacity,
+            effectBitmap = blurredBitmap,
+            filterBitmap = true
+        )
+    }
+
+    /**
+     * Localized real image Mosaic / Pixelation Effect brush:
+     * - Size (`baseWidth`) = Brush Diameter only (does NOT change mosaic pixel size)
+     * - Opacity (`effOpacity`) = Effect Opacity
+     * - Hardness (`stroke.hardness`) = Effect Spread / Edge Feathering (0 = sharp, 1 = max feather)
+     * - Smoothing (`stroke.smoothing`) = Pixelation Intensity (1 = boldest pixelation, 0 = none)
+     */
+    private fun renderImageMosaicEffect(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        stroke: DrawingStroke,
+        baseWidth: Float,
+        effOpacity: Float,
+        backdropBitmap: Bitmap
+    ) {
+        val intensity = stroke.smoothing.coerceIn(0f, 1f)
+        if (intensity <= 0.01f) return
+        val mosaicBitmap = getOrCreateMosaicBitmap(backdropBitmap, intensity) ?: return
+        drawLocalizedEffectMask(
+            canvas = canvas,
+            width = width,
+            height = height,
+            points = stroke.points,
+            baseWidth = baseWidth,
+            spread = stroke.hardness.coerceIn(0f, 1f),
+            opacity = effOpacity,
+            effectBitmap = mosaicBitmap,
+            filterBitmap = false
+        )
+    }
+
+    private fun drawLocalizedEffectMask(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        points: List<DrawingPoint>,
+        baseWidth: Float,
+        spread: Float,
+        opacity: Float,
+        effectBitmap: Bitmap,
+        filterBitmap: Boolean
+    ) {
+        val layerAlpha = (opacity.coerceIn(0.04f, 1f) * 255f).roundToInt().coerceIn(1, 255)
+        val layerSave = canvas.saveLayerAlpha(0f, 0f, width, height, layerAlpha)
+
+        if (spread <= 0.02f) {
+            // Sharp, clearly defined effect boundary with zero feathering
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = baseWidth
+            }
+            if (points.size == 1) {
+                maskPaint.style = Paint.Style.FILL
+                canvas.drawCircle(points[0].x * width, points[0].y * height, baseWidth * 0.5f, maskPaint)
+            } else {
+                drawSmoothPath(canvas, width, height, points, 0.45f, maskPaint)
+            }
+        } else {
+            // Keep central effect full strength while softly feathering the outer boundary
+            val featherRadius = (spread * baseWidth * 0.45f).coerceAtLeast(1f)
+            val featheredPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = baseWidth
+                runCatching { maskFilter = BlurMaskFilter(featherRadius, BlurMaskFilter.Blur.NORMAL) }
+            }
+            val coreWidth = (baseWidth * (1f - spread * 0.48f)).coerceAtLeast(2f)
+            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = coreWidth
+            }
+            if (points.size == 1) {
+                val cx = points[0].x * width
+                val cy = points[0].y * height
+                featheredPaint.style = Paint.Style.FILL
+                corePaint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, baseWidth * 0.5f, featheredPaint)
+                canvas.drawCircle(cx, cy, coreWidth * 0.5f, corePaint)
+            } else {
+                drawSmoothPath(canvas, width, height, points, 0.45f, featheredPaint)
+                drawSmoothPath(canvas, width, height, points, 0.45f, corePaint)
+            }
+        }
+
+        val effectPaint = Paint().apply {
+            isAntiAlias = filterBitmap
+            isFilterBitmap = filterBitmap
+            isDither = filterBitmap
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        }
+        val srcRect = Rect(0, 0, effectBitmap.width, effectBitmap.height)
+        val dstRect = RectF(0f, 0f, width, height)
+        canvas.drawBitmap(effectBitmap, srcRect, dstRect, effectPaint)
+
+        canvas.restoreToCount(layerSave)
+    }
+
+    private fun getOrCreateBlurredBitmap(src: Bitmap, intensity: Float): Bitmap? {
+        val level = (intensity.coerceIn(0f, 1f) * 25f).roundToInt().coerceIn(1, 25)
+        val key = "blur_${System.identityHashCode(src)}_${src.generationId}_${src.width}x${src.height}_$level"
+        effectBitmapCache.get(key)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        return runCatching {
+            val t = level / 25f
+            val maxDim = 420f
+            val baseScale = (maxDim / max(src.width, src.height).toFloat()).coerceAtMost(1f)
+            val blurDownscale = (1f / (1f + t * 3.8f)).coerceIn(0.20f, 1f)
+            val scale = (baseScale * blurDownscale).coerceIn(0.08f, 1f)
+            val w = (src.width * scale).roundToInt().coerceAtLeast(16)
+            val h = (src.height * scale).roundToInt().coerceAtLeast(16)
+            val scaled = Bitmap.createScaledBitmap(src, w, h, true)
+            val work = if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable) {
+                scaled
+            } else {
+                scaled.copy(Bitmap.Config.ARGB_8888, true).also {
+                    if (scaled !== src) scaled.recycle()
+                }
+            }
+            val radius = (1 + (t * 9f).roundToInt()).coerceIn(1, 12)
+            applyFastBoxBlurInPlace(work, radius, passes = 2)
+            effectBitmapCache.put(key, work)
+            work
+        }.getOrNull()
+    }
+
+    private fun applyFastBoxBlurInPlace(bitmap: Bitmap, radius: Int, passes: Int) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3 || radius < 1) return
+        val pixels = IntArray(w * h)
+        val temp = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val div = radius * 2 + 1
+
+        repeat(passes.coerceAtLeast(1)) {
+            // Horizontal pass (O(W*H) running sum)
+            for (y in 0 until h) {
+                val rowOff = y * w
+                var sumA = 0
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                for (kx in -radius..radius) {
+                    val c = pixels[rowOff + kx.coerceIn(0, w - 1)]
+                    sumA += (c ushr 24) and 0xFF
+                    sumR += (c ushr 16) and 0xFF
+                    sumG += (c ushr 8) and 0xFF
+                    sumB += c and 0xFF
+                }
+                for (x in 0 until w) {
+                    temp[rowOff + x] = ((sumA / div) shl 24) or
+                        ((sumR / div) shl 16) or
+                        ((sumG / div) shl 8) or
+                        (sumB / div)
+                    val outIdx = (x - radius).coerceIn(0, w - 1)
+                    val inIdx = (x + radius + 1).coerceIn(0, w - 1)
+                    val cOut = pixels[rowOff + outIdx]
+                    val cIn = pixels[rowOff + inIdx]
+                    sumA += ((cIn ushr 24) and 0xFF) - ((cOut ushr 24) and 0xFF)
+                    sumR += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    sumG += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+            // Vertical pass (O(W*H) running sum)
+            for (x in 0 until w) {
+                var sumA = 0
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+                for (ky in -radius..radius) {
+                    val c = temp[ky.coerceIn(0, h - 1) * w + x]
+                    sumA += (c ushr 24) and 0xFF
+                    sumR += (c ushr 16) and 0xFF
+                    sumG += (c ushr 8) and 0xFF
+                    sumB += c and 0xFF
+                }
+                for (y in 0 until h) {
+                    pixels[y * w + x] = ((sumA / div) shl 24) or
+                        ((sumR / div) shl 16) or
+                        ((sumG / div) shl 8) or
+                        (sumB / div)
+                    val outIdx = (y - radius).coerceIn(0, h - 1)
+                    val inIdx = (y + radius + 1).coerceIn(0, h - 1)
+                    val cOut = temp[outIdx * w + x]
+                    val cIn = temp[inIdx * w + x]
+                    sumA += ((cIn ushr 24) and 0xFF) - ((cOut ushr 24) and 0xFF)
+                    sumR += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    sumG += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    private fun getOrCreateMosaicBitmap(src: Bitmap, intensity: Float): Bitmap? {
+        val level = (intensity.coerceIn(0f, 1f) * 25f).roundToInt().coerceIn(1, 25)
+        val key = "mosaic_${System.identityHashCode(src)}_${src.generationId}_${src.width}x${src.height}_$level"
+        effectBitmapCache.get(key)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        return runCatching {
+            val t = level / 25f
+            val srcW = src.width
+            val srcH = src.height
+            val refDim = min(srcW, srcH).coerceAtLeast(64).toFloat()
+            // Tile size depends strictly on effect intensity (Smoothing), never on brush diameter (Size)
+            val blockSizePx = (refDim * (0.004f + t * 0.056f)).coerceIn(2f, 64f)
+            val cols = (srcW / blockSizePx).roundToInt().coerceIn(2, srcW)
+            val rows = (srcH / blockSizePx).roundToInt().coerceIn(2, srcH)
+
+            val readable = if (src.config == Bitmap.Config.ARGB_8888) {
+                src
+            } else {
+                src.copy(Bitmap.Config.ARGB_8888, false)
+            }
+            val srcPixels = IntArray(srcW * srcH)
+            readable.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+            if (readable !== src) readable.recycle()
+
+            val outPixels = IntArray(cols * rows)
+            for (ry in 0 until rows) {
+                val y0 = (ry * srcH) / rows
+                val y1 = (((ry + 1) * srcH) / rows).coerceAtLeast(y0 + 1).coerceAtMost(srcH)
+                for (rx in 0 until cols) {
+                    val x0 = (rx * srcW) / cols
+                    val x1 = (((rx + 1) * srcW) / cols).coerceAtLeast(x0 + 1).coerceAtMost(srcW)
+                    var sumA = 0L
+                    var sumR = 0L
+                    var sumG = 0L
+                    var sumB = 0L
+                    var count = 0L
+                    val stepY = if (y1 - y0 > 12) 2 else 1
+                    val stepX = if (x1 - x0 > 12) 2 else 1
+                    var py = y0
+                    while (py < y1) {
+                        val rowOff = py * srcW
+                        var px = x0
+                        while (px < x1) {
+                            val c = srcPixels[rowOff + px]
+                            sumA += (c ushr 24) and 0xFF
+                            sumR += (c ushr 16) and 0xFF
+                            sumG += (c ushr 8) and 0xFF
+                            sumB += c and 0xFF
+                            count++
+                            px += stepX
+                        }
+                        py += stepY
+                    }
+                    if (count > 0L) {
+                        outPixels[ry * cols + rx] = ((sumA / count).toInt() shl 24) or
+                            ((sumR / count).toInt() shl 16) or
+                            ((sumG / count).toInt() shl 8) or
+                            (sumB / count).toInt()
+                    }
+                }
+            }
+            val result = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888)
+            result.setPixels(outPixels, 0, cols, 0, 0, cols, rows)
+            effectBitmapCache.put(key, result)
+            result
+        }.getOrNull()
     }
 
     private fun renderMosaic(

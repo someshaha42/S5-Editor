@@ -1,5 +1,6 @@
 package com.example.features.drawing
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +67,7 @@ fun DrawingCanvasOverlay(
     onPushUndoBeforeTransform: () -> Unit = {},
     onUpdateStrokeLive: (DrawingStroke) -> Unit = {},
     onDeleteStroke: (String) -> Unit = {},
+    backdropBitmap: Bitmap? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current.density
@@ -394,14 +396,21 @@ fun DrawingCanvasOverlay(
                         activeStroke = newStroke
                         cursorPos = firstPx
 
+                        val isEffectBrush = !isEraser && st.brushType.isImageEffectBrush
                         val constantFactor = (st.stabilizerConstant.coerceIn(0, 100)) / 100f
                         val fastFactor = (st.stabilizerFastStrokes.coerceIn(0, 100)) / 100f
                         val baseSmoothing = if (isEraser) st.eraserSmoothing else st.brushSmoothing
-                        // Feed stabilizer sliders into zero-lag post-path stabilization so live tracking stays 1:1
-                        val stabilizerSmoothingHint = if (!isEraser && !st.brushType.isDragShape) {
+                        // Feed stabilizer sliders into zero-lag post-path stabilization so live tracking stays 1:1.
+                        // For Blur & Mosaic, smoothing IS Effect Strength/Intensity and must remain untouched.
+                        val storedSmoothing = if (!isEraser && !st.brushType.isDragShape && !isEffectBrush) {
                             maxOf(baseSmoothing, constantFactor * 0.55f, fastFactor * 0.45f).coerceIn(0f, 1f)
                         } else {
                             baseSmoothing
+                        }
+                        val geometrySmoothing = if (isEffectBrush) {
+                            maxOf(0.45f, constantFactor * 0.55f, fastFactor * 0.45f).coerceIn(0f, 1f)
+                        } else {
+                            storedSmoothing
                         }
                         val minSampleStepPx = 0.75f
                         var latestNormPt = firstNormPt
@@ -510,20 +519,20 @@ fun DrawingCanvasOverlay(
                                     val stabilizedStroke = if (!isEraser && !st.brushType.isDragShape && finalRawPoints.size >= 3) {
                                         val baseW = (rawStroke.sizePx * 0.48f * density).coerceAtLeast(2f)
                                         rawStroke.copy(
-                                            smoothing = stabilizerSmoothingHint,
+                                            smoothing = storedSmoothing,
                                             points = DrawingCanvasEngine.stabilizeFullStroke(
                                                 points = finalRawPoints,
                                                 width = w,
                                                 height = h,
                                                 baseWidth = baseW,
                                                 brushType = rawStroke.brushType,
-                                                smoothing = stabilizerSmoothingHint,
+                                                smoothing = geometrySmoothing,
                                                 passes = 2
                                             )
                                         )
                                     } else {
                                         rawStroke.copy(
-                                            smoothing = stabilizerSmoothingHint,
+                                            smoothing = storedSmoothing,
                                             points = finalRawPoints
                                         )
                                     }
@@ -549,7 +558,7 @@ fun DrawingCanvasOverlay(
                                     pts.toList()
                                 }
                                 activeStroke = activeStroke?.copy(
-                                    smoothing = stabilizerSmoothingHint,
+                                    smoothing = storedSmoothing,
                                     points = livePoints
                                 )
                             }
@@ -567,7 +576,8 @@ fun DrawingCanvasOverlay(
                     activeStroke = activeStroke,
                     maskStrokes = drawingState.maskStrokes,
                     activeMaskStroke = activeMaskStroke,
-                    density = density
+                    density = density,
+                    backdropBitmap = backdropBitmap
                 )
             }
 

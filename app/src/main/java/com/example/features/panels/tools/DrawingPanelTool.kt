@@ -207,11 +207,23 @@ fun DrawingPanelBody(
                             DrawingBrushLibraryView(
                                 selectedBrush = drawingState.brushType,
                                 onSelectBrush = { brush ->
+                                    val prevIsEffect = drawingState.brushType.isImageEffectBrush
+                                    val nextIsEffect = brush.isImageEffectBrush
+                                    val nextSavedHardness = if (!prevIsEffect) drawingState.brushHardness else drawingState.savedNormalHardness
+                                    val nextSavedSmoothing = if (!prevIsEffect) drawingState.brushSmoothing else drawingState.savedNormalSmoothing
+                                    val (nextHardness, nextSmoothing) = when {
+                                        nextIsEffect -> 0f to 1f
+                                        prevIsEffect -> nextSavedHardness to nextSavedSmoothing
+                                        else -> drawingState.brushHardness to drawingState.brushSmoothing
+                                    }
                                     onUpdateState(
                                         drawingState.copy(
                                             activeTab = DrawingToolTab.BRUSH,
                                             brushType = brush,
-                                            brushHardness = if (brush == DrawingBrushType.BLUR) 0.45f else 1f,
+                                            brushHardness = nextHardness,
+                                            brushSmoothing = nextSmoothing,
+                                            savedNormalHardness = nextSavedHardness,
+                                            savedNormalSmoothing = nextSavedSmoothing,
                                             showBrushLibrary = false
                                         )
                                     )
@@ -419,7 +431,16 @@ fun DrawingPanelBody(
                                             value = drawingState.brushHardness * 100f,
                                             range = 0f..100f,
                                             valueText = "${(drawingState.brushHardness * 100f).roundToInt()}%",
-                                            onValueChange = { onUpdateState(drawingState.copy(brushHardness = (it / 100f).coerceIn(0f, 1f))) },
+                                            onValueChange = {
+                                                val v = (it / 100f).coerceIn(0f, 1f)
+                                                onUpdateState(
+                                                    if (drawingState.brushType.isImageEffectBrush) {
+                                                        drawingState.copy(brushHardness = v)
+                                                    } else {
+                                                        drawingState.copy(brushHardness = v, savedNormalHardness = v)
+                                                    }
+                                                )
+                                            },
                                             testTag = "drawing_settings_hardness"
                                         )
                                         DrawingSliderRow(
@@ -427,7 +448,16 @@ fun DrawingPanelBody(
                                             value = drawingState.brushSmoothing * 100f,
                                             range = 0f..100f,
                                             valueText = "${(drawingState.brushSmoothing * 100f).roundToInt()}%",
-                                            onValueChange = { onUpdateState(drawingState.copy(brushSmoothing = (it / 100f).coerceIn(0f, 1f))) },
+                                            onValueChange = {
+                                                val v = (it / 100f).coerceIn(0f, 1f)
+                                                onUpdateState(
+                                                    if (drawingState.brushType.isImageEffectBrush) {
+                                                        drawingState.copy(brushSmoothing = v)
+                                                    } else {
+                                                        drawingState.copy(brushSmoothing = v, savedNormalSmoothing = v)
+                                                    }
+                                                )
+                                            },
                                             testTag = "drawing_settings_smoothing"
                                         )
                                     }

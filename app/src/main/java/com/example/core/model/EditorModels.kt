@@ -492,7 +492,10 @@ enum class DrawingBrushType(val isDragShape: Boolean = false) {
     OVAL_OUTLINE(true),
     MOSAIC,
     BLUR,
-    DIP_PEN
+    DIP_PEN;
+
+    val isImageEffectBrush: Boolean
+        get() = this == BLUR || this == MOSAIC
 }
 
 @Serializable
@@ -556,6 +559,8 @@ data class DrawingEditorState(
     val brushOpacity: Float = 1f,
     val brushHardness: Float = 1f,
     val brushSmoothing: Float = 0f,
+    val savedNormalHardness: Float = 1f,
+    val savedNormalSmoothing: Float = 0f,
     val pressureMode: DrawingPressureMode = DrawingPressureMode.OFF,
     val brushType: DrawingBrushType = DrawingBrushType.SOLID,
     val spacing: Float = 0f,

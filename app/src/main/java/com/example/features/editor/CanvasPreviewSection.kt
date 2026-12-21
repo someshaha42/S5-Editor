@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
@@ -177,7 +178,10 @@ fun CanvasPreviewSection(
 
     var canvasIntSize by remember { mutableStateOf(IntSize.Zero) }
     val canvasCaptureLayer = rememberGraphicsLayer()
+    val backdropCaptureLayer = rememberGraphicsLayer()
     var sampledPixelMap by remember { mutableStateOf<PixelMap?>(null) }
+    var effectBackdropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var mediaLoadVersion by remember { mutableStateOf(0) }
 
     val needsEyedropperSample = isEyedropperActive || (activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isEyedropperActive == true)
     LaunchedEffect(needsEyedropperSample, canvasIntSize) {
@@ -188,6 +192,74 @@ fun CanvasPreviewSection(
             }.getOrNull()
         } else {
             sampledPixelMap = null
+        }
+    }
+
+    val drawingNeedsBackdrop = activeOptionPanel == OptionPanelType.DRAWING && drawingState != null && (
+        drawingState.brushType.isImageEffectBrush ||
+            drawingState.draftData.strokes.any { !it.isEraser && it.brushType.isImageEffectBrush }
+        )
+    val layersNeedBackdrop = visibleLayers.any { layer ->
+        layer.type == LayerType.DRAWING &&
+            (layer.drawingData?.strokes?.any { !it.isEraser && it.brushType.isImageEffectBrush } == true)
+    }
+    val needsBackdropSample = drawingNeedsBackdrop || layersNeedBackdrop
+
+    val effectDrawingTrack = remember(activeOptionPanel, drawingState?.activeDrawingLayerId, visibleLayers, needsBackdropSample) {
+        if (!needsBackdropSample) {
+            Int.MAX_VALUE
+        } else if (activeOptionPanel == OptionPanelType.DRAWING && drawingState != null) {
+            val activeLayer = visibleLayers.firstOrNull { it.id == drawingState.activeDrawingLayerId }
+            activeLayer?.trackIndex ?: Int.MAX_VALUE
+        } else {
+            visibleLayers.firstOrNull {
+                it.type == LayerType.DRAWING &&
+                    (it.drawingData?.strokes?.any { s -> !s.isEraser && s.brushType.isImageEffectBrush } == true)
+            }?.trackIndex ?: Int.MAX_VALUE
+        }
+    }
+
+    val backdropLayers = remember(visibleLayers, effectDrawingTrack) {
+        visibleLayers.filter { it.trackIndex < effectDrawingTrack }
+    }
+    val foregroundLayers = remember(visibleLayers, effectDrawingTrack) {
+        visibleLayers.filter { it.trackIndex >= effectDrawingTrack }
+    }
+    val hasVideoBackdrop = remember(backdropLayers) {
+        backdropLayers.any { it.type == LayerType.VIDEO }
+    }
+    val videoFrameBucket = if (hasVideoBackdrop) currentTimeUs / 33_000L else 0L
+    val backdropContentKey = remember(backdropLayers, liveTransformsState.value) {
+        backdropLayers.joinToString("|") { l ->
+            val t = liveTransformsState.value[l.id] ?: l.baseTransform
+            "${l.id}:${l.mediaUri}:${l.filter.hashCode()}:${l.shadowEffects.hashCode()}:${l.textStyle.hashCode()}:${t.positionX},${t.positionY},${t.scaleX},${t.scaleY},${t.rotationDeg},${t.opacity}"
+        }
+    }
+
+    LaunchedEffect(
+        needsBackdropSample,
+        canvasIntSize,
+        canvasBackground,
+        draftFilter,
+        draftLayerBackground,
+        draftText,
+        draftShadowEffects,
+        activeOptionPanel,
+        selectedLayerId,
+        effectDrawingTrack,
+        mediaLoadVersion,
+        backdropContentKey,
+        videoFrameBucket
+    ) {
+        if (needsBackdropSample && canvasIntSize.width > 0 && canvasIntSize.height > 0) {
+            withFrameNanos { }
+            withFrameNanos { }
+            effectBackdropBitmap = runCatching {
+                val raw = backdropCaptureLayer.toImageBitmap().asAndroidBitmap()
+                raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            }.getOrNull()
+        } else if (!needsBackdropSample) {
+            effectBackdropBitmap = null
         }
     }
 
@@ -255,126 +327,150 @@ fun CanvasPreviewSection(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Active Canvas Background (Checkerboard default, Solid Color, Blur, or Image)
+                    // Helper content renderer for a single layer (preserves exact z-order & state)
+                    @Composable
+                    fun RenderVisibleLayer(layer: EditorLayer) {
+                        key(layer.id) {
+                            val isSelected = layer.id == selectedLayerId
+                            val effectiveFilter = if (isSelected && activeOptionPanel == OptionPanelType.FILTER) {
+                                draftFilter
+                            } else {
+                                layer.filter
+                            }
+                            val effectiveLayerBg = if (
+                                activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND &&
+                                layer.id == backgroundTargetLayerId &&
+                                draftLayerBackground != null
+                            ) {
+                                draftLayerBackground
+                            } else {
+                                layer.background
+                            }
+
+                            if (effectiveLayerBg != null && effectiveLayerBg.mode != CanvasBackgroundMode.CHECKERBOARD) {
+                                CanvasBackgroundSurface(
+                                    background = effectiveLayerBg,
+                                    referenceLayer = layer,
+                                    tileSizeDp = 12.dp,
+                                    isExporting = isExporting,
+                                    exportFormat = activeExportFormat,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            val liveTextOverride = if (
+                                isSelected &&
+                                layer.type == LayerType.TEXT &&
+                                activeOptionPanel == OptionPanelType.TEXT &&
+                                draftText != null
+                            ) {
+                                draftText
+                            } else {
+                                null
+                            }
+                            val displayLayer = if (liveTextOverride != null) {
+                                layer.copy(textStyle = liveTextOverride)
+                            } else {
+                                layer
+                            }
+
+                            val effectiveShadow = if (
+                                isSelected &&
+                                activeOptionPanel == OptionPanelType.SHADOW &&
+                                draftShadowEffects != null
+                            ) {
+                                draftShadowEffects
+                            } else {
+                                layer.shadowEffects
+                            }
+
+                            val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
+                                drawingState?.activeDrawingLayerId == layer.id
+
+                            if (!skipForLiveDrawing) {
+                                LayerObjectNode(
+                                    layer = displayLayer,
+                                    liveTransformsState = liveTransformsState,
+                                    filter = effectiveFilter,
+                                    shadowEffects = effectiveShadow,
+                                    currentTimeUs = currentTimeUs,
+                                    isPlaying = isPlaying,
+                                    isCropMode = false,
+                                    backdropBitmap = if (displayLayer.type == LayerType.DRAWING) effectBackdropBitmap else null,
+                                    onMediaLoaded = { mediaLoadVersion++ },
+                                    onTextMeasured = { size ->
+                                        if (size.width > 0 && size.height > 0 && gestureBridge.measuredTextSizes[layer.id] != size) {
+                                            gestureBridge.measuredTextSizes[layer.id] = size
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Active Canvas Background + Backdrop Layers (clean snapshot for real Blur & Mosaic effects)
                     val referenceLayer = remember(visibleLayers, project.layers) {
                         findCanvasReferenceLayer(visibleLayers) ?: findCanvasReferenceLayer(project.layers)
                     }
-                    CanvasBackgroundSurface(
-                        background = canvasBackground,
-                        referenceLayer = referenceLayer,
-                        tileSizeDp = 12.dp,
-                        isExporting = isExporting,
-                        exportFormat = activeExportFormat,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
                     val selectedIsTextLayer = visibleLayers.any { it.id == selectedLayerId && it.type == LayerType.TEXT }
                     val showNewDraftText = activeOptionPanel == OptionPanelType.TEXT &&
                         draftText != null &&
                         !selectedIsTextLayer
 
-                    if (visibleLayers.isEmpty() && !showNewDraftText && activeOptionPanel != OptionPanelType.DRAWING) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.canvasCheckerDark.copy(alpha = 0.65f))
-                                .clickable(onClick = onOpenMedia)
-                                .padding(horizontal = 20.dp, vertical = 16.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = "Add media",
-                                tint = Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Text(
-                                text = "Tap Media to add clip",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontFamily = InterFont,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                        }
-                    } else {
-                        // 1. SINGLE-INSTANCE OBJECT RENDERING LAYER
-                        // Stable keys prevent Compose slot reuse/ghosting during gestures or selection changes.
-                        visibleLayers.forEach { layer ->
-                            key(layer.id) {
-                                val isSelected = layer.id == selectedLayerId
-                                val effectiveFilter = if (isSelected && activeOptionPanel == OptionPanelType.FILTER) {
-                                    draftFilter
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                if (needsBackdropSample) {
+                                    backdropCaptureLayer.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(backdropCaptureLayer)
                                 } else {
-                                    layer.filter
+                                    drawContent()
                                 }
-                                val effectiveLayerBg = if (
-                                    activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND &&
-                                    layer.id == backgroundTargetLayerId &&
-                                    draftLayerBackground != null
-                                ) {
-                                    draftLayerBackground
-                                } else {
-                                    layer.background
-                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CanvasBackgroundSurface(
+                            background = canvasBackground,
+                            referenceLayer = referenceLayer,
+                            tileSizeDp = 12.dp,
+                            isExporting = isExporting,
+                            exportFormat = activeExportFormat,
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                                if (effectiveLayerBg != null && effectiveLayerBg.mode != CanvasBackgroundMode.CHECKERBOARD) {
-                                    CanvasBackgroundSurface(
-                                        background = effectiveLayerBg,
-                                        referenceLayer = layer,
-                                        tileSizeDp = 12.dp,
-                                        isExporting = isExporting,
-                                        exportFormat = activeExportFormat,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-
-                                val liveTextOverride = if (
-                                    isSelected &&
-                                    layer.type == LayerType.TEXT &&
-                                    activeOptionPanel == OptionPanelType.TEXT &&
-                                    draftText != null
-                                ) {
-                                    draftText
-                                } else {
-                                    null
-                                }
-                                val displayLayer = if (liveTextOverride != null) {
-                                    layer.copy(textStyle = liveTextOverride)
-                                } else {
-                                    layer
-                                }
-
-                                val effectiveShadow = if (
-                                    isSelected &&
-                                    activeOptionPanel == OptionPanelType.SHADOW &&
-                                    draftShadowEffects != null
-                                ) {
-                                    draftShadowEffects
-                                } else {
-                                    layer.shadowEffects
-                                }
-
-                                val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
-                                    drawingState?.activeDrawingLayerId == layer.id
-
-                                if (!skipForLiveDrawing) {
-                                    LayerObjectNode(
-                                        layer = displayLayer,
-                                        liveTransformsState = liveTransformsState,
-                                        filter = effectiveFilter,
-                                        shadowEffects = effectiveShadow,
-                                        currentTimeUs = currentTimeUs,
-                                        isPlaying = isPlaying,
-                                        isCropMode = false,
-                                        onTextMeasured = { size ->
-                                            if (size.width > 0 && size.height > 0 && gestureBridge.measuredTextSizes[layer.id] != size) {
-                                                gestureBridge.measuredTextSizes[layer.id] = size
-                                            }
-                                        }
-                                    )
-                                }
+                        if (visibleLayers.isEmpty() && !showNewDraftText && activeOptionPanel != OptionPanelType.DRAWING) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.canvasCheckerDark.copy(alpha = 0.65f))
+                                    .clickable(onClick = onOpenMedia)
+                                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = "Add media",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = "Tap Media to add clip",
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontFamily = InterFont,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
                             }
+                        } else {
+                            backdropLayers.forEach { layer -> RenderVisibleLayer(layer) }
                         }
+                    }
+
+                    if (visibleLayers.isNotEmpty() || showNewDraftText || activeOptionPanel == OptionPanelType.DRAWING) {
+                        foregroundLayers.forEach { layer -> RenderVisibleLayer(layer) }
 
                         // Live preview right on Canvas when creating a new text layer (no waiting for Apply!)
                         if (showNewDraftText && draftText != null) {
@@ -423,6 +519,7 @@ fun CanvasPreviewSection(
                         onPushUndoBeforeTransform = onDrawingPushUndoBeforeTransform,
                         onUpdateStrokeLive = onDrawingUpdateStrokeLive,
                         onDeleteStroke = onDrawingDeleteStroke,
+                        backdropBitmap = effectBackdropBitmap,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -577,6 +674,8 @@ private fun LayerObjectNode(
     currentTimeUs: Long,
     isPlaying: Boolean,
     isCropMode: Boolean,
+    backdropBitmap: android.graphics.Bitmap? = null,
+    onMediaLoaded: () -> Unit = {},
     onTextMeasured: (IntSize) -> Unit
 ) {
     val colorFilter = remember(filter) { buildColorMatrixFilter(filter) }
@@ -763,7 +862,8 @@ private fun LayerObjectNode(
                             width = size.width,
                             height = size.height,
                             data = dd,
-                            density = localDensity
+                            density = localDensity,
+                            backdropBitmap = backdropBitmap
                         )
                     }
                 }
@@ -784,6 +884,7 @@ private fun LayerObjectNode(
                         contentDescription = layer.name,
                         contentScale = ContentScale.Crop,
                         colorFilter = colorFilter,
+                        onSuccess = { onMediaLoaded() },
                         modifier = Modifier.fillMaxSize()
                     )
                     layer.useDemoArt -> Image(
