@@ -42,9 +42,11 @@ import com.example.core.model.BounceCurveData
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.CropSettings
+import com.example.core.model.DrawingEditorState
 import com.example.core.model.FilterSettings
 import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LayerShadowBundle
+import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.ShadowToolTab
 import com.example.core.model.StepCurveData
@@ -55,8 +57,8 @@ import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
 import com.example.features.editor.S5UiState
 import com.example.features.panels.tools.AudioPanelBody
-import com.example.features.panels.tools.CropPanelBody
 import com.example.features.panels.tools.CurveGraphPanelBody
+import com.example.features.panels.tools.DrawingPanelBody
 import com.example.features.panels.tools.FilterPanelBody
 import com.example.features.panels.tools.MediaPanelBody
 import com.example.features.panels.tools.ShadowPanelBody
@@ -107,6 +109,13 @@ fun OptionPanelSection(
     onSelectTransformRotationAxis: (TransformRotationAxis) -> Unit = {},
     onToggleTransformScaleLinked: () -> Unit = {},
     onUpdateDraftTransform: (TransformState) -> Unit = {},
+    onUpdateDrawingState: (DrawingEditorState) -> Unit = {},
+    onDrawingUndo: () -> Unit = {},
+    onDrawingRedo: () -> Unit = {},
+    onDrawingClear: () -> Unit = {},
+    onDrawingCutToNewLayer: () -> Unit = {},
+    onDrawingSelectLayer: (String) -> Unit = {},
+    onDrawingCreateNewLayer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -213,7 +222,8 @@ fun OptionPanelSection(
         // centered, and gesture-safe inside generous outer margins so edge swipes never exit the app.
         val isDedicatedCompactCard = panel == OptionPanelType.CURVE_GRAPH ||
             panel == OptionPanelType.TRANSFORM ||
-            panel == OptionPanelType.SHADOW
+            panel == OptionPanelType.SHADOW ||
+            panel == OptionPanelType.DRAWING
 
         if (isDedicatedCompactCard) {
             Box(
@@ -222,6 +232,17 @@ fun OptionPanelSection(
                     .weight(1f)
             ) {
                 when (panel) {
+                    OptionPanelType.DRAWING -> DrawingPanelBody(
+                        drawingState = state.drawingEditor,
+                        drawingLayers = state.activeProject?.layers.orEmpty().filter { it.type == LayerType.DRAWING },
+                        onUpdateState = onUpdateDrawingState,
+                        onUndo = onDrawingUndo,
+                        onRedo = onDrawingRedo,
+                        onClearCanvas = onDrawingClear,
+                        onCutSelectionToNewLayer = onDrawingCutToNewLayer,
+                        onSelectDrawingLayer = onDrawingSelectLayer,
+                        onCreateNewDrawingLayer = onDrawingCreateNewLayer
+                    )
                     OptionPanelType.SHADOW -> ShadowPanelBody(
                         effects = state.draftShadow,
                         activeTab = state.shadowTab,
@@ -288,11 +309,6 @@ fun OptionPanelSection(
                                 style = state.draftText,
                                 focusTrigger = state.focusTextInputTrigger,
                                 onUpdate = onUpdateText
-                            )
-                            OptionPanelType.CROP -> CropPanelBody(
-                                crop = state.draftCrop,
-                                onUpdate = onUpdateCrop,
-                                onFlip = onFlipSelected
                             )
                             OptionPanelType.FILTER -> FilterPanelBody(filter = state.draftFilter, onUpdate = onUpdateFilter)
                             OptionPanelType.SPEED -> SpeedPanelBody(

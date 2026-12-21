@@ -17,6 +17,9 @@ import com.example.core.model.CanvasExportBackground
 import com.example.core.model.ChangedProperty
 import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
+import com.example.core.model.DrawingEditorState
+import com.example.core.model.DrawingLayerData
+import com.example.core.model.DrawingStroke
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorMode
 import com.example.core.model.EditorProject
@@ -65,6 +68,7 @@ import com.example.core.service.TimelineTrackingService
 import com.example.core.service.TransformStateService
 import com.example.core.service.TwoFingerGestureService
 import com.example.core.storage.ProjectRepository
+import com.example.features.drawing.DrawingCanvasEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,7 +142,9 @@ data class S5UiState(
     val transformTab: TransformToolTab = TransformToolTab.MOVE,
     val transformMoveAxis: TransformMoveAxis = TransformMoveAxis.XY,
     val transformRotationAxis: TransformRotationAxis = TransformRotationAxis.Z,
-    val isTransformScaleLinked: Boolean = true
+    val isTransformScaleLinked: Boolean = true,
+    // Drawing Option Panel state
+    val drawingEditor: DrawingEditorState = DrawingEditorState()
 ) {
     val activeProject: EditorProject?
         get() = projects.firstOrNull { it.id == activeProjectId }
@@ -1271,7 +1277,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val layer = _uiState.value.selectedLayer
         if (panel in listOf(
                 OptionPanelType.SHADOW,
-                OptionPanelType.CROP,
                 OptionPanelType.FILTER,
                 OptionPanelType.SPEED,
                 OptionPanelType.VOLUME,
@@ -1327,7 +1332,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = targetBgLayer?.id,
                 draftLayerBackground = targetBgLayer?.background ?: CanvasBackgroundSettings(),
-                isEyedropperActive = false
+                isEyedropperActive = false,
+                drawingEditor = if (panel == OptionPanelType.DRAWING) {
+                    val existingDraw = if (layer?.type == LayerType.DRAWING) layer else null
+                    DrawingEditorState(
+                        activeDrawingLayerId = existingDraw?.id,
+                        draftData = existingDraw?.drawingData ?: DrawingLayerData()
+                    )
+                } else {
+                    it.drawingEditor
+                }
             )
         }
     }
@@ -1356,6 +1370,212 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(draftShadow = updated)
         }
+    }
+
+    // ---- Drawing Panel Live Controls ----
+
+    fun updateDrawingEditorState(newState: DrawingEditorState) {
+        _uiState.update { it.copy(drawingEditor = newState) }
+    }
+
+    fun commitDrawingStroke(stroke: DrawingStroke) {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList(),
+                    draftData = de.draftData.copy(strokes = de.draftData.strokes + stroke)
+                )
+            )
+        }
+    }
+
+    fun commitDrawingMaskStroke(stroke: DrawingStroke) {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            state.copy(drawingEditor = de.copy(maskStrokes = de.maskStrokes + stroke))
+        }
+    }
+
+    fun eraseWholeDrawingStrokeAt(xNorm: Float, yNorm: Float, radiusNorm: Float) {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val remaining = de.draftData.strokes.filterNot { stroke ->
+                !stroke.isEraser && DrawingCanvasEngine.doesPointHitStroke(xNorm, yNorm, stroke, radiusNorm)
+            }
+            if (remaining.size == de.draftData.strokes.size) {
+                state
+            } else {
+                state.copy(
+                    drawingEditor = de.copy(
+                        undoStack = (de.undoStack + de.draftData).takeLast(40),
+                        redoStack = emptyList(),
+                        draftData = de.draftData.copy(strokes = remaining)
+                    )
+                )
+            }
+        }
+    }
+
+    fun fillDrawingCanvas() {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList(),
+                    draftData = de.draftData.copy(fillColorArgb = de.brushColorArgb)
+                )
+            )
+        }
+    }
+
+    fun undoDrawingStroke() {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val prev = de.undoStack.lastOrNull() ?: return@update state
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = de.undoStack.dropLast(1),
+                    redoStack = (de.redoStack + de.draftData).takeLast(40),
+                    draftData = prev
+                )
+            )
+        }
+    }
+
+    fun redoDrawingStroke() {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val next = de.redoStack.lastOrNull() ?: return@update state
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = de.redoStack.dropLast(1),
+                    draftData = next
+                )
+            )
+        }
+    }
+
+    fun clearDrawingCanvas() {
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            if (de.draftData.strokes.isEmpty() && de.draftData.fillColorArgb == null) return@update state
+            state.copy(
+                drawingEditor = de.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList(),
+                    draftData = DrawingLayerData(),
+                    maskStrokes = emptyList()
+                )
+            )
+        }
+    }
+
+    fun onDrawingEyedropperColorPicked(colorArgb: Long) {
+        _uiState.update { state ->
+            state.copy(
+                drawingEditor = state.drawingEditor.copy(
+                    brushColorArgb = colorArgb,
+                    isEyedropperActive = false
+                )
+            )
+        }
+    }
+
+    fun selectDrawingLayerToEdit(layerId: String) {
+        val project = _uiState.value.activeProject ?: return
+        val target = project.layers.firstOrNull { it.id == layerId && it.type == LayerType.DRAWING } ?: return
+        _uiState.update { state ->
+            state.copy(
+                selectedLayerId = target.id,
+                drawingEditor = state.drawingEditor.copy(
+                    activeDrawingLayerId = target.id,
+                    draftData = target.drawingData ?: DrawingLayerData(),
+                    undoStack = emptyList(),
+                    redoStack = emptyList(),
+                    maskStrokes = emptyList(),
+                    showLayersMenu = false
+                )
+            )
+        }
+    }
+
+    fun createNewDrawingLayerInEditor() {
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        val nextNum = project.layers.count { it.type == LayerType.DRAWING } + 1
+        val newId = java.util.UUID.randomUUID().toString()
+        val maxTrack = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+        val newLayer = EditorLayer(
+            id = newId,
+            name = "Drawing $nextNum",
+            type = LayerType.DRAWING,
+            startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
+            durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(2_000_000L),
+            trackIndex = maxTrack,
+            drawingData = DrawingLayerData(),
+            accentColorHex = 0xFFEF6C44L
+        )
+        updateActiveProject(pushUndo = true) { p -> p.copy(layers = p.layers + newLayer) }
+        _uiState.update { s ->
+            s.copy(
+                selectedLayerId = newId,
+                drawingEditor = s.drawingEditor.copy(
+                    activeDrawingLayerId = newId,
+                    draftData = DrawingLayerData(),
+                    undoStack = emptyList(),
+                    redoStack = emptyList(),
+                    maskStrokes = emptyList(),
+                    showLayersMenu = false
+                )
+            )
+        }
+        showToast("Created Drawing $nextNum")
+    }
+
+    fun cutDrawingMaskToNewLayer() {
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        val de = state.drawingEditor
+        if (de.maskStrokes.isEmpty()) return
+        val (selectedStrokes, remainingStrokes) = de.draftData.strokes.partition { stroke ->
+            !stroke.isEraser && DrawingCanvasEngine.doesStrokeIntersectMask(stroke, de.maskStrokes)
+        }
+        if (selectedStrokes.isEmpty()) {
+            _uiState.update { it.copy(drawingEditor = it.drawingEditor.copy(maskStrokes = emptyList())) }
+            showToast("No strokes touched by mask")
+            return
+        }
+        val nextNum = project.layers.count { it.type == LayerType.DRAWING } + 1
+        val newId = java.util.UUID.randomUUID().toString()
+        val baseName = project.layers.firstOrNull { it.id == de.activeDrawingLayerId }?.name ?: "Drawing $nextNum"
+        val maxTrack = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+        val copyLayer = EditorLayer(
+            id = newId,
+            name = "$baseName Copy",
+            type = LayerType.DRAWING,
+            startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
+            durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(2_000_000L),
+            trackIndex = maxTrack,
+            drawingData = DrawingLayerData(strokes = selectedStrokes),
+            accentColorHex = 0xFFEF6C44L
+        )
+        updateActiveProject(pushUndo = true) { p -> p.copy(layers = p.layers + copyLayer) }
+        _uiState.update { s ->
+            s.copy(
+                drawingEditor = s.drawingEditor.copy(
+                    undoStack = (de.undoStack + de.draftData).takeLast(40),
+                    redoStack = emptyList(),
+                    draftData = de.draftData.copy(strokes = remainingStrokes),
+                    maskStrokes = emptyList(),
+                    isMaskBrushActive = false
+                )
+            )
+        }
+        showToast("Cut to $baseName Copy")
     }
 
     // ---- Transform Panel Live Controls ----
@@ -1505,9 +1725,37 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         p.copy(layers = p.layers.map { if (it.id == layer.id) it.copy(filter = state.draftFilter) else it })
                     }
                 }
-                OptionPanelType.CROP -> if (layer != null) {
-                    updateActiveProject(pushUndo = true) { p ->
-                        p.copy(layers = p.layers.map { if (it.id == layer.id) it.copy(crop = state.draftCrop) else it })
+                OptionPanelType.DRAWING -> {
+                    val de = state.drawingEditor
+                    val project = state.activeProject
+                    val hasContent = de.draftData.strokes.isNotEmpty() || de.draftData.fillColorArgb != null
+                    if (project != null) {
+                        val existingId = de.activeDrawingLayerId
+                        if (existingId != null && project.layers.any { it.id == existingId }) {
+                            updateActiveProject(pushUndo = true) { p ->
+                                p.copy(layers = p.layers.map {
+                                    if (it.id == existingId) it.copy(drawingData = de.draftData) else it
+                                })
+                            }
+                            showToast("Drawing updated")
+                        } else if (hasContent) {
+                            val nextNum = project.layers.count { it.type == LayerType.DRAWING } + 1
+                            val newId = java.util.UUID.randomUUID().toString()
+                            val maxTrack = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+                            val newLayer = EditorLayer(
+                                id = newId,
+                                name = "Drawing $nextNum",
+                                type = LayerType.DRAWING,
+                                startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
+                                durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(3_000_000L),
+                                trackIndex = maxTrack,
+                                drawingData = de.draftData,
+                                accentColorHex = 0xFFEF6C44L
+                            )
+                            updateActiveProject(pushUndo = true) { p -> p.copy(layers = p.layers + newLayer) }
+                            _uiState.update { it.copy(selectedLayerId = newId) }
+                            showToast("Drawing $nextNum added")
+                        }
                     }
                 }
                 OptionPanelType.TEXT -> {

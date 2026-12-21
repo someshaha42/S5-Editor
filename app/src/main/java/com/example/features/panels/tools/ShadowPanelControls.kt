@@ -55,24 +55,12 @@ import com.example.ui.theme.JetBrainsMonoFont
 import kotlin.math.roundToInt
 
 private val ShadowPaletteSwatches = listOf(
-    0xFF000000L,
-    0xFFFFFFFFL,
-    0xFFEF4444L,
-    0xFFEF6C44L,
-    0xFFF6C334L,
-    0xFF22C55EL,
-    0xFF06B6D4L,
-    0xFF3B82F6L,
-    0xFF8B5CF6L,
-    0xFFEC4899L,
-    0xFF6B7280L
+    0xFF000000L, 0xFFFFFFFFL, 0xFFEF4444L, 0xFFEF6C44L, 0xFFF6C334L,
+    0xFF22C55EL, 0xFF06B6D4L, 0xFF3B82F6L, 0xFF8B5CF6L, 0xFFEC4899L, 0xFF6B7280L
 )
 
 @Composable
-internal fun PlacementSegmentedBar(
-    selected: EffectPlacement,
-    onSelect: (EffectPlacement) -> Unit
-) {
+internal fun PlacementSegmentedBar(selected: EffectPlacement, onSelect: (EffectPlacement) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -83,12 +71,7 @@ internal fun PlacementSegmentedBar(
     ) {
         EffectPlacement.entries.forEachIndexed { idx, placement ->
             if (idx > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight(0.62f)
-                        .background(Color.White.copy(alpha = 0.14f))
-                )
+                Box(modifier = Modifier.width(1.dp).fillMaxHeight(0.62f).background(Color.White.copy(alpha = 0.14f)))
             }
             val isActive = selected == placement
             Box(
@@ -104,30 +87,17 @@ internal fun PlacementSegmentedBar(
                     .testTag("shadow_placement_${placement.name.lowercase()}"),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = placement.label,
-                    color = if (isActive) ShadowAccentOrange else ShadowTextPrimary,
-                    fontFamily = InterFont,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 11.sp,
-                    maxLines = 1
-                )
+                Text(placement.label, color = if (isActive) ShadowAccentOrange else ShadowTextPrimary, fontFamily = InterFont, fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1)
             }
         }
     }
 }
 
 @Composable
-internal fun EffectColorRow(
-    colorArgb: Long,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    onSelectColor: (Long) -> Unit
-) {
+internal fun EffectColorRow(colorArgb: Long, expanded: Boolean, onToggleExpanded: () -> Unit, onSelectColor: (Long) -> Unit) {
     val r = ((colorArgb shr 16) and 0xFF).toInt()
     val g = ((colorArgb shr 8) and 0xFF).toInt()
     val b = (colorArgb and 0xFF).toInt()
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier
@@ -148,39 +118,16 @@ internal fun EffectColorRow(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Color",
-                    color = ShadowAccentOrange,
-                    fontFamily = InterFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp
-                )
+                Text("Color", color = ShadowAccentOrange, fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
             }
             Box(modifier = Modifier.weight(1f))
-            Text(
-                text = "$r $g $b",
-                color = ShadowTextMuted,
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(end = 10.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(colorArgb))
-                    .border(2.dp, Color.White, RoundedCornerShape(5.dp))
-            )
+            Text("$r $g $b", color = ShadowTextMuted, fontFamily = JetBrainsMonoFont, fontSize = 11.sp, modifier = Modifier.padding(end = 10.dp))
+            Box(modifier = Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).background(Color(colorArgb)).border(2.dp, Color.White, RoundedCornerShape(5.dp)))
             Box(modifier = Modifier.width(6.dp))
         }
-
         if (expanded) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(ShadowControlBg)
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(ShadowControlBg).padding(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -192,11 +139,7 @@ internal fun EffectColorRow(
                             .size(18.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color(swatch))
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) ShadowAccentOrange else Color.White.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(4.dp)
-                            )
+                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) ShadowAccentOrange else Color.White.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
                             .clickable { onSelectColor(swatch) }
                             .semantics {
                                 contentDescription = "Pick color"
@@ -235,25 +178,9 @@ internal fun RulerScrubberRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(32.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ShadowControlBg.copy(alpha = 0.72f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                color = ShadowTextPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                maxLines = 1
-            )
+        Box(modifier = Modifier.width(56.dp).height(32.dp).clip(RoundedCornerShape(6.dp)).background(ShadowControlBg.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
+            Text(label, color = ShadowTextPrimary, fontFamily = InterFont, fontWeight = FontWeight.Medium, fontSize = 11.sp, maxLines = 1)
         }
-
-        // Tick-mark ruler with coral-orange center needle
         Canvas(
             modifier = Modifier
                 .weight(1f)
@@ -262,8 +189,7 @@ internal fun RulerScrubberRow(
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
                         tickPhase += dragAmount
-                        val next = (latestValue + dragAmount * sensitivity).coerceIn(min, max)
-                        latestOnValueChange(next)
+                        latestOnValueChange((latestValue + dragAmount * sensitivity).coerceIn(min, max))
                     }
                 }
                 .testTag(testTag)
@@ -280,26 +206,11 @@ internal fun RulerScrubberRow(
                     val dist = kotlin.math.abs(x - centerX) / (size.width / 2f)
                     val alpha = (1f - dist * 0.8f).coerceIn(0.15f, 0.75f)
                     val isMajor = ((i + 100) % 5 == 0)
-                    drawLine(
-                        color = Color.White.copy(alpha = alpha),
-                        start = Offset(x, if (isMajor) tickTop * 0.75f else tickTop),
-                        end = Offset(x, if (isMajor) tickBottom * 1.06f else tickBottom),
-                        strokeWidth = if (isMajor) 1.4.dp.toPx() else 1.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
+                    drawLine(Color.White.copy(alpha = alpha), Offset(x, if (isMajor) tickTop * 0.75f else tickTop), Offset(x, if (isMajor) tickBottom * 1.06f else tickBottom), if (isMajor) 1.4.dp.toPx() else 1.dp.toPx(), StrokeCap.Round)
                 }
             }
-            // Center coral-orange needle
-            drawLine(
-                color = ShadowAccentOrange,
-                start = Offset(centerX, size.height * 0.08f),
-                end = Offset(centerX, size.height * 0.92f),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+            drawLine(ShadowAccentOrange, Offset(centerX, size.height * 0.08f), Offset(centerX, size.height * 0.92f), 2.dp.toPx(), StrokeCap.Round)
         }
-
-        // Tappable value box opening inline custom numeric keypad
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
@@ -312,28 +223,15 @@ internal fun RulerScrubberRow(
                 .testTag("${testTag}_value"),
             contentAlignment = Alignment.CenterEnd
         ) {
-            Text(
-                text = valueText,
-                color = ShadowTextPrimary,
-                fontFamily = JetBrainsMonoFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 7.dp)
-            )
+            Text(valueText, color = ShadowTextPrimary, fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Medium, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 7.dp))
         }
     }
 }
 
 @Composable
-internal fun StrokeCornerStyleRow(
-    selected: StrokeCornerStyle,
-    onSelect: (StrokeCornerStyle) -> Unit
-) {
+internal fun StrokeCornerStyleRow(selected: StrokeCornerStyle, onSelect: (StrokeCornerStyle) -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -345,11 +243,7 @@ internal fun StrokeCornerStyleRow(
                     .size(40.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isActive) ShadowActiveTabBg else ShadowSegmentBg)
-                    .border(
-                        width = if (isActive) 1.5.dp else 1.dp,
-                        color = if (isActive) ShadowAccentOrange else Color.White.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(8.dp)
-                    )
+                    .border(if (isActive) 1.5.dp else 1.dp, if (isActive) ShadowAccentOrange else Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                     .clickable { onSelect(style) }
                     .semantics {
                         this.selected = isActive
@@ -364,43 +258,19 @@ internal fun StrokeCornerStyleRow(
                     val cornerPath = Path().apply {
                         moveTo(w * 0.14f, h * 0.84f)
                         when (style) {
-                            StrokeCornerStyle.MITER -> {
-                                lineTo(w * 0.14f, h * 0.18f)
-                                lineTo(w * 0.84f, h * 0.18f)
-                            }
-                            StrokeCornerStyle.ROUND -> {
-                                lineTo(w * 0.14f, h * 0.48f)
-                                quadraticTo(w * 0.14f, h * 0.18f, w * 0.44f, h * 0.18f)
-                                lineTo(w * 0.84f, h * 0.18f)
-                            }
-                            StrokeCornerStyle.BEVEL -> {
-                                lineTo(w * 0.14f, h * 0.44f)
-                                lineTo(w * 0.44f, h * 0.18f)
-                                lineTo(w * 0.84f, h * 0.18f)
-                            }
+                            StrokeCornerStyle.MITER -> { lineTo(w * 0.14f, h * 0.18f); lineTo(w * 0.84f, h * 0.18f) }
+                            StrokeCornerStyle.ROUND -> { lineTo(w * 0.14f, h * 0.48f); quadraticTo(w * 0.14f, h * 0.18f, w * 0.44f, h * 0.18f); lineTo(w * 0.84f, h * 0.18f) }
+                            StrokeCornerStyle.BEVEL -> { lineTo(w * 0.14f, h * 0.44f); lineTo(w * 0.44f, h * 0.18f); lineTo(w * 0.84f, h * 0.18f) }
                         }
                     }
-                    drawPath(
-                        path = cornerPath,
-                        color = Color.White,
-                        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter)
-                    )
-                    if (isActive) {
-                        drawPath(
-                            path = cornerPath,
-                            color = ShadowAccentOrange,
-                            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
+                    drawPath(cornerPath, Color.White, style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+                    if (isActive) drawPath(cornerPath, ShadowAccentOrange, style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
         }
     }
 }
 
-/**
- * Sleek dark inline custom numeric keypad matching the user's screenshot (no system IME popup).
- */
 @Composable
 internal fun ShadowInlineNumericKeypad(
     label: String,
@@ -414,76 +284,34 @@ internal fun ShadowInlineNumericKeypad(
     onConfirm: (Float) -> Unit
 ) {
     val startStr = remember(initialValue, allowDecimal) {
-        if (allowDecimal) {
-            "%.1f".format(initialValue).trimEnd('0').trimEnd('.').ifEmpty { "0" }
-        } else {
-            initialValue.roundToInt().toString()
-        }
+        if (allowDecimal) "%.1f".format(initialValue).trimEnd('0').trimEnd('.').ifEmpty { "0" }
+        else initialValue.roundToInt().toString()
     }
     var buffer by remember(startStr) { mutableStateOf(startStr) }
-
     fun append(ch: String) {
         if (ch == "." && (!allowDecimal || buffer.contains('.'))) return
-        if (buffer == "0" && ch != ".") {
-            buffer = ch
-        } else if (buffer.length < 7) {
-            buffer += ch
-        }
+        buffer = if (buffer == "0" && ch != ".") ch else if (buffer.length < 7) buffer + ch else buffer
     }
-
     fun toggleSign() {
         if (!allowNegative) return
         buffer = if (buffer.startsWith("-")) buffer.removePrefix("-") else "-$buffer"
     }
+    fun confirm() = onConfirm((buffer.toFloatOrNull() ?: initialValue).coerceIn(min, max))
 
-    fun confirm() {
-        val parsed = buffer.toFloatOrNull() ?: initialValue
-        onConfirm(parsed.coerceIn(min, max))
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF1D2026))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        // Coral-orange bordered display header
+    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF1D2026)).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF121418))
-                .border(1.dp, ShadowAccentOrange, RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF121418)).border(1.dp, ShadowAccentOrange, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onCancel),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.minimumInteractiveComponentSize().size(22.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = onCancel), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, contentDescription = "Cancel input", tint = ShadowTextMuted, modifier = Modifier.size(16.dp))
                 }
                 Text(label, color = ShadowTextMuted, fontFamily = InterFont, fontSize = 11.sp, maxLines = 1)
             }
-            Text(
-                text = "$buffer$suffix",
-                color = ShadowTextPrimary,
-                fontFamily = JetBrainsMonoFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                modifier = Modifier.testTag("shadow_keypad_display")
-            )
+            Text("$buffer$suffix", color = ShadowTextPrimary, fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.testTag("shadow_keypad_display"))
         }
-
-        // 4x4 dark numeric grid
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Column(modifier = Modifier.weight(3f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -502,38 +330,16 @@ internal fun ShadowInlineNumericKeypad(
                     KeypadKey("3", Modifier.weight(1f)) { append("3") }
                 }
                 Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KeypadKey("±", Modifier.weight(1f), enabled = allowNegative) { toggleSign() }
+                    KeypadKey("±", Modifier.weight(1f), allowNegative) { toggleSign() }
                     KeypadKey("0", Modifier.weight(1f)) { append("0") }
-                    KeypadKey(".", Modifier.weight(1f), enabled = allowDecimal) { append(".") }
+                    KeypadKey(".", Modifier.weight(1f), allowDecimal) { append(".") }
                 }
             }
             Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ShadowSegmentBg)
-                        .clickable {
-                            buffer = if (buffer.length > 1) buffer.dropLast(1) else "0"
-                        }
-                        .semantics { contentDescription = "Backspace" }
-                        .testTag("shadow_keypad_backspace"),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp)).background(ShadowSegmentBg).clickable { buffer = if (buffer.length > 1) buffer.dropLast(1) else "0" }.semantics { contentDescription = "Backspace" }.testTag("shadow_keypad_backspace"), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = null, tint = ShadowTextPrimary, modifier = Modifier.size(18.dp))
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(3f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ShadowAccentOrange)
-                        .clickable(onClick = ::confirm)
-                        .semantics { contentDescription = "Confirm value" }
-                        .testTag("shadow_keypad_confirm"),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().weight(3f).clip(RoundedCornerShape(6.dp)).background(ShadowAccentOrange).clickable(onClick = ::confirm).semantics { contentDescription = "Confirm value" }.testTag("shadow_keypad_confirm"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
                 }
             }
@@ -542,27 +348,8 @@ internal fun ShadowInlineNumericKeypad(
 }
 
 @Composable
-private fun KeypadKey(
-    text: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (enabled) Color(0xFF2B2F37) else Color(0xFF22252B))
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag("shadow_key_$text"),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = if (enabled) ShadowTextPrimary else ShadowTextMuted.copy(alpha = 0.35f),
-            fontFamily = JetBrainsMonoFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp
-        )
+private fun KeypadKey(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(modifier = modifier.fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(if (enabled) Color(0xFF2B2F37) else Color(0xFF22252B)).clickable(enabled = enabled, onClick = onClick).testTag("shadow_key_$text"), contentAlignment = Alignment.Center) {
+        Text(text, color = if (enabled) ShadowTextPrimary else ShadowTextMuted.copy(alpha = 0.35f), fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Medium, fontSize = 14.sp)
     }
 }

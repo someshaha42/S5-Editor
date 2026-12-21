@@ -22,9 +22,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
@@ -112,6 +112,7 @@ fun EditorScreen(
             .sortedBy { it.trackIndex }
     }
     val canvasGesturesEnabled = !state.isEyedropperActive &&
+        state.activeOptionPanel != OptionPanelType.DRAWING &&
         !state.isFullscreenPreview &&
         state.activeOverlay == OverlayScreen.NONE &&
         !state.showExportSheet
@@ -369,6 +370,12 @@ fun EditorScreen(
                     isPlaying = state.playback.isPlaying,
                     draftText = if (state.activeOptionPanel == OptionPanelType.TEXT) state.draftText else null,
                     draftShadowEffects = if (state.activeOptionPanel == OptionPanelType.SHADOW) state.draftShadow else null,
+                    drawingState = if (state.activeOptionPanel == OptionPanelType.DRAWING) state.drawingEditor else null,
+                    onDrawingCommitStroke = { viewModel.commitDrawingStroke(it) },
+                    onDrawingCommitMaskStroke = { viewModel.commitDrawingMaskStroke(it) },
+                    onDrawingEraseWholeStroke = { x, y, r -> viewModel.eraseWholeDrawingStrokeAt(x, y, r) },
+                    onDrawingFillCanvas = { viewModel.fillDrawingCanvas() },
+                    onDrawingEyedropperColor = { viewModel.onDrawingEyedropperColorPicked(it) },
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
                     modifier = Modifier
@@ -505,6 +512,13 @@ fun EditorScreen(
                                 onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
                                 onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
                                 onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
+                                onUpdateDrawingState = { viewModel.updateDrawingEditorState(it) },
+                                onDrawingUndo = { viewModel.undoDrawingStroke() },
+                                onDrawingRedo = { viewModel.redoDrawingStroke() },
+                                onDrawingClear = { viewModel.clearDrawingCanvas() },
+                                onDrawingCutToNewLayer = { viewModel.cutDrawingMaskToNewLayer() },
+                                onDrawingSelectLayer = { viewModel.selectDrawingLayerToEdit(it) },
+                                onDrawingCreateNewLayer = { viewModel.createNewDrawingLayerInEditor() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -595,8 +609,8 @@ fun EditorScreen(
                     BottomToolItem(Icons.Rounded.TextFields, stringResource(R.string.tool_text), "tool_text") {
                         viewModel.openOptionPanel(OptionPanelType.TEXT)
                     }
-                    BottomToolItem(Icons.Rounded.Crop, stringResource(R.string.tool_crop), "tool_crop") {
-                        viewModel.openOptionPanel(OptionPanelType.CROP)
+                    BottomToolItem(Icons.Rounded.Brush, stringResource(R.string.tool_drawing), "tool_drawing") {
+                        viewModel.openOptionPanel(OptionPanelType.DRAWING)
                     }
                     BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
                         viewModel.openOptionPanel(OptionPanelType.SHADOW)

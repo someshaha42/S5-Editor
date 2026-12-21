@@ -54,11 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.model.BorderEffectData
-import com.example.core.model.EffectPlacement
 import com.example.core.model.LayerShadowBundle
 import com.example.core.model.ShadowEffectData
 import com.example.core.model.ShadowToolTab
-import com.example.core.model.StrokeCornerStyle
 import com.example.core.model.StrokeEffectData
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.LocalS5Palette
@@ -90,15 +88,6 @@ private enum class ShadowKeypadField(
     SHADOW_POS_Y("Position Y", -800f, 800f, false, true)
 }
 
-/**
- * Compact centered Shadow Option Panel with 3 tabs on the right vertical rail:
- * 1. Stroke (placement, color, size ruler, miter/round/bevel corners)
- * 2. Border (placement, color, size ruler)
- * 3. Shadow (placement, color, blur size, alpha %, position X/Y rulers)
- *
- * Each tab includes an Enable/Disable toggle and a Reset button right beside it.
- * Numeric values open a sleek inline dark custom keypad inside the card.
- */
 @Composable
 fun ShadowPanelBody(
     effects: LayerShadowBundle,
@@ -129,7 +118,6 @@ fun ShadowPanelBody(
                 .border(1.dp, palette.borderSubtle.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
                 .background(ShadowPanelBackdrop)
         ) {
-            // Left: Scrollable effect controls OR inline custom numeric keypad
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -220,7 +208,6 @@ fun ShadowPanelBody(
                 }
             }
 
-            // Right: Vertical 3-Tab Rail (Stroke / Border / Shadow)
             Column(
                 modifier = Modifier
                     .width(62.dp)
@@ -230,24 +217,9 @@ fun ShadowPanelBody(
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                ShadowRailTabButton(
-                    tab = ShadowToolTab.STROKE,
-                    isSelected = activeTab == ShadowToolTab.STROKE,
-                    onClick = { onSelectTab(ShadowToolTab.STROKE) },
-                    modifier = Modifier.weight(1f)
-                )
-                ShadowRailTabButton(
-                    tab = ShadowToolTab.BORDER,
-                    isSelected = activeTab == ShadowToolTab.BORDER,
-                    onClick = { onSelectTab(ShadowToolTab.BORDER) },
-                    modifier = Modifier.weight(1f)
-                )
-                ShadowRailTabButton(
-                    tab = ShadowToolTab.SHADOW,
-                    isSelected = activeTab == ShadowToolTab.SHADOW,
-                    onClick = { onSelectTab(ShadowToolTab.SHADOW) },
-                    modifier = Modifier.weight(1f)
-                )
+                ShadowRailTabButton(ShadowToolTab.STROKE, activeTab == ShadowToolTab.STROKE, { onSelectTab(ShadowToolTab.STROKE) }, Modifier.weight(1f))
+                ShadowRailTabButton(ShadowToolTab.BORDER, activeTab == ShadowToolTab.BORDER, { onSelectTab(ShadowToolTab.BORDER) }, Modifier.weight(1f))
+                ShadowRailTabButton(ShadowToolTab.SHADOW, activeTab == ShadowToolTab.SHADOW, { onSelectTab(ShadowToolTab.SHADOW) }, Modifier.weight(1f))
             }
         }
     }
@@ -262,37 +234,11 @@ private fun StrokeTabContent(
     onUpdate: (StrokeEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
-    EffectHeaderRow(
-        title = "Stroke",
-        enabled = stroke.enabled,
-        onToggleEnabled = { onUpdate(stroke.copy(enabled = it)) },
-        onReset = onReset
-    )
-    PlacementSegmentedBar(
-        selected = stroke.placement,
-        onSelect = { onUpdate(stroke.copy(placement = it, enabled = true)) }
-    )
-    EffectColorRow(
-        colorArgb = stroke.colorArgb,
-        expanded = showColorPicker,
-        onToggleExpanded = onToggleColorPicker,
-        onSelectColor = { onUpdate(stroke.copy(colorArgb = it, enabled = true)) }
-    )
-    RulerScrubberRow(
-        label = "Size",
-        value = stroke.size,
-        min = 0f,
-        max = 150f,
-        valueText = "%.1f".format(stroke.size),
-        sensitivity = 0.45f,
-        onValueChange = { onUpdate(stroke.copy(size = it, enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.STROKE_SIZE) },
-        testTag = "shadow_stroke_size"
-    )
-    StrokeCornerStyleRow(
-        selected = stroke.cornerStyle,
-        onSelect = { onUpdate(stroke.copy(cornerStyle = it, enabled = true)) }
-    )
+    EffectHeaderRow("Stroke", stroke.enabled, { onUpdate(stroke.copy(enabled = it)) }, onReset)
+    PlacementSegmentedBar(stroke.placement) { onUpdate(stroke.copy(placement = it, enabled = true)) }
+    EffectColorRow(stroke.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(stroke.copy(colorArgb = it, enabled = true)) }
+    RulerScrubberRow("Size", stroke.size, 0f, 150f, "%.1f".format(stroke.size), 0.45f, { onUpdate(stroke.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.STROKE_SIZE) }, "shadow_stroke_size")
+    StrokeCornerStyleRow(stroke.cornerStyle) { onUpdate(stroke.copy(cornerStyle = it, enabled = true)) }
 }
 
 @Composable
@@ -304,33 +250,10 @@ private fun BorderTabContent(
     onUpdate: (BorderEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
-    EffectHeaderRow(
-        title = "Border",
-        enabled = border.enabled,
-        onToggleEnabled = { onUpdate(border.copy(enabled = it)) },
-        onReset = onReset
-    )
-    PlacementSegmentedBar(
-        selected = border.placement,
-        onSelect = { onUpdate(border.copy(placement = it, enabled = true)) }
-    )
-    EffectColorRow(
-        colorArgb = border.colorArgb,
-        expanded = showColorPicker,
-        onToggleExpanded = onToggleColorPicker,
-        onSelectColor = { onUpdate(border.copy(colorArgb = it, enabled = true)) }
-    )
-    RulerScrubberRow(
-        label = "Size",
-        value = border.size,
-        min = 0f,
-        max = 150f,
-        valueText = border.size.roundToInt().toString(),
-        sensitivity = 0.45f,
-        onValueChange = { onUpdate(border.copy(size = it, enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.BORDER_SIZE) },
-        testTag = "shadow_border_size"
-    )
+    EffectHeaderRow("Border", border.enabled, { onUpdate(border.copy(enabled = it)) }, onReset)
+    PlacementSegmentedBar(border.placement) { onUpdate(border.copy(placement = it, enabled = true)) }
+    EffectColorRow(border.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(border.copy(colorArgb = it, enabled = true)) }
+    RulerScrubberRow("Size", border.size, 0f, 150f, border.size.roundToInt().toString(), 0.45f, { onUpdate(border.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.BORDER_SIZE) }, "shadow_border_size")
 }
 
 @Composable
@@ -342,66 +265,13 @@ private fun ShadowTabContent(
     onUpdate: (ShadowEffectData) -> Unit,
     onOpenKeypad: (ShadowKeypadField) -> Unit
 ) {
-    EffectHeaderRow(
-        title = "Shadow",
-        enabled = shadow.enabled,
-        onToggleEnabled = { onUpdate(shadow.copy(enabled = it)) },
-        onReset = onReset
-    )
-    PlacementSegmentedBar(
-        selected = shadow.placement,
-        onSelect = { onUpdate(shadow.copy(placement = it, enabled = true)) }
-    )
-    EffectColorRow(
-        colorArgb = shadow.colorArgb,
-        expanded = showColorPicker,
-        onToggleExpanded = onToggleColorPicker,
-        onSelectColor = { onUpdate(shadow.copy(colorArgb = it, enabled = true)) }
-    )
-    RulerScrubberRow(
-        label = "Size",
-        value = shadow.size,
-        min = 0f,
-        max = 350f,
-        valueText = shadow.size.roundToInt().toString(),
-        sensitivity = 0.8f,
-        onValueChange = { onUpdate(shadow.copy(size = it, enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.SHADOW_SIZE) },
-        testTag = "shadow_blur_size"
-    )
-    RulerScrubberRow(
-        label = "Alpha",
-        value = shadow.alpha * 100f,
-        min = 0f,
-        max = 100f,
-        valueText = "${(shadow.alpha * 100f).roundToInt()}%",
-        sensitivity = 0.45f,
-        onValueChange = { onUpdate(shadow.copy(alpha = (it / 100f).coerceIn(0f, 1f), enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.SHADOW_ALPHA) },
-        testTag = "shadow_alpha"
-    )
-    RulerScrubberRow(
-        label = "Pos X",
-        value = shadow.offsetX,
-        min = -800f,
-        max = 800f,
-        valueText = shadow.offsetX.roundToInt().toString(),
-        sensitivity = 1.6f,
-        onValueChange = { onUpdate(shadow.copy(offsetX = it, enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.SHADOW_POS_X) },
-        testTag = "shadow_pos_x"
-    )
-    RulerScrubberRow(
-        label = "Pos Y",
-        value = shadow.offsetY,
-        min = -800f,
-        max = 800f,
-        valueText = shadow.offsetY.roundToInt().toString(),
-        sensitivity = 1.6f,
-        onValueChange = { onUpdate(shadow.copy(offsetY = it, enabled = true)) },
-        onValueTap = { onOpenKeypad(ShadowKeypadField.SHADOW_POS_Y) },
-        testTag = "shadow_pos_y"
-    )
+    EffectHeaderRow("Shadow", shadow.enabled, { onUpdate(shadow.copy(enabled = it)) }, onReset)
+    PlacementSegmentedBar(shadow.placement) { onUpdate(shadow.copy(placement = it, enabled = true)) }
+    EffectColorRow(shadow.colorArgb, showColorPicker, onToggleColorPicker) { onUpdate(shadow.copy(colorArgb = it, enabled = true)) }
+    RulerScrubberRow("Size", shadow.size, 0f, 350f, shadow.size.roundToInt().toString(), 0.8f, { onUpdate(shadow.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_SIZE) }, "shadow_blur_size")
+    RulerScrubberRow("Alpha", shadow.alpha * 100f, 0f, 100f, "${(shadow.alpha * 100f).roundToInt()}%", 0.45f, { onUpdate(shadow.copy(alpha = (it / 100f).coerceIn(0f, 1f), enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_ALPHA) }, "shadow_alpha")
+    RulerScrubberRow("Pos X", shadow.offsetX, -800f, 800f, shadow.offsetX.roundToInt().toString(), 1.6f, { onUpdate(shadow.copy(offsetX = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_POS_X) }, "shadow_pos_x")
+    RulerScrubberRow("Pos Y", shadow.offsetY, -800f, 800f, shadow.offsetY.roundToInt().toString(), 1.6f, { onUpdate(shadow.copy(offsetY = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_POS_Y) }, "shadow_pos_y")
 }
 
 @Composable
@@ -420,38 +290,16 @@ private fun EffectHeaderRow(
             .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            color = ShadowTextPrimary,
-            fontFamily = InterFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
-            modifier = Modifier.weight(1f)
-        )
-        // Reset icon right beside the Enable/Disable toggle
-        IconButton(
-            onClick = onReset,
-            modifier = Modifier.testTag("shadow_reset_effect")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.RestartAlt,
-                contentDescription = "Reset $title",
-                tint = ShadowInactiveIcon,
-                modifier = Modifier.size(20.dp)
-            )
+        Text(title, color = ShadowTextPrimary, fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        IconButton(onClick = onReset, modifier = Modifier.testTag("shadow_reset_effect")) {
+            Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset $title", tint = ShadowInactiveIcon, modifier = Modifier.size(20.dp))
         }
-        // Compact coral-orange enable/disable toggle with 48dp accessible hit area
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(14.dp))
-                .clickable(
-                    role = Role.Switch,
-                    onClick = { onToggleEnabled(!enabled) }
-                )
-                .semantics {
-                    contentDescription = if (enabled) "Disable $title" else "Enable $title"
-                }
+                .clickable(role = Role.Switch) { onToggleEnabled(!enabled) }
+                .semantics { contentDescription = if (enabled) "Disable $title" else "Enable $title" }
                 .padding(horizontal = 4.dp, vertical = 6.dp)
                 .testTag("shadow_enable_toggle"),
             contentAlignment = Alignment.Center
@@ -462,11 +310,7 @@ private fun EffectHeaderRow(
                     .height(20.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (enabled) ShadowAccentOrange.copy(alpha = 0.45f) else ShadowActiveTabBg)
-                    .border(
-                        width = 1.dp,
-                        color = if (enabled) ShadowAccentOrange else ShadowTextMuted.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(10.dp)
-                    )
+                    .border(1.dp, if (enabled) ShadowAccentOrange else ShadowTextMuted.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
             ) {
                 Box(
                     modifier = Modifier
@@ -495,13 +339,7 @@ private fun ShadowRailTabButton(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .background(if (isSelected) ShadowActiveTabBg else Color.Transparent)
-            .then(
-                if (isSelected) {
-                    Modifier.border(1.dp, ShadowAccentOrange.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                } else {
-                    Modifier
-                }
-            )
+            .then(if (isSelected) Modifier.border(1.dp, ShadowAccentOrange.copy(alpha = 0.65f), RoundedCornerShape(12.dp)) else Modifier)
             .clickable(onClick = onClick)
             .semantics {
                 selected = isSelected
@@ -516,7 +354,6 @@ private fun ShadowRailTabButton(
             val sw = 2.dp.toPx()
             when (tab) {
                 ShadowToolTab.STROKE -> {
-                    // S-curve node stroke icon matching reference screenshot
                     val path = Path().apply {
                         moveTo(w * 0.25f, h * 0.22f)
                         lineTo(w * 0.68f, h * 0.22f)
@@ -532,7 +369,6 @@ private fun ShadowRailTabButton(
                     drawCircle(iconColor, radius = 3.2.dp.toPx(), center = Offset(w * 0.78f, h * 0.78f), style = Stroke(sw))
                 }
                 ShadowToolTab.BORDER -> {
-                    // Hollow rounded square icon
                     drawRoundRect(
                         color = iconColor,
                         topLeft = Offset(w * 0.16f, h * 0.16f),
@@ -542,7 +378,6 @@ private fun ShadowRailTabButton(
                     )
                 }
                 ShadowToolTab.SHADOW -> {
-                    // Overlapping rounded squares icon
                     val backPath = Path().apply {
                         moveTo(w * 0.36f, h * 0.28f)
                         lineTo(w * 0.74f, h * 0.28f)

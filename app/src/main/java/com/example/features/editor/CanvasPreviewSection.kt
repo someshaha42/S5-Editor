@@ -81,6 +81,9 @@ import com.example.R
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasExportBackground
+import com.example.core.model.DrawingEditorState
+import com.example.core.model.DrawingLayerData
+import com.example.core.model.DrawingStroke
 import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.EffectPlacement
@@ -96,6 +99,8 @@ import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
 import com.example.core.service.SelectionService
 import com.example.core.service.TransformStateService
+import com.example.features.drawing.DrawingCanvasEngine
+import com.example.features.drawing.DrawingCanvasOverlay
 import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.findCanvasReferenceLayer
 import com.example.ui.theme.BebasNeueFont
@@ -143,6 +148,12 @@ fun CanvasPreviewSection(
     isPlaying: Boolean = false,
     draftText: TextStyleSettings? = null,
     draftShadowEffects: LayerShadowBundle? = null,
+    drawingState: DrawingEditorState? = null,
+    onDrawingCommitStroke: (DrawingStroke) -> Unit = {},
+    onDrawingCommitMaskStroke: (DrawingStroke) -> Unit = {},
+    onDrawingEraseWholeStroke: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onDrawingFillCanvas: () -> Unit = {},
+    onDrawingEyedropperColor: (Long) -> Unit = {},
     onDoubleTapTextLayer: (String) -> Unit = {},
     gestureBridge: CanvasGestureBridge = rememberCanvasGestureBridge(),
     modifier: Modifier = Modifier
@@ -162,8 +173,9 @@ fun CanvasPreviewSection(
     val canvasCaptureLayer = rememberGraphicsLayer()
     var sampledPixelMap by remember { mutableStateOf<PixelMap?>(null) }
 
-    LaunchedEffect(isEyedropperActive, canvasIntSize) {
-        if (isEyedropperActive && canvasIntSize.width > 0 && canvasIntSize.height > 0) {
+    val needsEyedropperSample = isEyedropperActive || (activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isEyedropperActive == true)
+    LaunchedEffect(needsEyedropperSample, canvasIntSize) {
+        if (needsEyedropperSample && canvasIntSize.width > 0 && canvasIntSize.height > 0) {
             withFrameNanos { }
             sampledPixelMap = runCatching {
                 canvasCaptureLayer.toImageBitmap().toPixelMap()
@@ -255,7 +267,7 @@ fun CanvasPreviewSection(
                         draftText != null &&
                         !selectedIsTextLayer
 
-                    if (visibleLayers.isEmpty() && !showNewDraftText) {
+                    if (visibleLayers.isEmpty() && !showNewDraftText && activeOptionPanel != OptionPanelType.DRAWING) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -336,20 +348,25 @@ fun CanvasPreviewSection(
                                     layer.shadowEffects
                                 }
 
-                                LayerObjectNode(
-                                    layer = displayLayer,
-                                    liveTransformsState = liveTransformsState,
-                                    filter = effectiveFilter,
-                                    shadowEffects = effectiveShadow,
-                                    currentTimeUs = currentTimeUs,
-                                    isPlaying = isPlaying,
-                                    isCropMode = isSelected && activeOptionPanel == OptionPanelType.CROP,
-                                    onTextMeasured = { size ->
-                                        if (size.width > 0 && size.height > 0 && gestureBridge.measuredTextSizes[layer.id] != size) {
-                                            gestureBridge.measuredTextSizes[layer.id] = size
+                                val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
+                                    drawingState?.activeDrawingLayerId == layer.id
+
+                                if (!skipForLiveDrawing) {
+                                    LayerObjectNode(
+                                        layer = displayLayer,
+                                        liveTransformsState = liveTransformsState,
+                                        filter = effectiveFilter,
+                                        shadowEffects = effectiveShadow,
+                                        currentTimeUs = currentTimeUs,
+                                        isPlaying = isPlaying,
+                                        isCropMode = false,
+                                        onTextMeasured = { size ->
+                                            if (size.width > 0 && size.height > 0 && gestureBridge.measuredTextSizes[layer.id] != size) {
+                                                gestureBridge.measuredTextSizes[layer.id] = size
+                                            }
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
 
@@ -368,10 +385,10 @@ fun CanvasPreviewSection(
                 // This ensures gestures starting inside this frame keep tracking smoothly outside canvas bounds.
             }
 
-            // 3. BASIC MINIMAL SELECTION BOUNDARY (hidden temporarily during eyedropper color picking)
+            // 3. BASIC MINIMAL SELECTION BOUNDARY (hidden during Drawing or eyedropper picking)
             val canvasSize = SelectionService.Size2D(canvasWidthPx, canvasHeightPx)
             val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
-            if (selectedLayer != null && activeOptionPanel != OptionPanelType.CROP && !isEyedropperActive && canvasSize.isValid) {
+            if (selectedLayer != null && activeOptionPanel != OptionPanelType.DRAWING && !isEyedropperActive && canvasSize.isValid) {
                 val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
                 Box(modifier = canvasModifier) {
                     SelectionOverlay(
@@ -380,6 +397,22 @@ fun CanvasPreviewSection(
                         baseSize = selectedBaseSize,
                         liveTransformsState = liveTransformsState,
                         fallbackTransform = selectedLayer.baseTransform
+                    )
+                }
+            }
+
+            // 3b. LIVE INTERACTIVE DRAWING OVERLAY
+            if (activeOptionPanel == OptionPanelType.DRAWING && drawingState != null) {
+                Box(modifier = canvasModifier) {
+                    DrawingCanvasOverlay(
+                        drawingState = drawingState,
+                        pixelMap = sampledPixelMap,
+                        onCommitStroke = onDrawingCommitStroke,
+                        onCommitMaskStroke = onDrawingCommitMaskStroke,
+                        onEraseWholeStrokeAt = onDrawingEraseWholeStroke,
+                        onFillCanvas = onDrawingFillCanvas,
+                        onPickEyedropperColor = onDrawingEyedropperColor,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -707,6 +740,21 @@ private fun LayerObjectNode(
                         isPlaceholder = false,
                         onTextMeasured = onTextMeasured
                     )
+                }
+            }
+            LayerType.DRAWING -> {
+                val dd = layer.drawingData ?: DrawingLayerData()
+                val localDensity = LocalDensity.current.density
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawIntoCanvas { canvas ->
+                        DrawingCanvasEngine.drawDrawingLayer(
+                            canvas = canvas.nativeCanvas,
+                            width = size.width,
+                            height = size.height,
+                            data = dd,
+                            density = localDensity
+                        )
+                    }
                 }
             }
             LayerType.VIDEO -> {

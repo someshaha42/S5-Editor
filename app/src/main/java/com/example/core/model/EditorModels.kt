@@ -31,7 +31,7 @@ enum class ExportResolution(val label: String, val bitrateScale: Float) {
 
 @Serializable
 enum class LayerType {
-    VIDEO, PHOTO, TEXT, PNG, VECTOR, AUDIO
+    VIDEO, PHOTO, TEXT, PNG, VECTOR, AUDIO, DRAWING
 }
 
 @Serializable
@@ -455,6 +455,101 @@ data class LayerShadowBundle(
 )
 
 @Serializable
+enum class DrawingToolTab(val label: String) {
+    BRUSH("Brush"),
+    ERASER("Eraser"),
+    FILL("Fill"),
+    SETTINGS("Settings")
+}
+
+@Serializable
+enum class DrawingEraseMode(val label: String) {
+    PIXELS("Pixels"),
+    WHOLE_STROKES("Whole strokes")
+}
+
+@Serializable
+enum class DrawingPressureMode(val label: String) {
+    OFF("Off"),
+    STYLUS("Stylus"),
+    SPEED("Speed")
+}
+
+@Serializable
+enum class DrawingBrushType(val label: String) {
+    CLASSIC("Classic"),
+    DIGITAL_PEN("Digital Pen"),
+    HARD("Hard"),
+    SOFT("Soft"),
+    AIRBRUSH("Airbrush"),
+    DIP_PEN("Dip Pen"),
+    FELT_TIP("Felt Tip"),
+    PENCIL("Pencil"),
+    CHALK("Chalk")
+}
+
+@Serializable
+data class DrawingPoint(
+    val x: Float,
+    val y: Float,
+    val pressure: Float = 1f,
+    val timestampMs: Long = 0L
+)
+
+@Serializable
+data class DrawingStroke(
+    val id: String,
+    val points: List<DrawingPoint>,
+    val colorArgb: Long = 0xFFFF1A1AL,
+    val sizePx: Float = 28f,
+    val opacity: Float = 1f,
+    val hardness: Float = 1f,
+    val smoothing: Float = 0f,
+    val pressureMode: DrawingPressureMode = DrawingPressureMode.OFF,
+    val brushType: DrawingBrushType = DrawingBrushType.CLASSIC,
+    val spacing: Float = 0f,
+    val flow: Float = 1f,
+    val grain: Float = 0f,
+    val isEraser: Boolean = false,
+    val isMaskCut: Boolean = false
+)
+
+@Serializable
+data class DrawingLayerData(
+    val strokes: List<DrawingStroke> = emptyList(),
+    val fillColorArgb: Long? = null
+)
+
+data class DrawingEditorState(
+    val activeTab: DrawingToolTab = DrawingToolTab.BRUSH,
+    val brushColorArgb: Long = 0xFFFF1A1AL,
+    val brushSize: Float = 28f,
+    val brushOpacity: Float = 1f,
+    val brushHardness: Float = 1f,
+    val brushSmoothing: Float = 0f,
+    val pressureMode: DrawingPressureMode = DrawingPressureMode.OFF,
+    val brushType: DrawingBrushType = DrawingBrushType.CLASSIC,
+    val spacing: Float = 0f,
+    val flow: Float = 1f,
+    val grain: Float = 0f,
+    val eraserSize: Float = 64f,
+    val eraseMode: DrawingEraseMode = DrawingEraseMode.PIXELS,
+    val eraserHardness: Float = 1f,
+    val eraserSmoothing: Float = 0f,
+    val isMaskBrushActive: Boolean = false,
+    val maskBrushOn: Boolean = true,
+    val isEyedropperActive: Boolean = false,
+    val showLayersMenu: Boolean = false,
+    val showBrushLibrary: Boolean = false,
+    val showAdvancedSettings: Boolean = false,
+    val activeDrawingLayerId: String? = null,
+    val draftData: DrawingLayerData = DrawingLayerData(),
+    val undoStack: List<DrawingLayerData> = emptyList(),
+    val redoStack: List<DrawingLayerData> = emptyList(),
+    val maskStrokes: List<DrawingStroke> = emptyList()
+)
+
+@Serializable
 data class EditorLayer(
     val id: String,
     val name: String,
@@ -478,6 +573,7 @@ data class EditorLayer(
     val eraserMask: EraserMaskData = EraserMaskData(),
     val background: CanvasBackgroundSettings? = null,
     val shadowEffects: LayerShadowBundle = LayerShadowBundle(),
+    val drawingData: DrawingLayerData? = null,
     val accentColorHex: Long = 0xFF9CA3AF
 ) {
     val endTimeUs: Long get() = startTimeUs + durationUs
@@ -604,7 +700,7 @@ enum class OptionPanelType(val title: String) {
     AUDIO("Audio"),
     TRANSFORM("Transform"),
     TEXT("Text"),
-    CROP("Crop"),
+    DRAWING("Drawing"),
     SHADOW("Shadow"),
     FILTER("Filter"),
     SPEED("Speed"),
