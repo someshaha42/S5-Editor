@@ -254,9 +254,13 @@ private fun ShadowTabContent(
 ) {
     EffectHeaderRow("Shadow", shadow.enabled, { onUpdate(shadow.copy(enabled = it)) }, onReset)
     PlacementSegmentedBar(shadow.placement) { onUpdate(shadow.copy(placement = it, enabled = true)) }
-    EffectColorRow(shadow.colorArgb) { onUpdate(shadow.copy(colorArgb = it, enabled = true)) }
+    val combinedShadowArgb = (shadow.colorArgb and 0x00FFFFFFL) or
+        (((shadow.alpha * 255f).roundToInt().coerceIn(0, 255).toLong()) shl 24)
+    EffectColorRow(combinedShadowArgb) { pickedArgb ->
+        val nextAlpha = (((pickedArgb ushr 24) and 0xFFL) / 255f).coerceIn(0f, 1f)
+        onUpdate(shadow.copy(colorArgb = (pickedArgb or 0xFF000000L), alpha = nextAlpha, enabled = true))
+    }
     RulerScrubberRow("Size", shadow.size, 0f, 350f, shadow.size.roundToInt().toString(), 0.8f, { onUpdate(shadow.copy(size = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_SIZE) }, "shadow_blur_size")
-    RulerScrubberRow("Alpha", shadow.alpha * 100f, 0f, 100f, "${(shadow.alpha * 100f).roundToInt()}%", 0.45f, { onUpdate(shadow.copy(alpha = (it / 100f).coerceIn(0f, 1f), enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_ALPHA) }, "shadow_alpha")
     RulerScrubberRow("Pos X", shadow.offsetX, -800f, 800f, shadow.offsetX.roundToInt().toString(), 1.6f, { onUpdate(shadow.copy(offsetX = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_POS_X) }, "shadow_pos_x")
     RulerScrubberRow("Pos Y", shadow.offsetY, -800f, 800f, shadow.offsetY.roundToInt().toString(), 1.6f, { onUpdate(shadow.copy(offsetY = it, enabled = true)) }, { onOpenKeypad(ShadowKeypadField.SHADOW_POS_Y) }, "shadow_pos_y")
 }

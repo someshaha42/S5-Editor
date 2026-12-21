@@ -837,15 +837,3 @@ private fun StabilizerSliderRow(
     }
 }
 
-@Composable
-internal fun DrawingColorDot(colorArgb: Long, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(20.dp)
-            .clip(CircleShape)
-            .background(Color(colorArgb))
-            .border(1.5.dp, Color.White, CircleShape)
-            .clickable(onClick = onClick)
-    )
-}

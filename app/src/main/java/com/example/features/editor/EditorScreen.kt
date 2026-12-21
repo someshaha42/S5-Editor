@@ -111,7 +111,11 @@ fun EditorScreen(
             .filter { !it.isHidden && it.type != LayerType.AUDIO && state.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
             .sortedBy { it.trackIndex }
     }
+    var pendingPickerEyedropperCallback by remember { mutableStateOf<((Long) -> Unit)?>(null) }
+    val isPickerEyedropperActive = pendingPickerEyedropperCallback != null
+
     val canvasGesturesEnabled = !state.isEyedropperActive &&
+        !isPickerEyedropperActive &&
         state.activeOptionPanel != OptionPanelType.DRAWING &&
         !state.isFullscreenPreview &&
         state.activeOverlay == OverlayScreen.NONE &&
@@ -119,6 +123,7 @@ fun EditorScreen(
 
     BackHandler {
         when {
+            isPickerEyedropperActive -> pendingPickerEyedropperCallback = null
             state.activeOverlay != OverlayScreen.NONE -> viewModel.closeOverlay()
             state.showExportSheet -> viewModel.showExportSheet(false)
             state.editorMode == EditorMode.OPTION_PANEL -> viewModel.closeOptionPanel(false)
@@ -127,6 +132,11 @@ fun EditorScreen(
         }
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.features.panels.tools.LocalColorPickerEyedropper provides { callback ->
+            pendingPickerEyedropperCallback = callback
+        }
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -353,7 +363,7 @@ fun EditorScreen(
                     draftLayerBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
                         state.draftLayerBackground
                     } else null,
-                    isEyedropperActive = state.isEyedropperActive,
+                    isEyedropperActive = state.isEyedropperActive || isPickerEyedropperActive,
                     draftFilter = state.draftFilter,
                     transformStateService = viewModel.transformStateService,
                     onSelectLayer = { viewModel.selectLayer(it) },
@@ -362,7 +372,15 @@ fun EditorScreen(
                         viewModel.updateGestureTransformLive(id, transform, source)
                     },
                     onEndGesture = { viewModel.endGestureSession() },
-                    onEyedropperColorPicked = { colorArgb -> viewModel.onEyedropperColorPicked(colorArgb) },
+                    onEyedropperColorPicked = { colorArgb ->
+                        val cb = pendingPickerEyedropperCallback
+                        if (cb != null) {
+                            pendingPickerEyedropperCallback = null
+                            cb(colorArgb)
+                        } else {
+                            viewModel.onEyedropperColorPicked(colorArgb)
+                        }
+                    },
                     onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                     onOpenMedia = { viewModel.openOptionPanel(OptionPanelType.MEDIA) },
                     isExporting = state.isExporting,
@@ -690,6 +708,28 @@ fun EditorScreen(
             )
         }
 
+        // Hint pill when Eyedropper (+) inside the Color Picker is sampling the live canvas
+        if (isPickerEyedropperActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 62.dp)
+                    .zIndex(32f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.cardElevated)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("color_picker_eyedropper_hint")
+            ) {
+                Text(
+                    text = "Drag on canvas & lift to pick color",
+                    color = palette.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
         // Transient Toast pill
         state.statusToast?.let { msg ->
             Box(
@@ -705,5 +745,6 @@ fun EditorScreen(
                 Text(msg, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
+    }
     }
 }

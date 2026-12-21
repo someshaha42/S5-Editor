@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.SelectAll
@@ -125,24 +124,6 @@ fun DrawingPanelBody(
                         active = false,
                         testTag = "drawing_redo",
                         onClick = onRedo
-                    )
-                    TopActionIcon(
-                        icon = Icons.Rounded.Colorize,
-                        desc = "Eyedropper",
-                        enabled = true,
-                        active = drawingState.isEyedropperActive,
-                        testTag = "drawing_eyedropper",
-                        onClick = {
-                            onUpdateState(
-                                drawingState.copy(
-                                    isEyedropperActive = !drawingState.isEyedropperActive,
-                                    isMaskBrushActive = false,
-                                    showScalePanel = false,
-                                    showBrushLibrary = false,
-                                    selectedStrokeId = null
-                                )
-                            )
-                        }
                     )
                     TopActionIcon(
                         icon = Icons.Rounded.Straighten,
@@ -422,14 +403,16 @@ fun DrawingPanelBody(
                                             onValueChange = { onUpdateState(drawingState.copy(brushSize = it)) },
                                             testTag = "drawing_settings_size"
                                         )
-                                        DrawingSliderRow(
-                                            label = "Opacity",
-                                            value = drawingState.brushOpacity * 100f,
-                                            range = 5f..100f,
-                                            valueText = "${(drawingState.brushOpacity * 100f).roundToInt()}%",
-                                            onValueChange = { onUpdateState(drawingState.copy(brushOpacity = (it / 100f).coerceIn(0.05f, 1f))) },
-                                            testTag = "drawing_settings_opacity"
-                                        )
+                                        if (drawingState.brushType.isImageEffectBrush) {
+                                            DrawingSliderRow(
+                                                label = "Opacity",
+                                                value = drawingState.brushOpacity * 100f,
+                                                range = 5f..100f,
+                                                valueText = "${(drawingState.brushOpacity * 100f).roundToInt()}%",
+                                                onValueChange = { onUpdateState(drawingState.copy(brushOpacity = (it / 100f).coerceIn(0.05f, 1f))) },
+                                                testTag = "drawing_settings_opacity"
+                                            )
+                                        }
                                         DrawingSliderRow(
                                             label = "Hardness",
                                             value = drawingState.brushHardness * 100f,

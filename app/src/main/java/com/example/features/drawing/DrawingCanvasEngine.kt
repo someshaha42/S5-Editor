@@ -129,12 +129,14 @@ object DrawingCanvasEngine {
         }
 
         val raw = stroke.colorArgb.toInt()
-        val baseA = Color.alpha(raw).takeIf { it > 0 } ?: 255
+        val baseA = Color.alpha(raw)
+        if (baseA <= 0) return
         val r = Color.red(raw)
         val g = Color.green(raw)
         val b = Color.blue(raw)
-        val effOpacity = (stroke.opacity * stroke.flow).coerceIn(0.04f, 1f)
-        val mainAlpha = (baseA * effOpacity).toInt().coerceIn(10, 255)
+        val effOpacity = (stroke.opacity * stroke.flow).coerceIn(0f, 1f)
+        val mainAlpha = (baseA * effOpacity).toInt().coerceIn(0, 255)
+        if (mainAlpha <= 0) return
         val mainColor = Color.argb(mainAlpha, r, g, b)
 
         val hasRotation = !stroke.isEraser && stroke.rotationDeg != 0f && stroke.points.size >= 2
