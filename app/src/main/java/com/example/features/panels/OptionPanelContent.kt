@@ -1,6 +1,7 @@
 package com.example.features.panels
 
 import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,9 +32,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +56,7 @@ import com.example.core.model.FilterSettings
 import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
+import com.example.core.model.LineCurveData
 import com.example.core.model.OptionPanelType
 import com.example.core.model.ShadowToolTab
 import com.example.core.model.StepCurveData
@@ -58,6 +65,7 @@ import com.example.core.model.TransformMoveAxis
 import com.example.core.model.TransformRotationAxis
 import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
+import com.example.core.service.KeyframeGraphService
 import com.example.features.editor.S5UiState
 import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.DrawingPanelBody
@@ -102,6 +110,10 @@ fun OptionPanelSection(
     onUpdateBezierHandles: (BezierControlPoint, BezierControlPoint) -> Unit = { _, _ -> },
     onUpdateBounceCurve: (BounceCurveData) -> Unit = {},
     onUpdateStepCurve: (StepCurveData) -> Unit = {},
+    onUpdateLineCurve: (LineCurveData) -> Unit = {},
+    onUpdateGraphPlayheadX: (Float) -> Unit = {},
+    onToggleGraphKeyframePoint: () -> Unit = {},
+    onMoveGraphCustomPoint: (String, Float, Float) -> Unit = { _, _, _ -> },
     onSelectTransformTab: (TransformToolTab) -> Unit = {},
     onSelectTransformMoveAxis: (TransformMoveAxis) -> Unit = {},
     onSelectTransformRotationAxis: (TransformRotationAxis) -> Unit = {},
@@ -220,6 +232,31 @@ fun OptionPanelSection(
                         )
                     }
                 }
+                if (panel == OptionPanelType.CURVE_GRAPH) {
+                    val hasPointAtPlayhead = KeyframeGraphService.findCustomPointNear(
+                        points = state.graphEditor.draftPoints,
+                        x = state.graphEditor.playheadX,
+                        toleranceX = 0.045f
+                    ) != null
+                    IconButton(
+                        onClick = onToggleGraphKeyframePoint,
+                        modifier = Modifier
+                            .testTag("graph_header_add_remove_point")
+                            .semantics {
+                                contentDescription = if (hasPointAtPlayhead) {
+                                    "Remove keyframe point"
+                                } else {
+                                    "Add keyframe point"
+                                }
+                            }
+                    ) {
+                        GraphKeyframeToggleIcon(
+                            isRemove = hasPointAtPlayhead,
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onApply,
                     modifier = Modifier.testTag("option_panel_apply")
@@ -280,7 +317,10 @@ fun OptionPanelSection(
                         onSelectTab = onSelectGraphTab,
                         onUpdateBezierHandles = onUpdateBezierHandles,
                         onUpdateBounce = onUpdateBounceCurve,
-                        onUpdateStep = onUpdateStepCurve
+                        onUpdateStep = onUpdateStepCurve,
+                        onUpdateLine = onUpdateLineCurve,
+                        onUpdatePlayheadX = onUpdateGraphPlayheadX,
+                        onMoveCustomPoint = onMoveGraphCustomPoint
                     )
                     OptionPanelType.SPEED -> SpeedPanelBody(
                         speed = state.draftSpeed,
@@ -358,6 +398,47 @@ fun OptionPanelSection(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Outlined circle with a `+` or `-` badge at the upper-right, matching the graph header keyframe icon.
+ */
+@Composable
+private fun GraphKeyframeToggleIcon(
+    isRemove: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 2.dp.toPx()
+        val circleRadius = size.minDimension * 0.30f
+        val circleCenter = Offset(size.width * 0.42f, size.height * 0.58f)
+        drawCircle(
+            color = tint,
+            radius = circleRadius,
+            center = circleCenter,
+            style = Stroke(width = stroke)
+        )
+
+        val badgeCenter = Offset(size.width * 0.78f, size.height * 0.24f)
+        val arm = size.minDimension * 0.14f
+        drawLine(
+            color = tint,
+            start = Offset(badgeCenter.x - arm, badgeCenter.y),
+            end = Offset(badgeCenter.x + arm, badgeCenter.y),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        if (!isRemove) {
+            drawLine(
+                color = tint,
+                start = Offset(badgeCenter.x, badgeCenter.y - arm),
+                end = Offset(badgeCenter.x, badgeCenter.y + arm),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
         }
     }
 }

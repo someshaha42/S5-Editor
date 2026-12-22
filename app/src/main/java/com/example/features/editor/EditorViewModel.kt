@@ -29,12 +29,14 @@ import com.example.core.model.ExportHistoryEntry
 import com.example.core.model.ExportResolution
 import com.example.core.model.FilterSettings
 import com.example.core.model.GraphEditorState
+import com.example.core.model.GraphKeyframePoint
 import com.example.core.model.InterpolationMode
 import com.example.core.model.InterpolationSettings
 import com.example.core.model.KeyframeData
 import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
+import com.example.core.model.LineCurveData
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
 import com.example.core.model.PlaybackState
@@ -2008,6 +2010,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val endKf = segmentPair?.second
         val origInterp = startKf?.interpolation ?: InterpolationSettings()
         val initialTab = when (origInterp.mode) {
+            InterpolationMode.LINE_CURVE -> KeyframeGraphTab.LINE
             InterpolationMode.BOUNCE_CURVE -> KeyframeGraphTab.BOUNCE
             InterpolationMode.STEP_CURVE -> KeyframeGraphTab.STEP
             else -> KeyframeGraphTab.BEZIER
@@ -2036,8 +2039,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     activeTab = initialTab,
                     draftCurve = curve,
                     draftPreset = preset,
+                    draftLine = KeyframeGraphService.sanitizeLine(origInterp.lineCurve),
                     draftBounce = KeyframeGraphService.sanitizeBounce(origInterp.bounceCurve),
                     draftStep = KeyframeGraphService.sanitizeStep(origInterp.stepCurve),
+                    draftPoints = origInterp.customPoints,
+                    playheadX = segProgress ?: 0.25f,
+                    selectedPointId = null,
                     segmentProgress = segProgress
                 )
             )
@@ -2049,6 +2056,112 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(graphEditor = it.graphEditor.copy(activeTab = tab))
         }
         applyGraphDraftLive()
+    }
+
+    fun updateLineCurve(data: LineCurveData) {
+        _uiState.update {
+            it.copy(
+                graphEditor = it.graphEditor.copy(
+                    activeTab = KeyframeGraphTab.LINE,
+                    draftLine = data
+                )
+            )
+        }
+        applyGraphDraftLive()
+    }
+
+    fun updateGraphPlayheadX(x: Float) {
+        val clamped = if (x.isFinite()) x.coerceIn(0f, 1f) else 0f
+        _uiState.update {
+            it.copy(graphEditor = it.graphEditor.copy(playheadX = clamped))
+        }
+    }
+
+    fun toggleGraphKeyframePointAtPlayhead() {
+        val graph = _uiState.value.graphEditor
+        val existing = KeyframeGraphService.findCustomPointNear(
+            points = graph.draftPoints,
+            x = graph.playheadX,
+            toleranceX = 0.045f
+        )
+        if (existing != null) {
+            val nextPoints = KeyframeGraphService.removeCustomPoint(graph.draftPoints, existing.id)
+            _uiState.update {
+                it.copy(
+                    graphEditor = it.graphEditor.copy(
+                        draftPoints = nextPoints,
+                        selectedPointId = null
+                    )
+                )
+            }
+        } else {
+            val yVal = evaluateCurrentGraphY(graph, graph.playheadX.toDouble()).toFloat()
+            val (nextPoints, addedId) = KeyframeGraphService.addOrUpdateCustomPoint(
+                points = graph.draftPoints,
+                x = graph.playheadX,
+                y = yVal
+            )
+            _uiState.update {
+                it.copy(
+                    graphEditor = it.graphEditor.copy(
+                        draftPoints = nextPoints,
+                        selectedPointId = addedId
+                    )
+                )
+            }
+        }
+        applyGraphDraftLive()
+    }
+
+    fun moveGraphCustomPoint(pointId: String, x: Float, y: Float) {
+        val graph = _uiState.value.graphEditor
+        val updatedPoints = KeyframeGraphService.moveCustomPoint(graph.draftPoints, pointId, x, y)
+        val moved = updatedPoints.firstOrNull { it.id == pointId }
+        _uiState.update {
+            it.copy(
+                graphEditor = it.graphEditor.copy(
+                    draftPoints = updatedPoints,
+                    selectedPointId = pointId,
+                    playheadX = moved?.x ?: it.graphEditor.playheadX
+                )
+            )
+        }
+        applyGraphDraftLive()
+    }
+
+    private fun evaluateCurrentGraphY(graph: GraphEditorState, x: Double): Double {
+        return when (graph.activeTab) {
+            KeyframeGraphTab.LINE -> {
+                if (graph.draftPoints.isNotEmpty()) {
+                    KeyframeGraphService.evaluateCustomPointsDouble(
+                        normalizedTime = x,
+                        startX = graph.draftLine.point1.x.toDouble(),
+                        startY = graph.draftLine.point1.y.toDouble(),
+                        endX = graph.draftLine.point2.x.toDouble(),
+                        endY = graph.draftLine.point2.y.toDouble(),
+                        customPoints = graph.draftPoints
+                    )
+                } else {
+                    KeyframeGraphService.evaluateLineDouble(x, graph.draftLine)
+                }
+            }
+            KeyframeGraphTab.BEZIER -> {
+                if (graph.draftPoints.isNotEmpty()) {
+                    KeyframeGraphService.evaluateCustomPointsDouble(
+                        normalizedTime = x,
+                        startX = 0.0,
+                        startY = 0.0,
+                        endX = 1.0,
+                        endY = 1.0,
+                        customPoints = graph.draftPoints
+                    )
+                } else {
+                    BezierCurveService.evaluateDouble(x, graph.draftCurve).progress
+                }
+            }
+            KeyframeGraphTab.BOUNCE -> KeyframeGraphService.evaluateBounceDouble(x, graph.draftBounce)
+            KeyframeGraphTab.STEP -> KeyframeGraphService.evaluateStepDouble(x, graph.draftStep)
+        }.coerceIn(0.0, 1.0)
     }
 
     fun updateCurveHandles(p1: BezierControlPoint, p2: BezierControlPoint) {
@@ -2108,7 +2221,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetCurveGraph() {
         when (_uiState.value.graphEditor.activeTab) {
-            KeyframeGraphTab.BEZIER -> selectCurvePreset(CurvePreset.LINEAR)
+            KeyframeGraphTab.LINE -> {
+                _uiState.update {
+                    it.copy(
+                        graphEditor = it.graphEditor.copy(
+                            draftLine = LineCurveData(),
+                            draftPoints = emptyList(),
+                            selectedPointId = null
+                        )
+                    )
+                }
+                applyGraphDraftLive()
+            }
+            KeyframeGraphTab.BEZIER -> {
+                _uiState.update {
+                    it.copy(
+                        graphEditor = it.graphEditor.copy(
+                            draftPoints = emptyList(),
+                            selectedPointId = null
+                        )
+                    )
+                }
+                selectCurvePreset(CurvePreset.LINEAR)
+            }
             KeyframeGraphTab.BOUNCE -> updateBounceCurve(BounceCurveData())
             KeyframeGraphTab.STEP -> updateStepCurve(StepCurveData())
         }
@@ -2120,6 +2255,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun buildInterpolationFromGraphState(graph: GraphEditorState): InterpolationSettings {
         val mode = when (graph.activeTab) {
+            KeyframeGraphTab.LINE -> InterpolationMode.LINE_CURVE
             KeyframeGraphTab.BEZIER -> InterpolationMode.BEZIER_CURVE
             KeyframeGraphTab.BOUNCE -> InterpolationMode.BOUNCE_CURVE
             KeyframeGraphTab.STEP -> InterpolationMode.STEP_CURVE
@@ -2128,8 +2264,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             mode = mode,
             curvePreset = graph.draftPreset,
             curve = graph.draftCurve,
+            lineCurve = graph.draftLine,
             bounceCurve = graph.draftBounce,
             stepCurve = graph.draftStep,
+            customPoints = graph.draftPoints,
             speedGraph = graph.originalInterpolation.speedGraph
         )
     }

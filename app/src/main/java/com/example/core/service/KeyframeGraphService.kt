@@ -1,16 +1,23 @@
 package com.example.core.service
 
+import com.example.core.model.BezierControlPoint
 import com.example.core.model.BounceCurveData
+import com.example.core.model.GraphKeyframePoint
+import com.example.core.model.LineCurveData
 import com.example.core.model.StepCurveData
+import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Pure Kotlin evaluation engines for the Bounce/Oscillate and Step/Staircase
- * keyframe easing graphs with Double-precision internal math to eliminate
- * cumulative timing/amplitude drift and quantization jitter.
+ * Pure Kotlin evaluation engines for the Line (perimeter-constrained), Bounce/Oscillate,
+ * Step/Staircase, and custom control-point keyframe easing graphs with Double-precision
+ * internal math to eliminate cumulative timing/amplitude drift and quantization jitter.
  */
 object KeyframeGraphService {
 
@@ -18,6 +25,9 @@ object KeyframeGraphService {
     const val MAX_BOUNCE_X = 0.98f
     const val MIN_STEP_COUNT = 1
     const val MAX_STEP_COUNT = 20
+    const val MIN_POINT_GAP = 0.04f
+    const val DEFAULT_CORNER_RX = 0.055f
+    const val DEFAULT_CORNER_RY = 0.085f
 
     private const val MAX_BOUNCES = 96
     private const val BOUNCE_NEGLIGIBLE_DEPTH = 1e-4
@@ -37,6 +47,240 @@ object KeyframeGraphService {
             rampSmoothness = ramp,
             strength = strength
         )
+    }
+
+    /**
+     * Projects any normalized point `(x, y)` in `[0, 1] x [0, 1]` strictly onto the outer
+     * rounded-rectangle border with radii `(cornerRx, cornerRy)`.
+     * Endpoints can rotate smoothly around all 4 edges & rounded corners, and can NEVER
+     * enter the interior/center of the graph.
+     */
+    fun projectToRoundedRectPerimeter(
+        x: Float,
+        y: Float,
+        cornerRx: Float = DEFAULT_CORNER_RX,
+        cornerRy: Float = DEFAULT_CORNER_RY
+    ): BezierControlPoint {
+        val rx = (if (cornerRx.isFinite()) cornerRx else DEFAULT_CORNER_RX).toDouble().coerceIn(0.0, 0.45)
+        val ry = (if (cornerRy.isFinite()) cornerRy else DEFAULT_CORNER_RY).toDouble().coerceIn(0.0, 0.45)
+        val px = (if (x.isFinite()) x else 0f).toDouble().coerceIn(0.0, 1.0)
+        val py = (if (y.isFinite()) y else 0.5f).toDouble().coerceIn(0.0, 1.0)
+
+        val inCornerX = px < rx || px > 1.0 - rx
+        val inCornerY = py < ry || py > 1.0 - ry
+        if (rx > 1e-4 && ry > 1e-4 && inCornerX && inCornerY) {
+            val isLeft = px < 0.5
+            val isBottom = py < 0.5
+            val cx = if (isLeft) rx else 1.0 - rx
+            val cy = if (isBottom) ry else 1.0 - ry
+            val signX = if (isLeft) -1.0 else 1.0
+            val signY = if (isBottom) -1.0 else 1.0
+
+            val ux = abs((px - cx) / rx)
+            val uy = abs((py - cy) / ry)
+            val len = sqrt(ux * ux + uy * uy)
+            val (nx, ny) = if (len < 1e-6) {
+                val diag = sqrt(0.5)
+                diag to diag
+            } else {
+                (ux / len) to (uy / len)
+            }
+            val outX = (cx + signX * nx * rx).coerceIn(0.0, 1.0)
+            val outY = (cy + signY * ny * ry).coerceIn(0.0, 1.0)
+            return BezierControlPoint(outX.toFloat(), outY.toFloat())
+        }
+
+        // Straight-edge region or center: project strictly to the nearest border edge
+        val dLeft = abs(px)
+        val dRight = abs(1.0 - px)
+        val dBottom = abs(py)
+        val dTop = abs(1.0 - py)
+        val minDist = minOf(dLeft, dRight, dBottom, dTop)
+
+        return when (minDist) {
+            dLeft -> BezierControlPoint(0f, py.coerceIn(ry, 1.0 - ry).toFloat())
+            dRight -> BezierControlPoint(1f, py.coerceIn(ry, 1.0 - ry).toFloat())
+            dBottom -> BezierControlPoint(px.coerceIn(rx, 1.0 - rx).toFloat(), 0f)
+            else -> BezierControlPoint(px.coerceIn(rx, 1.0 - rx).toFloat(), 1f)
+        }
+    }
+
+    fun sanitizeLine(
+        data: LineCurveData,
+        cornerRx: Float = DEFAULT_CORNER_RX,
+        cornerRy: Float = DEFAULT_CORNER_RY
+    ): LineCurveData = LineCurveData(
+        point1 = projectToRoundedRectPerimeter(data.point1.x, data.point1.y, cornerRx, cornerRy),
+        point2 = projectToRoundedRectPerimeter(data.point2.x, data.point2.y, cornerRx, cornerRy)
+    )
+
+    fun evaluateLineDouble(normalizedTime: Double, rawData: LineCurveData): Double {
+        val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
+        val p1x = rawData.point1.x.toDouble().coerceIn(0.0, 1.0)
+        val p1y = rawData.point1.y.toDouble().coerceIn(0.0, 1.0)
+        val p2x = rawData.point2.x.toDouble().coerceIn(0.0, 1.0)
+        val p2y = rawData.point2.y.toDouble().coerceIn(0.0, 1.0)
+
+        val (ax, ay, bx, by) = if (p1x <= p2x) {
+            arrayOf(p1x, p1y, p2x, p2y)
+        } else {
+            arrayOf(p2x, p2y, p1x, p1y)
+        }
+        val span = bx - ax
+        if (span < 1e-4) {
+            return if (t < ax) ay else by
+        }
+        if (t <= ax) return ay
+        if (t >= bx) return by
+        val u = ((t - ax) / span).coerceIn(0.0, 1.0)
+        val y = ay + (by - ay) * u
+        return if (y.isFinite()) y.coerceIn(0.0, 1.0) else ay
+    }
+
+    fun evaluateLine(normalizedTime: Float, rawData: LineCurveData): Float =
+        evaluateLineDouble(normalizedTime.toDouble(), rawData).toFloat()
+
+    // ---- Custom control-point helpers (header O+ / O- & vertical white slider) ----
+
+    fun findCustomPointNear(
+        points: List<GraphKeyframePoint>,
+        x: Float,
+        toleranceX: Float = 0.045f
+    ): GraphKeyframePoint? = points
+        .minByOrNull { abs(it.x - x) }
+        ?.takeIf { abs(it.x - x) <= toleranceX }
+
+    fun addOrUpdateCustomPoint(
+        points: List<GraphKeyframePoint>,
+        x: Float,
+        y: Float
+    ): Pair<List<GraphKeyframePoint>, String> {
+        val cx = (if (x.isFinite()) x else 0.5f).coerceIn(MIN_POINT_GAP, 1f - MIN_POINT_GAP)
+        val cy = (if (y.isFinite()) y else 0.5f).coerceIn(0f, 1f)
+        val existing = findCustomPointNear(points, cx, toleranceX = MIN_POINT_GAP * 0.9f)
+        if (existing != null) {
+            val next = points.map { if (it.id == existing.id) it.copy(y = cy) else it }
+            return next to existing.id
+        }
+        val id = "gp_${UUID.randomUUID().toString().take(8)}"
+        val next = (points + GraphKeyframePoint(id = id, x = cx, y = cy)).sortedBy { it.x }
+        return next to id
+    }
+
+    fun moveCustomPoint(
+        points: List<GraphKeyframePoint>,
+        pointId: String,
+        newX: Float,
+        newY: Float
+    ): List<GraphKeyframePoint> {
+        val sorted = points.sortedBy { it.x }.toMutableList()
+        val idx = sorted.indexOfFirst { it.id == pointId }
+        if (idx == -1) return points
+        val minX = if (idx == 0) MIN_POINT_GAP else sorted[idx - 1].x + MIN_POINT_GAP
+        val maxX = if (idx == sorted.lastIndex) 1f - MIN_POINT_GAP else sorted[idx + 1].x - MIN_POINT_GAP
+        val cx = if (minX <= maxX) {
+            (if (newX.isFinite()) newX else sorted[idx].x).coerceIn(minX, maxX)
+        } else {
+            sorted[idx].x
+        }
+        val cy = (if (newY.isFinite()) newY else sorted[idx].y).coerceIn(0f, 1f)
+        sorted[idx] = sorted[idx].copy(x = cx, y = cy)
+        return sorted
+    }
+
+    fun removeCustomPoint(
+        points: List<GraphKeyframePoint>,
+        pointId: String
+    ): List<GraphKeyframePoint> = points.filterNot { it.id == pointId }
+
+    /**
+     * Smooth Double-precision Fritsch-Carlson Monotone Cubic Hermite spline through
+     * `(startX, startY) -> customPoints -> (endX, endY)`. Zero overshoot and jitter-free.
+     */
+    fun evaluateCustomPointsDouble(
+        normalizedTime: Double,
+        startX: Double,
+        startY: Double,
+        endX: Double,
+        endY: Double,
+        customPoints: List<GraphKeyframePoint>
+    ): Double {
+        val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
+        val (sx, sy, ex, ey) = if (startX <= endX) {
+            arrayOf(startX, startY, endX, endY)
+        } else {
+            arrayOf(endX, endY, startX, startY)
+        }
+        val inner = customPoints
+            .filter { it.x.isFinite() && it.y.isFinite() && it.x > sx + 1e-3 && it.x < ex - 1e-3 }
+            .sortedBy { it.x }
+
+        val n = inner.size + 2
+        val xs = DoubleArray(n)
+        val ys = DoubleArray(n)
+        xs[0] = sx.coerceIn(0.0, 1.0)
+        ys[0] = sy.coerceIn(0.0, 1.0)
+        inner.forEachIndexed { i, pt ->
+            xs[i + 1] = pt.x.toDouble().coerceIn(0.0, 1.0)
+            ys[i + 1] = pt.y.toDouble().coerceIn(0.0, 1.0)
+        }
+        xs[n - 1] = ex.coerceIn(0.0, 1.0)
+        ys[n - 1] = ey.coerceIn(0.0, 1.0)
+
+        if (t <= xs[0]) return ys[0]
+        if (t >= xs[n - 1]) return ys[n - 1]
+
+        val delta = DoubleArray(n - 1)
+        for (i in 0 until n - 1) {
+            val h = max(xs[i + 1] - xs[i], 1e-9)
+            delta[i] = (ys[i + 1] - ys[i]) / h
+        }
+        val m = DoubleArray(n)
+        m[0] = delta[0]
+        m[n - 1] = delta[n - 2]
+        for (i in 1 until n - 1) {
+            m[i] = if (delta[i - 1] * delta[i] <= 0.0) 0.0 else (delta[i - 1] + delta[i]) * 0.5
+        }
+        for (i in 0 until n - 1) {
+            if (abs(delta[i]) < 1e-12) {
+                m[i] = 0.0
+                m[i + 1] = 0.0
+            } else {
+                val a = m[i] / delta[i]
+                val b = m[i + 1] / delta[i]
+                val sumSq = a * a + b * b
+                if (sumSq > 9.0) {
+                    val tau = 3.0 / sqrt(sumSq)
+                    m[i] = tau * a * delta[i]
+                    m[i + 1] = tau * b * delta[i]
+                }
+            }
+        }
+
+        var lo = 0
+        var hi = n - 2
+        var seg = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            when {
+                t < xs[mid] -> hi = mid - 1
+                t > xs[mid + 1] -> lo = mid + 1
+                else -> {
+                    seg = mid
+                    break
+                }
+            }
+        }
+        val h = max(xs[seg + 1] - xs[seg], 1e-9)
+        val s = ((t - xs[seg]) / h).coerceIn(0.0, 1.0)
+        val s2 = s * s
+        val s3 = s2 * s
+        val h00 = 2.0 * s3 - 3.0 * s2 + 1.0
+        val h10 = s3 - 2.0 * s2 + s
+        val h01 = -2.0 * s3 + 3.0 * s2
+        val h11 = s3 - s2
+        val y = h00 * ys[seg] + h10 * h * m[seg] + h01 * ys[seg + 1] + h11 * h * m[seg + 1]
+        return if (y.isFinite()) y.coerceIn(0.0, 1.0) else ys[seg]
     }
 
     /**

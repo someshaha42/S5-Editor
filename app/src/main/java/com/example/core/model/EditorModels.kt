@@ -58,6 +58,7 @@ enum class SpeedGraphPreset(val label: String) {
 
 @Serializable
 enum class InterpolationMode {
+    LINE_CURVE,
     BEZIER_CURVE,
     BOUNCE_CURVE,
     STEP_CURVE,
@@ -66,6 +67,7 @@ enum class InterpolationMode {
 
 @Serializable
 enum class KeyframeGraphTab(val label: String) {
+    LINE("Line"),
     BEZIER("Bezier"),
     BOUNCE("Bounce"),
     STEP("Step")
@@ -167,6 +169,19 @@ data class StepCurveData(
 )
 
 @Serializable
+data class GraphKeyframePoint(
+    val id: String,
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+data class LineCurveData(
+    val point1: BezierControlPoint = BezierControlPoint(0f, 0.5f),
+    val point2: BezierControlPoint = BezierControlPoint(1f, 0.5f)
+)
+
+@Serializable
 data class InterpolationSettings(
     val mode: InterpolationMode = InterpolationMode.BEZIER_CURVE,
     val curvePreset: CurvePreset = CurvePreset.LINEAR,
@@ -174,8 +189,10 @@ data class InterpolationSettings(
         BezierControlPoint(0.25f, 0.25f),
         BezierControlPoint(0.75f, 0.75f)
     ),
+    val lineCurve: LineCurveData = LineCurveData(),
     val bounceCurve: BounceCurveData = BounceCurveData(),
     val stepCurve: StepCurveData = StepCurveData(),
+    val customPoints: List<GraphKeyframePoint> = emptyList(),
     val speedGraph: SpeedGraphData = SpeedGraphData()
 )
 
@@ -752,8 +769,12 @@ data class GraphEditorState(
     val activeTab: KeyframeGraphTab = KeyframeGraphTab.BEZIER,
     val draftCurve: BezierCurveData = BezierCurveData(),
     val draftPreset: CurvePreset = CurvePreset.LINEAR,
+    val draftLine: LineCurveData = LineCurveData(),
     val draftBounce: BounceCurveData = BounceCurveData(),
     val draftStep: StepCurveData = StepCurveData(),
+    val draftPoints: List<GraphKeyframePoint> = emptyList(),
+    val playheadX: Float = 0.25f,
+    val selectedPointId: String? = null,
     val segmentProgress: Float? = null,
     val previewProgress: Float = 0f,
     val showPresetMenu: Boolean = false

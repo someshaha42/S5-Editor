@@ -118,8 +118,34 @@ object KeyframeInterpolationService {
 
         val settings = startKeyframe.interpolation
         val raw = when (settings.mode) {
-            InterpolationMode.BEZIER_CURVE ->
-                AnimationCurveEvaluationService.evaluateProgressDouble(t, settings.curve)
+            InterpolationMode.LINE_CURVE -> {
+                if (settings.customPoints.isNotEmpty()) {
+                    KeyframeGraphService.evaluateCustomPointsDouble(
+                        normalizedTime = t,
+                        startX = settings.lineCurve.point1.x.toDouble(),
+                        startY = settings.lineCurve.point1.y.toDouble(),
+                        endX = settings.lineCurve.point2.x.toDouble(),
+                        endY = settings.lineCurve.point2.y.toDouble(),
+                        customPoints = settings.customPoints
+                    )
+                } else {
+                    KeyframeGraphService.evaluateLineDouble(t, settings.lineCurve)
+                }
+            }
+            InterpolationMode.BEZIER_CURVE -> {
+                if (settings.customPoints.isNotEmpty()) {
+                    KeyframeGraphService.evaluateCustomPointsDouble(
+                        normalizedTime = t,
+                        startX = 0.0,
+                        startY = 0.0,
+                        endX = 1.0,
+                        endY = 1.0,
+                        customPoints = settings.customPoints
+                    )
+                } else {
+                    AnimationCurveEvaluationService.evaluateProgressDouble(t, settings.curve)
+                }
+            }
             InterpolationMode.BOUNCE_CURVE ->
                 KeyframeGraphService.evaluateBounceDouble(t, settings.bounceCurve)
             InterpolationMode.STEP_CURVE ->
