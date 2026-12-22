@@ -520,17 +520,16 @@ fun CanvasPreviewSection(
                 }
             }
 
-            // 3a. LIVE INTERACTIVE MASK OVERLAY
+            // 3a. LIVE INTERACTIVE MASK OVERLAY (covers full preview viewport so 2-finger pinch/rotate never clips near edges)
             if (activeOptionPanel == OptionPanelType.MASK && maskTargetLayer != null && draftMask != null && draftMask.shape != LayerMaskShape.NONE) {
                 val activeTransform = liveTransformsState.value[maskTargetLayer.id] ?: maskTargetLayer.baseTransform
-                Box(modifier = canvasModifier) {
-                    MaskCanvasOverlay(
-                        mask = draftMask,
-                        layerTransform = activeTransform,
-                        onUpdateMask = onUpdateDraftMask,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                MaskCanvasOverlay(
+                    mask = draftMask,
+                    layerTransform = activeTransform,
+                    frameSize = canvasIntSize,
+                    onUpdateMask = onUpdateDraftMask,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             // 3b. LIVE INTERACTIVE DRAWING OVERLAY

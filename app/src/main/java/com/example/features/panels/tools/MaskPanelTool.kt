@@ -351,10 +351,10 @@ fun MaskPanelBody(
                 }
             } else if (mask.shape != LayerMaskShape.NONE) {
                 Text(
-                    text = "Drag green line to rotate • Drag white dot to feather",
+                    text = "1 finger move • 2 fingers zoom & rotate • white dot feather",
                     color = Color(0xFF7B8291),
                     fontFamily = InterFont,
-                    fontSize = 10.5.sp
+                    fontSize = 10.sp
                 )
             } else {
                 Spacer(modifier = Modifier.height(1.dp))
