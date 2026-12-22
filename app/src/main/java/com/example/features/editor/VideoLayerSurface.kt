@@ -121,7 +121,7 @@ fun VideoLayerSurface(
     val context = LocalContext.current
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestCurrentTimeUs by rememberUpdatedState(currentTimeUs)
-    val latestSpeed by rememberUpdatedState(layer.speedMultiplier.coerceIn(0.25f, 4f))
+    val latestSpeed by rememberUpdatedState(layer.speedMultiplier.coerceIn(0.1f, 10f))
     val latestVolume by rememberUpdatedState(layer.audio.volume.coerceIn(0f, 1f))
     val latestStartTimeUs by rememberUpdatedState(layer.startTimeUs)
 

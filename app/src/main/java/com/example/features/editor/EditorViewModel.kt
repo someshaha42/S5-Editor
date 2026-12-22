@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.model.AspectRatioPreset
-import com.example.core.model.AudioFxChain
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
 import com.example.core.model.BorderEffectData
@@ -55,8 +54,11 @@ import com.example.core.model.TransformRotationAxis
 import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
+import com.example.core.model.ClipSpeedCurveData
+import com.example.core.model.ClipSpeedMode
 import com.example.core.service.AutomaticKeyframeService
 import com.example.core.service.BezierCurveService
+import com.example.core.service.ClipSpeedCurveService
 import com.example.core.service.KeyframeGraphService
 import com.example.core.service.KeyframeHistoryService
 import com.example.core.service.KeyframeInterpolationService
@@ -111,7 +113,6 @@ data class S5UiState(
     val activeExportFormat: String? = null,
     val exportProgress: Float = 0f,
     val exportMessage: String? = null,
-    val showAudioQuickPopup: Boolean = false,
     val statusToast: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -128,6 +129,9 @@ data class S5UiState(
     val draftSpeed: Float = 1f,
     val draftKeepPitch: Boolean = true,
     val draftPitch: Float = 0f,
+    val draftSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
+    val draftSpeedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
+    val draftSpeedBaseDurationUs: Long = 2_060_000L,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
     val canvasBackgroundTarget: CanvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
     val draftLayerBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
@@ -136,8 +140,6 @@ data class S5UiState(
     val graphEditor: GraphEditorState = GraphEditorState(),
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
     val draftEraserMask: EraserMaskData = EraserMaskData(),
-    val draftAudioFx: AudioFxChain = AudioFxChain(),
-    val draftEqBands: List<Float> = List(10) { 0f },
     // Transform Option Panel state
     val draftTransform: TransformState = TransformState(),
     val transformTab: TransformToolTab = TransformToolTab.MOVE,
@@ -417,15 +419,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 selectedLayerId = nextId,
-                activeKeyframeId = activeKf?.id,
-                showAudioQuickPopup = false
+                activeKeyframeId = activeKf?.id
             )
         }
-    }
-
-    fun toggleAudioQuickPopup() {
-        if (_uiState.value.playback.isPlaying) stopPlayback()
-        _uiState.update { it.copy(showAudioQuickPopup = !it.showAudioQuickPopup) }
     }
 
     fun addMediaLayer(uri: Uri?, isVideo: Boolean, name: String, useDemoArt: Boolean = false) {
@@ -475,32 +471,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-    }
-
-    fun addAudioLayer(name: String, uri: String? = null) {
-        val state = _uiState.value
-        val project = state.activeProject ?: return
-        val trackIdx = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
-        val layer = EditorLayer(
-            id = UUID.randomUUID().toString(),
-            name = name,
-            type = LayerType.AUDIO,
-            mediaUri = uri,
-            startTimeUs = state.playback.currentTimeUs,
-            durationUs = 6_000_000L,
-            trackIndex = trackIdx,
-            accentColorHex = 0xFF2E8B7A
-        )
-        updateActiveProject(pushUndo = true) { it.copy(layers = it.layers + layer) }
-        selectLayer(layer.id)
-        closeOptionPanel(applyChanges = false)
-        showToast("Added audio: $name")
-    }
-
-    fun extractAudioFromSelectedVideo() {
-        val selected = _uiState.value.selectedLayer ?: return
-        addAudioLayer("${selected.name.substringBeforeLast('.')}_audio.mp3", selected.mediaUri)
-        _uiState.update { it.copy(showAudioQuickPopup = false) }
     }
 
     fun addTextLayer(style: TextStyleSettings) {
@@ -1318,7 +1288,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (panel in listOf(
                 OptionPanelType.SHADOW,
                 OptionPanelType.FILTER,
-                OptionPanelType.SPEED,
                 OptionPanelType.VOLUME,
                 OptionPanelType.TRANSFORM
             ) && layer == null
@@ -1346,7 +1315,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 editorMode = EditorMode.OPTION_PANEL,
                 activeOptionPanel = panel,
                 isLayoutAdjustMode = false,
-                showAudioQuickPopup = false,
                 draftShadow = layer?.shadowEffects ?: LayerShadowBundle(),
                 shadowTab = ShadowToolTab.SHADOW,
                 draftTransform = currentLiveTransform,
@@ -1368,6 +1336,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSpeed = layer?.speedMultiplier ?: 1f,
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
                 draftPitch = layer?.audio?.pitchSemitones ?: 0f,
+                draftSpeedMode = layer?.speedMode ?: ClipSpeedMode.SPEED,
+                draftSpeedCurve = layer?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
+                draftSpeedBaseDurationUs = layer?.durationUs ?: 2_060_000L,
                 draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = targetBgLayer?.id,
@@ -1718,7 +1689,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDraftSpeed(speed: Float, keepPitch: Boolean, pitch: Float) {
-        _uiState.update { it.copy(draftSpeed = speed.coerceIn(0.5f, 5f), draftKeepPitch = keepPitch, draftPitch = pitch) }
+        _uiState.update {
+            it.copy(
+                draftSpeed = speed.coerceIn(0.5f, 5f),
+                draftKeepPitch = keepPitch,
+                draftPitch = pitch.coerceIn(-12f, 12f)
+            )
+        }
+    }
+
+    fun updateDraftSpeedMode(mode: ClipSpeedMode) {
+        _uiState.update { it.copy(draftSpeedMode = mode) }
+    }
+
+    fun updateDraftSpeedCurve(curve: ClipSpeedCurveData) {
+        _uiState.update { it.copy(draftSpeedCurve = ClipSpeedCurveService.normalize(curve)) }
     }
 
     fun setCanvasBackgroundTarget(target: CanvasBackgroundTarget) {
@@ -1875,14 +1860,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         })
                     }
                 }
-                OptionPanelType.SPEED -> if (layer != null) {
-                    updateActiveProject(pushUndo = true) { p ->
-                        p.copy(layers = p.layers.map {
-                            if (it.id == layer.id) it.copy(
-                                speedMultiplier = state.draftSpeed,
-                                audio = it.audio.copy(keepPitch = state.draftKeepPitch, pitchSemitones = state.draftPitch)
-                            ) else it
-                        })
+                OptionPanelType.SPEED -> {
+                    val target = layer ?: state.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
+                    if (target != null) {
+                        val effectiveMultiplier = if (state.draftSpeedMode == ClipSpeedMode.GRAPH) {
+                            ClipSpeedCurveService.computeAverageSpeedMultiplier(state.draftSpeedCurve)
+                        } else {
+                            state.draftSpeed
+                        }
+                        updateActiveProject(pushUndo = true) { p ->
+                            p.copy(layers = p.layers.map {
+                                if (it.id == target.id) it.copy(
+                                    speedMultiplier = effectiveMultiplier,
+                                    speedMode = state.draftSpeedMode,
+                                    speedCurve = ClipSpeedCurveService.normalize(state.draftSpeedCurve),
+                                    audio = it.audio.copy(
+                                        keepPitch = state.draftKeepPitch,
+                                        pitchSemitones = if (state.draftKeepPitch) 0f else state.draftPitch
+                                    )
+                                ) else it
+                            })
+                        }
+                    } else {
+                        showToast("Select a layer to apply speed")
                     }
                 }
                 OptionPanelType.CANVAS_BACKGROUND -> {
@@ -2028,7 +2028,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeOptionPanel = OptionPanelType.CURVE_GRAPH,
                 activeOverlay = OverlayScreen.NONE,
                 isLayoutAdjustMode = false,
-                showAudioQuickPopup = false,
                 graphEditor = GraphEditorState(
                     segment = segData,
                     originalInterpolation = origInterp,
@@ -2298,62 +2297,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         _uiState.update { it.copy(activeOverlay = OverlayScreen.NONE) }
         showToast("Mask applied")
-    }
-
-    fun openAudioFxTool() {
-        val layer = _uiState.value.selectedLayer ?: run {
-            showToast("Select an audio or video layer")
-            return
-        }
-        _uiState.update {
-            it.copy(activeOverlay = OverlayScreen.AUDIO_FX, draftAudioFx = layer.audio.fxChain, showAudioQuickPopup = false)
-        }
-    }
-
-    fun updateDraftAudioFx(fx: AudioFxChain) {
-        _uiState.update { it.copy(draftAudioFx = fx) }
-    }
-
-    fun confirmAudioFx() {
-        val layerId = _uiState.value.selectedLayerId ?: return
-        val fx = _uiState.value.draftAudioFx
-        updateActiveProject(pushUndo = true) { p ->
-            p.copy(layers = p.layers.map { if (it.id == layerId) it.copy(audio = it.audio.copy(fxChain = fx)) else it })
-        }
-        _uiState.update { it.copy(activeOverlay = OverlayScreen.NONE) }
-        showToast("FX chain applied")
-    }
-
-    fun openEqTool() {
-        val layer = _uiState.value.selectedLayer ?: run {
-            showToast("Select an audio or video layer")
-            return
-        }
-        _uiState.update {
-            it.copy(activeOverlay = OverlayScreen.EQ, draftEqBands = layer.audio.eqBandsDb, showAudioQuickPopup = false)
-        }
-    }
-
-    fun updateDraftEqBand(index: Int, db: Float) {
-        _uiState.update { state ->
-            val next = state.draftEqBands.toMutableList()
-            if (index in next.indices) next[index] = db.coerceIn(-12f, 12f)
-            state.copy(draftEqBands = next)
-        }
-    }
-
-    fun resetDraftEq() {
-        _uiState.update { it.copy(draftEqBands = List(10) { 0f }) }
-    }
-
-    fun confirmEq() {
-        val layerId = _uiState.value.selectedLayerId ?: return
-        val bands = _uiState.value.draftEqBands
-        updateActiveProject(pushUndo = true) { p ->
-            p.copy(layers = p.layers.map { if (it.id == layerId) it.copy(audio = it.audio.copy(eqBandsDb = bands)) else it })
-        }
-        _uiState.update { it.copy(activeOverlay = OverlayScreen.NONE) }
-        showToast("EQ applied")
     }
 
     fun closeOverlay() {

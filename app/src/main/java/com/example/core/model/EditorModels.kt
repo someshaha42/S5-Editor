@@ -601,6 +601,8 @@ data class EditorLayer(
     val isLocked: Boolean = false,
     val isHidden: Boolean = false,
     val speedMultiplier: Float = 1.0f,
+    val speedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
+    val speedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
     val baseTransform: TransformState = TransformState(),
@@ -616,6 +618,40 @@ data class EditorLayer(
 ) {
     val endTimeUs: Long get() = startTimeUs + durationUs
 }
+
+@Serializable
+enum class ClipSpeedMode {
+    SPEED,
+    GRAPH
+}
+
+@Serializable
+enum class ClipSpeedPreset(val label: String) {
+    NONE("Preset"),
+    MONTAGE("Montage"),
+    HERO_TIME("Hero Time"),
+    BULLET_TIME("Bullet Time"),
+    JUMP_CUT("Jump Cut"),
+    FAST_IN("Fast In"),
+    FAST_OUT("Fast Out"),
+    CUSTOM("Custom")
+}
+
+@Serializable
+data class ClipSpeedPoint(
+    val id: String,
+    val x: Float,
+    val speed: Float = 1.0f
+)
+
+@Serializable
+data class ClipSpeedCurveData(
+    val points: List<ClipSpeedPoint> = listOf(
+        ClipSpeedPoint(id = "speed_start", x = 0f, speed = 1f),
+        ClipSpeedPoint(id = "speed_end", x = 1f, speed = 1f)
+    ),
+    val preset: ClipSpeedPreset = ClipSpeedPreset.NONE
+)
 
 @Serializable
 enum class CanvasBackgroundTarget {
@@ -735,7 +771,6 @@ data class SpeedGraphEditorState(
 
 enum class OptionPanelType(val title: String) {
     MEDIA("Media"),
-    AUDIO("Audio"),
     TRANSFORM("Transform"),
     TEXT("Text"),
     DRAWING("Drawing"),
@@ -756,9 +791,7 @@ enum class OverlayScreen {
     NONE,
     CURVE_GRAPH,
     SPEED_GRAPH,
-    ERASER,
-    AUDIO_FX,
-    EQ
+    ERASER
 }
 
 fun formatTimeUs(timeUs: Long): String {

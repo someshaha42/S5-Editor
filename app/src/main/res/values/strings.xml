@@ -13,7 +13,6 @@
     <string name="export_4k">4K Export</string>
     <string name="thumbnail_label">Thumbnail</string>
     <string name="tool_media">Media</string>
-    <string name="tool_audio">Audio</string>
     <string name="tool_transform">Transform</string>
     <string name="tool_text">Text</string>
     <string name="tool_drawing">Drawing</string>

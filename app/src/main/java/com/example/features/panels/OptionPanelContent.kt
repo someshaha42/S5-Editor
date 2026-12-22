@@ -42,6 +42,8 @@ import com.example.core.model.BezierControlPoint
 import com.example.core.model.BounceCurveData
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
+import com.example.core.model.ClipSpeedCurveData
+import com.example.core.model.ClipSpeedMode
 import com.example.core.model.CropSettings
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.FilterSettings
@@ -57,7 +59,6 @@ import com.example.core.model.TransformRotationAxis
 import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
 import com.example.features.editor.S5UiState
-import com.example.features.panels.tools.AudioPanelBody
 import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.DrawingPanelBody
 import com.example.features.panels.tools.FilterPanelBody
@@ -90,16 +91,12 @@ fun OptionPanelSection(
     onUpdateText: (TextStyleSettings) -> Unit,
     onUpdateVolume: (Float) -> Unit,
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
+    onSelectSpeedMode: (ClipSpeedMode) -> Unit = {},
+    onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit = {},
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
     onSelectBackgroundTarget: (CanvasBackgroundTarget) -> Unit,
     onToggleEyedropper: () -> Unit,
     onAddMediaUri: (Uri?, Boolean, String, Boolean) -> Unit,
-    onAddAudio: (String, String?) -> Unit,
-    onExtractAudio: () -> Unit,
-    onOpenSpeedGraph: () -> Unit,
-    onOpenCurveGraph: () -> Unit,
-    onOpenAudioFx: () -> Unit,
-    onOpenEq: () -> Unit,
     onFlipSelected: () -> Unit,
     onSelectGraphTab: (KeyframeGraphTab) -> Unit = {},
     onUpdateBezierHandles: (BezierControlPoint, BezierControlPoint) -> Unit = { _, _ -> },
@@ -242,7 +239,8 @@ fun OptionPanelSection(
         val isDedicatedCompactCard = panel == OptionPanelType.CURVE_GRAPH ||
             panel == OptionPanelType.TRANSFORM ||
             panel == OptionPanelType.SHADOW ||
-            panel == OptionPanelType.DRAWING
+            panel == OptionPanelType.DRAWING ||
+            panel == OptionPanelType.SPEED
 
         if (isDedicatedCompactCard) {
             Box(
@@ -284,6 +282,17 @@ fun OptionPanelSection(
                         onUpdateBounce = onUpdateBounceCurve,
                         onUpdateStep = onUpdateStepCurve
                     )
+                    OptionPanelType.SPEED -> SpeedPanelBody(
+                        speed = state.draftSpeed,
+                        keepPitch = state.draftKeepPitch,
+                        pitch = state.draftPitch,
+                        speedMode = state.draftSpeedMode,
+                        speedCurve = state.draftSpeedCurve,
+                        originalDurationSec = state.draftSpeedBaseDurationUs.coerceAtLeast(50_000L).toDouble() / 1_000_000.0,
+                        onUpdate = onUpdateSpeed,
+                        onSelectMode = onSelectSpeedMode,
+                        onUpdateSpeedCurve = onUpdateSpeedCurve
+                    )
                     else -> Unit
                 }
             }
@@ -314,26 +323,12 @@ fun OptionPanelSection(
                     ) {
                         when (panel) {
                             OptionPanelType.MEDIA -> MediaPanelBody(onAddMediaUri = onAddMediaUri)
-                            OptionPanelType.AUDIO -> AudioPanelBody(
-                                onAddAudio = onAddAudio,
-                                onExtractAudio = onExtractAudio,
-                                onOpenEq = onOpenEq,
-                                onOpenAudioFx = onOpenAudioFx
-                            )
                             OptionPanelType.TEXT -> TextPanelBody(
                                 style = state.draftText,
                                 focusTrigger = state.focusTextInputTrigger,
                                 onUpdate = onUpdateText
                             )
                             OptionPanelType.FILTER -> FilterPanelBody(filter = state.draftFilter, onUpdate = onUpdateFilter)
-                            OptionPanelType.SPEED -> SpeedPanelBody(
-                                speed = state.draftSpeed,
-                                keepPitch = state.draftKeepPitch,
-                                pitch = state.draftPitch,
-                                onUpdate = onUpdateSpeed,
-                                onOpenSpeedGraph = onOpenSpeedGraph,
-                                onOpenCurveGraph = onOpenCurveGraph
-                            )
                             OptionPanelType.VOLUME -> VolumePanelBody(
                                 volume = state.draftVolume,
                                 fadeIn = state.draftFadeIn,

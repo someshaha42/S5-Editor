@@ -27,9 +27,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.DropdownMenu
@@ -68,8 +68,6 @@ import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
 import com.example.core.service.TimelineTrackingService
-import com.example.features.audiofx.AudioFxScreen
-import com.example.features.audiofx.EqualizerScreen
 import com.example.features.audiofx.EraserMaskScreen
 import com.example.features.editor.tools.BottomToolItem
 import com.example.features.editor.tools.CurveGraphToolButton
@@ -527,16 +525,12 @@ fun EditorScreen(
                                 onUpdateText = { viewModel.updateDraftText(it) },
                                 onUpdateVolume = { viewModel.updateDraftVolume(it) },
                                 onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                                onSelectSpeedMode = { viewModel.updateDraftSpeedMode(it) },
+                                onUpdateSpeedCurve = { viewModel.updateDraftSpeedCurve(it) },
                                 onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
                                 onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
                                 onToggleEyedropper = { viewModel.toggleEyedropper() },
                                 onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
-                                onAddAudio = { name, uri -> viewModel.addAudioLayer(name, uri) },
-                                onExtractAudio = { viewModel.extractAudioFromSelectedVideo() },
-                                onOpenSpeedGraph = { viewModel.openSpeedGraphEditor() },
-                                onOpenCurveGraph = { viewModel.openCurveGraphEditor() },
-                                onOpenAudioFx = { viewModel.openAudioFxTool() },
-                                onOpenEq = { viewModel.openEqTool() },
                                 onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
                                 onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
                                 onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
@@ -633,8 +627,8 @@ fun EditorScreen(
                     BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
                         viewModel.openOptionPanel(OptionPanelType.MEDIA)
                     }
-                    BottomToolItem(Icons.Rounded.MusicNote, stringResource(R.string.tool_audio), "tool_audio") {
-                        viewModel.openOptionPanel(OptionPanelType.AUDIO)
+                    BottomToolItem(Icons.Rounded.Speed, stringResource(R.string.tool_speed), "tool_speed") {
+                        viewModel.openOptionPanel(OptionPanelType.SPEED)
                     }
                     BottomToolItem(Icons.Rounded.OpenWith, stringResource(R.string.tool_transform), "tool_transform") {
                         viewModel.openOptionPanel(OptionPanelType.TRANSFORM)
@@ -682,20 +676,6 @@ fun EditorScreen(
                 onReset = { viewModel.resetSpeedGraph() },
                 onApply = { viewModel.confirmSpeedGraph() },
                 onBack = { viewModel.closeOverlay() }
-            )
-            OverlayScreen.AUDIO_FX -> AudioFxScreen(
-                fx = state.draftAudioFx,
-                onUpdateFx = { viewModel.updateDraftAudioFx(it) },
-                onReset = { viewModel.updateDraftAudioFx(com.example.core.model.AudioFxChain()) },
-                onApply = { viewModel.confirmAudioFx() },
-                onClose = { viewModel.closeOverlay() }
-            )
-            OverlayScreen.EQ -> EqualizerScreen(
-                bandsDb = state.draftEqBands,
-                onUpdateBand = { i, db -> viewModel.updateDraftEqBand(i, db) },
-                onReset = { viewModel.resetDraftEq() },
-                onApply = { viewModel.confirmEq() },
-                onClose = { viewModel.closeOverlay() }
             )
             OverlayScreen.ERASER -> EraserMaskScreen(
                 mask = state.draftEraserMask,
