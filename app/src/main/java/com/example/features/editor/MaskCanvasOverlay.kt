@@ -196,6 +196,13 @@ fun MaskCanvasOverlay(
                     ).toFloat()
                     var twoFingerSnapshot: MaskGestureService.TwoFingerSnapshot? = null
                     var twoFingerIds: Pair<PointerId, PointerId>? = null
+                    var lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
+                    var prevP1: PointF? = null
+                    var prevP2: PointF? = null
+                    var lastMotionTimeMs = down.uptimeMillis
+                    val lockThresholdPx = 14.dp.toPx()
+                    val dwellUnlockMs = 240L
+                    val motionEpsilonPx = 2.8.dp.toPx()
 
                     down.consume()
 
@@ -224,27 +231,69 @@ fun MaskCanvasOverlay(
                             val lp1 = toLocalNow(c1.position)
                             val lp2 = toLocalNow(c2.position)
                             val curPair = Pair(c1.id, c2.id)
+                            val nowMs = maxOf(c1.uptimeMillis, c2.uptimeMillis)
 
-                            // Transition cleanly into TWO_FINGER_TRANSFORM whenever 2+ fingers are down
                             if (dragMode != MaskHandleDrag.TWO_FINGER_TRANSFORM || twoFingerSnapshot == null || twoFingerIds != curPair) {
+                                // Start fresh two-finger session in UNDECIDED state
                                 dragMode = MaskHandleDrag.TWO_FINGER_TRANSFORM
                                 activeDrag = MaskHandleDrag.TWO_FINGER_TRANSFORM
                                 twoFingerIds = curPair
+                                lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
                                 twoFingerSnapshot = MaskGestureService.captureTwoFingerSnapshot(
                                     mask = latestMask,
                                     p1 = lp1,
                                     p2 = lp2
                                 )
+                                prevP1 = lp1
+                                prevP2 = lp2
+                                lastMotionTimeMs = nowMs
                             } else {
-                                val nextMask = MaskGestureService.applyTwoFingerTransform(
-                                    start = twoFingerSnapshot!!,
-                                    p1 = lp1,
-                                    p2 = lp2,
-                                    layerWidth = wNow,
-                                    layerHeight = hNow
-                                )
-                                if (nextMask != latestMask) {
-                                    latestOnUpdate(nextMask)
+                                val p1Last = prevP1
+                                val p2Last = prevP2
+                                val moved = p1Last == null || p2Last == null ||
+                                    MaskGestureService.hasSignificantMotion(p1Last, p2Last, lp1, lp2, motionEpsilonPx)
+
+                                if (moved) {
+                                    // If user paused motion long enough while holding locked intent,
+                                    // re-anchor and allow switching to a new single intent cleanly.
+                                    if (lockedIntent != MaskGestureService.TwoFingerIntent.UNDECIDED &&
+                                        (nowMs - lastMotionTimeMs) >= dwellUnlockMs
+                                    ) {
+                                        lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
+                                        twoFingerSnapshot = MaskGestureService.captureTwoFingerSnapshot(
+                                            mask = latestMask,
+                                            p1 = lp1,
+                                            p2 = lp2
+                                        )
+                                    }
+                                    prevP1 = lp1
+                                    prevP2 = lp2
+                                    lastMotionTimeMs = nowMs
+                                }
+
+                                val snap = twoFingerSnapshot!!
+                                if (lockedIntent == MaskGestureService.TwoFingerIntent.UNDECIDED) {
+                                    lockedIntent = MaskGestureService.detectTwoFingerIntent(
+                                        start = snap,
+                                        p1 = lp1,
+                                        p2 = lp2,
+                                        thresholdPx = lockThresholdPx,
+                                        minRotateDeg = 6f
+                                    )
+                                }
+
+                                if (lockedIntent != MaskGestureService.TwoFingerIntent.UNDECIDED) {
+                                    val nextMask = MaskGestureService.applyTwoFingerTransformLocked(
+                                        start = snap,
+                                        intent = lockedIntent,
+                                        p1 = lp1,
+                                        p2 = lp2,
+                                        layerWidth = wNow,
+                                        layerHeight = hNow
+                                    )
+                                    if (nextMask != latestMask) {
+                                        latestOnUpdate(nextMask)
+                                    }
                                 }
                             }
                             pressed.forEach { it.consume() }
@@ -261,6 +310,9 @@ fun MaskCanvasOverlay(
                                 startLocal = curLocal
                                 twoFingerSnapshot = null
                                 twoFingerIds = null
+                                lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
+                                prevP1 = null
+                                prevP2 = null
                             }
 
                             val startCx = startMask.centerX * wNow
