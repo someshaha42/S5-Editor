@@ -284,6 +284,145 @@ object KeyframeGraphService {
     }
 
     /**
+     * Evaluates an additive smooth monotone Hermite offset spline anchored at `(0, 0)` and `(1, 0)`
+     * on top of any original curve (`BEZIER`, `BOUNCE`, `STEP`).
+     * This preserves 100% of the original curve behavior and handle responsiveness while allowing
+     * optional per-tab control points to bend the curve smoothly through their exact `(x, y)` coordinates.
+     */
+    fun evaluateWithOffsetPointsDouble(
+        normalizedTime: Double,
+        points: List<GraphKeyframePoint>,
+        baseEvaluator: (Double) -> Double
+    ): Double {
+        val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
+        val baseVal = baseEvaluator(t).let { if (it.isFinite()) it.coerceIn(0.0, 1.0) else t }
+        if (points.isEmpty() || t <= 0.0 || t >= 1.0) return baseVal
+
+        val inner = points
+            .filter { it.x.isFinite() && it.y.isFinite() && it.x > 1e-3 && it.x < 1.0 - 1e-3 }
+            .sortedBy { it.x }
+        if (inner.isEmpty()) return baseVal
+
+        val n = inner.size + 2
+        val xs = DoubleArray(n)
+        val ys = DoubleArray(n)
+        xs[0] = 0.0
+        ys[0] = 0.0
+        inner.forEachIndexed { i, pt ->
+            val px = pt.x.toDouble().coerceIn(0.0, 1.0)
+            val py = pt.y.toDouble().coerceIn(0.0, 1.0)
+            val b = baseEvaluator(px).let { if (it.isFinite()) it.coerceIn(0.0, 1.0) else px }
+            xs[i + 1] = px
+            ys[i + 1] = py - b
+        }
+        xs[n - 1] = 1.0
+        ys[n - 1] = 0.0
+
+        val delta = DoubleArray(n - 1)
+        for (i in 0 until n - 1) {
+            val h = max(xs[i + 1] - xs[i], 1e-9)
+            delta[i] = (ys[i + 1] - ys[i]) / h
+        }
+        val m = DoubleArray(n)
+        m[0] = delta[0]
+        m[n - 1] = delta[n - 2]
+        for (i in 1 until n - 1) {
+            m[i] = if (delta[i - 1] * delta[i] <= 0.0) 0.0 else (delta[i - 1] + delta[i]) * 0.5
+        }
+        for (i in 0 until n - 1) {
+            if (abs(delta[i]) < 1e-12) {
+                m[i] = 0.0
+                m[i + 1] = 0.0
+            } else {
+                val a = m[i] / delta[i]
+                val b = m[i + 1] / delta[i]
+                val sumSq = a * a + b * b
+                if (sumSq > 9.0) {
+                    val tau = 3.0 / sqrt(sumSq)
+                    m[i] = tau * a * delta[i]
+                    m[i + 1] = tau * b * delta[i]
+                }
+            }
+        }
+
+        var lo = 0
+        var hi = n - 2
+        var seg = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            when {
+                t < xs[mid] -> hi = mid - 1
+                t > xs[mid + 1] -> lo = mid + 1
+                else -> {
+                    seg = mid
+                    break
+                }
+            }
+        }
+        val h = max(xs[seg + 1] - xs[seg], 1e-9)
+        val s = ((t - xs[seg]) / h).coerceIn(0.0, 1.0)
+        val s2 = s * s
+        val s3 = s2 * s
+        val h00 = 2.0 * s3 - 3.0 * s2 + 1.0
+        val h10 = s3 - 2.0 * s2 + s
+        val h01 = -2.0 * s3 + 3.0 * s2
+        val h11 = s3 - s2
+        val offset = h00 * ys[seg] + h10 * h * m[seg] + h01 * ys[seg + 1] + h11 * h * m[seg + 1]
+        val combined = baseVal + (if (offset.isFinite()) offset else 0.0)
+        return if (combined.isFinite()) combined.coerceIn(0.0, 1.0) else baseVal
+    }
+
+    /**
+     * Evaluates the LINE graph curve as a strictly continuous, monotonic normalized integral
+     * in `[0, 1]`. This guarantees:
+     * - Exact `0.0` at `t = 0.0` and `1.0` at `t = 1.0` (zero jump at keyframe boundaries!)
+     * - Default horizontal flat line `(0, 0.5) -> (1, 0.5)` produces exact linear `t` progress
+     * - Tilted or bent curves smoothly accelerate/decelerate WITHOUT ever snapping backward
+     *   to the starting keyframe.
+     */
+    fun evaluateLineCurveProgressDouble(
+        normalizedTime: Double,
+        rawData: LineCurveData,
+        customPoints: List<GraphKeyframePoint> = emptyList()
+    ): Double {
+        if (!normalizedTime.isFinite() || normalizedTime <= 0.0) return 0.0
+        if (normalizedTime >= 1.0) return 1.0
+
+        val samples = 64
+        val floorWeight = 0.02
+        val weights = DoubleArray(samples + 1)
+        for (i in 0..samples) {
+            val u = i.toDouble() / samples.toDouble()
+            val h = if (customPoints.isNotEmpty()) {
+                evaluateCustomPointsDouble(
+                    normalizedTime = u,
+                    startX = rawData.point1.x.toDouble(),
+                    startY = rawData.point1.y.toDouble(),
+                    endX = rawData.point2.x.toDouble(),
+                    endY = rawData.point2.y.toDouble(),
+                    customPoints = customPoints
+                )
+            } else {
+                evaluateLineDouble(u, rawData)
+            }
+            weights[i] = max(floorWeight, if (h.isFinite()) h.coerceIn(0.0, 1.0) else 0.5)
+        }
+
+        val cum = DoubleArray(samples + 1)
+        for (i in 1..samples) {
+            cum[i] = cum[i - 1] + 0.5 * (weights[i - 1] + weights[i])
+        }
+        val total = cum[samples]
+        if (total <= 1e-9 || !total.isFinite()) return normalizedTime
+
+        val scaled = normalizedTime * samples.toDouble()
+        val idx = floor(scaled).toInt().coerceIn(0, samples - 1)
+        val frac = (scaled - idx.toDouble()).coerceIn(0.0, 1.0)
+        val interpolated = cum[idx] + (cum[idx + 1] - cum[idx]) * frac
+        return (interpolated / total).coerceIn(0.0, 1.0)
+    }
+
+    /**
      * Double-precision damped parabolic bounce evaluation:
      * - Starts at (0, 0) with rounded valley
      * - Reaches a sharp peak at y = 1.0 halfway to [BounceCurveData.handleX]

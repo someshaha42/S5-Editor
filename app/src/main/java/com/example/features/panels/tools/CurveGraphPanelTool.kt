@@ -134,11 +134,16 @@ fun CurveGraphPanelBody(
                             val w = (size.width - padX * 2f).coerceAtLeast(1f)
                             val h = (size.height - padY * 2f).coerceAtLeast(1f)
                             val st = latestState
-                            val customHitPx = 28.dp.toPx()
-                            val handleHitPx = 32.dp.toPx()
+                            val customHitPx = 26.dp.toPx()
+                            val sliderHitPx = 16.dp.toPx()
+                            val handleGuardPx = 26.dp.toPx()
+                            val lineHandleHitPx = 34.dp.toPx()
+                            val tabPoints = st.activePoints
+                            val sliderPx = padX + st.activePlayheadX.coerceIn(0f, 1f) * w
+                            val nearSlider = kotlin.math.abs(startOffset.x - sliderPx) <= sliderHitPx
 
-                            // Priority 1: Hit-test any added custom control point
-                            val hitCustom = st.draftPoints
+                            // Priority 1: Hit-test any custom control point belonging strictly to THIS tab
+                            val hitCustom = tabPoints
                                 .map { pt ->
                                     val px = padX + pt.x * w
                                     val py = padY + (1f - pt.y) * h
@@ -173,8 +178,8 @@ fun CurveGraphPanelBody(
                                     val d1 = hypot(startOffset.x - p1.x, startOffset.y - p1.y)
                                     val d2 = hypot(startOffset.x - p2.x, startOffset.y - p2.y)
                                     activeHandle = when {
-                                        d1 <= d2 && d1 <= handleHitPx -> 1
-                                        d2 < d1 && d2 <= handleHitPx -> 2
+                                        d1 <= d2 && d1 <= lineHandleHitPx -> 1
+                                        d2 < d1 && d2 <= lineHandleHitPx -> 2
                                         else -> {
                                             val nx = ((startOffset.x - padX) / w).coerceIn(0f, 1f)
                                             latestUpdatePlayhead(nx)
@@ -183,6 +188,8 @@ fun CurveGraphPanelBody(
                                     }
                                 }
                                 KeyframeGraphTab.BEZIER -> {
+                                    // RESTORED ORIGINAL: always grab closest Bezier handle anywhere in the graph,
+                                    // unless directly dragging the vertical white slider bar away from handles.
                                     val p1 = Offset(
                                         padX + st.draftCurve.controlPoint1.x * w,
                                         padY + (1f - st.draftCurve.controlPoint1.y) * h
@@ -193,32 +200,34 @@ fun CurveGraphPanelBody(
                                     )
                                     val d1 = hypot(startOffset.x - p1.x, startOffset.y - p1.y)
                                     val d2 = hypot(startOffset.x - p2.x, startOffset.y - p2.y)
-                                    activeHandle = when {
-                                        d1 <= d2 && d1 <= handleHitPx -> 1
-                                        d2 < d1 && d2 <= handleHitPx -> 2
-                                        else -> {
-                                            val nx = ((startOffset.x - padX) / w).coerceIn(0f, 1f)
-                                            latestUpdatePlayhead(nx)
-                                            3
-                                        }
+                                    activeHandle = if (nearSlider && d1 > handleGuardPx && d2 > handleGuardPx) {
+                                        3
+                                    } else {
+                                        if (d1 <= d2) 1 else 2
                                     }
                                 }
                                 KeyframeGraphTab.BOUNCE -> {
+                                    // RESTORED ORIGINAL: dragging anywhere immediately controls bounce,
+                                    // unless directly dragging the vertical white slider bar away from the handle.
                                     val safeBounce = KeyframeGraphService.sanitizeBounce(st.draftBounce)
                                     val hPos = Offset(
                                         padX + safeBounce.handleX * w,
                                         padY + (1f - safeBounce.handleY) * h
                                     )
                                     val d = hypot(startOffset.x - hPos.x, startOffset.y - hPos.y)
-                                    if (d <= handleHitPx) {
-                                        activeHandle = 1
-                                    } else {
+                                    if (nearSlider && d > handleGuardPx) {
                                         activeHandle = 3
-                                        val nx = ((startOffset.x - padX) / w).coerceIn(0f, 1f)
-                                        latestUpdatePlayhead(nx)
+                                    } else {
+                                        activeHandle = 1
+                                        val nx = ((startOffset.x - padX) / w)
+                                            .coerceIn(KeyframeGraphService.MIN_BOUNCE_X, KeyframeGraphService.MAX_BOUNCE_X)
+                                        val ny = (1f - (startOffset.y - padY) / h).coerceIn(0f, 1f)
+                                        latestUpdateBounce(BounceCurveData(handleX = nx, handleY = ny))
                                     }
                                 }
                                 KeyframeGraphTab.STEP -> {
+                                    // RESTORED ORIGINAL: always grab closest Step handle anywhere in the graph,
+                                    // unless directly dragging the vertical white slider bar away from handles.
                                     val safeStep = KeyframeGraphService.sanitizeStep(st.draftStep)
                                     val stepX = (1f / safeStep.stepCount.toFloat()).coerceIn(0.05f, 1f)
                                     val h1Pos = Offset(padX + stepX * w, padY + h)
@@ -229,14 +238,10 @@ fun CurveGraphPanelBody(
                                     )
                                     val d1 = hypot(startOffset.x - h1Pos.x, startOffset.y - h1Pos.y)
                                     val d2 = hypot(startOffset.x - h2Pos.x, startOffset.y - h2Pos.y)
-                                    activeHandle = when {
-                                        d1 <= d2 && d1 <= handleHitPx -> 1
-                                        d2 < d1 && d2 <= handleHitPx -> 2
-                                        else -> {
-                                            val nx = ((startOffset.x - padX) / w).coerceIn(0f, 1f)
-                                            latestUpdatePlayhead(nx)
-                                            3
-                                        }
+                                    activeHandle = if (nearSlider && d1 > handleGuardPx && d2 > handleGuardPx) {
+                                        3
+                                    } else {
+                                        if (d1 <= d2) 1 else 2
                                     }
                                 }
                             }
@@ -386,8 +391,10 @@ fun CurveGraphPanelBody(
                     style = Stroke(width = 2.6.dp.toPx())
                 )
 
-                // Bold vertical white slider bar (playheadX) inside the rounded border
-                val sliderPx = padX + state.playheadX.coerceIn(0f, 1f) * w
+                // Bold vertical white slider bar (independent per tab!)
+                val tabPlayheadX = state.activePlayheadX.coerceIn(0f, 1f)
+                val tabPoints = state.activePoints
+                val sliderPx = padX + tabPlayheadX * w
                 drawLine(
                     color = Color.White,
                     start = Offset(sliderPx, padY + 3.dp.toPx()),
@@ -406,7 +413,7 @@ fun CurveGraphPanelBody(
                         val p1 = Offset(padX + safeLine.point1.x * w, padY + (1f - safeLine.point1.y) * h)
                         val p2 = Offset(padX + safeLine.point2.x * w, padY + (1f - safeLine.point2.y) * h)
 
-                        if (state.draftPoints.isNotEmpty()) {
+                        if (state.linePoints.isNotEmpty()) {
                             val steps = 120
                             for (i in 0..steps) {
                                 val t = i.toDouble() / steps.toDouble()
@@ -416,7 +423,7 @@ fun CurveGraphPanelBody(
                                     startY = safeLine.point1.y.toDouble(),
                                     endX = safeLine.point2.x.toDouble(),
                                     endY = safeLine.point2.y.toDouble(),
-                                    customPoints = state.draftPoints
+                                    customPoints = state.linePoints
                                 ).toFloat()
                                 val cx = padX + t.toFloat() * w
                                 val cy = padY + (1f - yVal) * h
@@ -456,21 +463,14 @@ fun CurveGraphPanelBody(
                     KeyframeGraphTab.BEZIER -> {
                         val valid = BezierCurveService.validateCurve(state.draftCurve)
                         val steps = 110
-                        val hasCustom = state.draftPoints.isNotEmpty()
                         for (i in 0..steps) {
                             val t = i.toDouble() / steps.toDouble()
-                            val yVal = if (hasCustom) {
-                                KeyframeGraphService.evaluateCustomPointsDouble(
-                                    normalizedTime = t,
-                                    startX = 0.0,
-                                    startY = 0.0,
-                                    endX = 1.0,
-                                    endY = 1.0,
-                                    customPoints = state.draftPoints
-                                ).toFloat()
-                            } else {
-                                BezierCurveService.evaluate(t.toFloat(), valid).progress
-                            }
+                            val yVal = KeyframeGraphService.evaluateWithOffsetPointsDouble(
+                                normalizedTime = t,
+                                points = state.bezierPoints
+                            ) { u ->
+                                BezierCurveService.evaluateDouble(u, valid).progress
+                            }.toFloat()
                             val cx = padX + t.toFloat() * w
                             val cy = padY + (1f - yVal) * h
                             if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
@@ -479,13 +479,11 @@ fun CurveGraphPanelBody(
                         val p1 = Offset(padX + valid.controlPoint1.x * w, padY + (1f - valid.controlPoint1.y) * h)
                         val p2 = Offset(padX + valid.controlPoint2.x * w, padY + (1f - valid.controlPoint2.y) * h)
 
-                        // Solid red tangent arms
-                        if (!hasCustom) {
-                            drawLine(ValueGraphRed, origin, p1, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
-                            drawLine(ValueGraphRed, endPt, p2, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
-                        }
+                        // RESTORED ORIGINAL: solid red tangent arms ALWAYS visible
+                        drawLine(ValueGraphRed, origin, p1, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                        drawLine(ValueGraphRed, endPt, p2, strokeWidth = 3.6.dp.toPx(), cap = StrokeCap.Round)
 
-                        // Bold red S-curve (or custom-point spline)
+                        // Bold red S-curve (smoothly modulated only if BEZIER has its own custom points)
                         drawPath(
                             curvePath,
                             color = ValueGraphRed,
@@ -496,20 +494,23 @@ fun CurveGraphPanelBody(
                         drawCircle(ValueGraphRed, radius = 8.dp.toPx(), center = origin)
                         drawCircle(ValueGraphRed, radius = 8.dp.toPx(), center = endPt)
 
-                        // Draggable red handles with 4 diagonal red mini-arrows
-                        if (!hasCustom) {
-                            drawFourWayArrowHandle(center = p1, isActive = activeHandle == 1, color = ValueGraphRed)
-                            drawFourWayArrowHandle(center = p2, isActive = activeHandle == 2, color = ValueGraphRed)
-                        }
+                        // RESTORED ORIGINAL: draggable red handles with 4 diagonal red mini-arrows ALWAYS visible
+                        drawFourWayArrowHandle(center = p1, isActive = activeHandle == 1, color = ValueGraphRed)
+                        drawFourWayArrowHandle(center = p2, isActive = activeHandle == 2, color = ValueGraphRed)
                     }
 
                     KeyframeGraphTab.BOUNCE -> {
                         val safeBounce = KeyframeGraphService.sanitizeBounce(state.draftBounce)
                         val steps = maxOf(180, ((1f / safeBounce.handleX) * 20f).toInt()).coerceAtMost(460)
                         for (i in 0..steps) {
-                            val t = i.toFloat() / steps.toFloat()
-                            val yVal = KeyframeGraphService.evaluateBounce(t, safeBounce)
-                            val cx = padX + t * w
+                            val t = i.toDouble() / steps.toDouble()
+                            val yVal = KeyframeGraphService.evaluateWithOffsetPointsDouble(
+                                normalizedTime = t,
+                                points = state.bouncePoints
+                            ) { u ->
+                                KeyframeGraphService.evaluateBounceDouble(u, safeBounce)
+                            }.toFloat()
+                            val cx = padX + t.toFloat() * w
                             val cy = padY + (1f - yVal) * h
                             if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
@@ -534,9 +535,14 @@ fun CurveGraphPanelBody(
                         val safeStep = KeyframeGraphService.sanitizeStep(state.draftStep)
                         val steps = maxOf(180, safeStep.stepCount * 24).coerceAtMost(420)
                         for (i in 0..steps) {
-                            val t = i.toFloat() / steps.toFloat()
-                            val yVal = KeyframeGraphService.evaluateStep(t, safeStep)
-                            val cx = padX + t * w
+                            val t = i.toDouble() / steps.toDouble()
+                            val yVal = KeyframeGraphService.evaluateWithOffsetPointsDouble(
+                                normalizedTime = t,
+                                points = state.stepPoints
+                            ) { u ->
+                                KeyframeGraphService.evaluateStepDouble(u, safeStep)
+                            }.toFloat()
+                            val cx = padX + t.toFloat() * w
                             val cy = padY + (1f - yVal) * h
                             if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
@@ -571,10 +577,11 @@ fun CurveGraphPanelBody(
                     }
                 }
 
-                // Draw any user-added custom keyframe control points on top
-                state.draftPoints.forEach { pt ->
+                // Draw ONLY the active tab's own custom keyframe control points (never shared across tabs)
+                val activeSelectedId = state.activeSelectedPointId
+                tabPoints.forEach { pt ->
                     val center = Offset(padX + pt.x * w, padY + (1f - pt.y) * h)
-                    val isSelected = pt.id == state.selectedPointId || pt.id == activeCustomPointId
+                    val isSelected = pt.id == activeSelectedId || pt.id == activeCustomPointId
                     if (isSelected) {
                         drawCircle(ValueGraphRed.copy(alpha = 0.28f), radius = 16.dp.toPx(), center = center)
                     }

@@ -234,8 +234,8 @@ fun OptionPanelSection(
                 }
                 if (panel == OptionPanelType.CURVE_GRAPH) {
                     val hasPointAtPlayhead = KeyframeGraphService.findCustomPointNear(
-                        points = state.graphEditor.draftPoints,
-                        x = state.graphEditor.playheadX,
+                        points = state.graphEditor.activePoints,
+                        x = state.graphEditor.activePlayheadX,
                         toleranceX = 0.045f
                     ) != null
                     IconButton(

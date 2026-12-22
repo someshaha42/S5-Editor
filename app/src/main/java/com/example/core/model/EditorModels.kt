@@ -192,6 +192,10 @@ data class InterpolationSettings(
     val lineCurve: LineCurveData = LineCurveData(),
     val bounceCurve: BounceCurveData = BounceCurveData(),
     val stepCurve: StepCurveData = StepCurveData(),
+    val linePoints: List<GraphKeyframePoint> = emptyList(),
+    val bezierPoints: List<GraphKeyframePoint> = emptyList(),
+    val bouncePoints: List<GraphKeyframePoint> = emptyList(),
+    val stepPoints: List<GraphKeyframePoint> = emptyList(),
     val customPoints: List<GraphKeyframePoint> = emptyList(),
     val speedGraph: SpeedGraphData = SpeedGraphData()
 )
@@ -772,13 +776,61 @@ data class GraphEditorState(
     val draftLine: LineCurveData = LineCurveData(),
     val draftBounce: BounceCurveData = BounceCurveData(),
     val draftStep: StepCurveData = StepCurveData(),
-    val draftPoints: List<GraphKeyframePoint> = emptyList(),
-    val playheadX: Float = 0.25f,
-    val selectedPointId: String? = null,
+    val linePoints: List<GraphKeyframePoint> = emptyList(),
+    val bezierPoints: List<GraphKeyframePoint> = emptyList(),
+    val bouncePoints: List<GraphKeyframePoint> = emptyList(),
+    val stepPoints: List<GraphKeyframePoint> = emptyList(),
+    val linePlayheadX: Float = 0.25f,
+    val bezierPlayheadX: Float = 0.25f,
+    val bouncePlayheadX: Float = 0.25f,
+    val stepPlayheadX: Float = 0.25f,
+    val selectedPointIdByTab: Map<KeyframeGraphTab, String> = emptyMap(),
     val segmentProgress: Float? = null,
     val previewProgress: Float = 0f,
     val showPresetMenu: Boolean = false
-)
+) {
+    val activePoints: List<GraphKeyframePoint>
+        get() = pointsForTab(activeTab)
+
+    val activePlayheadX: Float
+        get() = playheadForTab(activeTab)
+
+    val activeSelectedPointId: String?
+        get() = selectedPointIdByTab[activeTab]
+
+    fun pointsForTab(tab: KeyframeGraphTab): List<GraphKeyframePoint> = when (tab) {
+        KeyframeGraphTab.LINE -> linePoints
+        KeyframeGraphTab.BEZIER -> bezierPoints
+        KeyframeGraphTab.BOUNCE -> bouncePoints
+        KeyframeGraphTab.STEP -> stepPoints
+    }
+
+    fun playheadForTab(tab: KeyframeGraphTab): Float = when (tab) {
+        KeyframeGraphTab.LINE -> linePlayheadX
+        KeyframeGraphTab.BEZIER -> bezierPlayheadX
+        KeyframeGraphTab.BOUNCE -> bouncePlayheadX
+        KeyframeGraphTab.STEP -> stepPlayheadX
+    }
+
+    fun withPointsForTab(tab: KeyframeGraphTab, points: List<GraphKeyframePoint>): GraphEditorState = when (tab) {
+        KeyframeGraphTab.LINE -> copy(linePoints = points)
+        KeyframeGraphTab.BEZIER -> copy(bezierPoints = points)
+        KeyframeGraphTab.BOUNCE -> copy(bouncePoints = points)
+        KeyframeGraphTab.STEP -> copy(stepPoints = points)
+    }
+
+    fun withPlayheadForTab(tab: KeyframeGraphTab, x: Float): GraphEditorState = when (tab) {
+        KeyframeGraphTab.LINE -> copy(linePlayheadX = x)
+        KeyframeGraphTab.BEZIER -> copy(bezierPlayheadX = x)
+        KeyframeGraphTab.BOUNCE -> copy(bouncePlayheadX = x)
+        KeyframeGraphTab.STEP -> copy(stepPlayheadX = x)
+    }
+
+    fun withSelectedPointForTab(tab: KeyframeGraphTab, pointId: String?): GraphEditorState {
+        val next = if (pointId == null) selectedPointIdByTab - tab else selectedPointIdByTab + (tab to pointId)
+        return copy(selectedPointIdByTab = next)
+    }
+}
 
 @Serializable
 data class SpeedGraphEditorState(

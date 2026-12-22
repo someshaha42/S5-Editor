@@ -178,23 +178,101 @@ class KeyframeGraphServiceTest {
     }
 
     @Test
-    fun interpolationService_dispatchesLineCurveWithAndWithoutCustomPoints() {
-        val startLine = KeyframeData(
+    fun interpolationService_lineCurveIsSmoothMonotonicAndNeverSnapsBack() {
+        val horizontal = KeyframeData(
             id = "l1",
             objectId = "o",
             timestampUs = 0L,
             transform = TransformState(),
             interpolation = InterpolationSettings(
                 mode = InterpolationMode.LINE_CURVE,
-                lineCurve = LineCurveData(BezierControlPoint(0f, 0.25f), BezierControlPoint(1f, 0.75f))
+                lineCurve = LineCurveData(BezierControlPoint(0f, 0.5f), BezierControlPoint(1f, 0.5f))
             )
         )
-        assertEquals(0.50, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.5, startLine), 1e-5)
+        assertEquals(0.0, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.0, horizontal), 1e-6)
+        assertEquals(0.50, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.5, horizontal), 1e-3)
+        assertEquals(1.0, KeyframeInterpolationService.evaluateSegmentProgressDouble(1.0, horizontal), 1e-6)
 
-        val (pts, _) = KeyframeGraphService.addOrUpdateCustomPoint(emptyList(), 0.5f, 0.9f)
-        val startLineCustom = startLine.copy(
-            interpolation = startLine.interpolation.copy(customPoints = pts)
+        // Reverse tilted line (0, 1) -> (1, 0) must still be monotonic (ease-out, zero snap-back)
+        val reverseTilted = horizontal.copy(
+            interpolation = horizontal.interpolation.copy(
+                lineCurve = LineCurveData(BezierControlPoint(0f, 1f), BezierControlPoint(1f, 0f))
+            )
         )
-        assertEquals(0.90, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.5, startLineCustom), 1e-3)
+        var prev = 0.0
+        for (i in 0..100) {
+            val t = i / 100.0
+            val p = KeyframeInterpolationService.evaluateSegmentProgressDouble(t, reverseTilted)
+            assertTrue("Expected monotonic non-decreasing progress at t=$t: $p >= $prev", p >= prev - 1e-9)
+            prev = p
+        }
+        assertTrue("Ease-out tilted line should be ahead of linear at t=0.25",
+            KeyframeInterpolationService.evaluateSegmentProgressDouble(0.25, reverseTilted) > 0.30)
+
+        // With linePoints, LINE bends smoothly and remains strictly monotonic
+        val (pts, _) = KeyframeGraphService.addOrUpdateCustomPoint(emptyList(), 0.25f, 0.95f)
+        val withPeak = horizontal.copy(
+            interpolation = horizontal.interpolation.copy(linePoints = pts)
+        )
+        var prevPeak = 0.0
+        for (i in 0..100) {
+            val p = KeyframeInterpolationService.evaluateSegmentProgressDouble(i / 100.0, withPeak)
+            assertTrue("Expected monotonic progress with peak point: $p >= $prevPeak", p >= prevPeak - 1e-9)
+            prevPeak = p
+        }
+    }
+
+    @Test
+    fun perTabPoints_areStrictlyIsolatedAcrossAllModes() {
+        val (linePts, _) = KeyframeGraphService.addOrUpdateCustomPoint(emptyList(), 0.3f, 0.9f)
+        val (bezierPts, _) = KeyframeGraphService.addOrUpdateCustomPoint(emptyList(), 0.5f, 0.85f)
+
+        val settings = InterpolationSettings(
+            mode = InterpolationMode.BEZIER_CURVE,
+            linePoints = linePts,
+            bezierPoints = emptyList()
+        )
+        val kfBezier = KeyframeData("k1", "o", 0L, TransformState(), settings)
+        // linePoints must NEVER affect BEZIER evaluation
+        assertEquals(0.5, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.5, kfBezier), 0.01)
+
+        // bezierPoints affects BEZIER smoothly via additive offset
+        val kfBezierCustom = kfBezier.copy(
+            interpolation = settings.copy(bezierPoints = bezierPts)
+        )
+        assertEquals(0.85, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.5, kfBezierCustom), 0.02)
+
+        // bezierPoints must NEVER leak into BOUNCE or STEP
+        val kfBounceWithBezierPts = kfBezierCustom.copy(
+            interpolation = kfBezierCustom.interpolation.copy(
+                mode = InterpolationMode.BOUNCE_CURVE,
+                bounceCurve = BounceCurveData(0.25f, 0.35f)
+            )
+        )
+        assertEquals(0.35, KeyframeInterpolationService.evaluateSegmentProgressDouble(0.25, kfBounceWithBezierPts), 0.02)
+
+        // GraphEditorState keeps independent playheadX and points per tab
+        val editor = com.example.core.model.GraphEditorState()
+            .withPointsForTab(com.example.core.model.KeyframeGraphTab.LINE, linePts)
+            .withPlayheadForTab(com.example.core.model.KeyframeGraphTab.LINE, 0.8f)
+            .withPlayheadForTab(com.example.core.model.KeyframeGraphTab.BEZIER, 0.15f)
+        assertEquals(1, editor.pointsForTab(com.example.core.model.KeyframeGraphTab.LINE).size)
+        assertEquals(0, editor.pointsForTab(com.example.core.model.KeyframeGraphTab.BEZIER).size)
+        assertEquals(0, editor.pointsForTab(com.example.core.model.KeyframeGraphTab.BOUNCE).size)
+        assertEquals(0, editor.pointsForTab(com.example.core.model.KeyframeGraphTab.STEP).size)
+        assertEquals(0.8f, editor.playheadForTab(com.example.core.model.KeyframeGraphTab.LINE), 1e-6f)
+        assertEquals(0.15f, editor.playheadForTab(com.example.core.model.KeyframeGraphTab.BEZIER), 1e-6f)
+        assertEquals(0.25f, editor.playheadForTab(com.example.core.model.KeyframeGraphTab.BOUNCE), 1e-6f)
+    }
+
+    @Test
+    fun offsetPoints_zeroOffsetPreservesExactBaseCurve() {
+        val base = { t: Double -> t * t }
+        val (pts, _) = KeyframeGraphService.addOrUpdateCustomPoint(emptyList(), 0.5f, 0.25f)
+        for (i in 0..50) {
+            val t = i / 50.0
+            val y = KeyframeGraphService.evaluateWithOffsetPointsDouble(t, pts, base)
+            assertEquals(base(t), y, 1e-6)
+        }
     }
 }
