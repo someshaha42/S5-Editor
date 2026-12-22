@@ -30,7 +30,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.core.model.ClipSpeedMode
 import com.example.core.model.EditorLayer
+import com.example.core.service.ClipSpeedCurveService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -122,6 +124,9 @@ fun VideoLayerSurface(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestCurrentTimeUs by rememberUpdatedState(currentTimeUs)
     val latestSpeed by rememberUpdatedState(layer.speedMultiplier.coerceIn(0.1f, 10f))
+    val latestSpeedMode by rememberUpdatedState(layer.speedMode)
+    val latestSpeedCurve by rememberUpdatedState(layer.speedCurve)
+    val latestDurationUs by rememberUpdatedState(layer.durationUs.coerceAtLeast(50_000L))
     val latestVolume by rememberUpdatedState(layer.audio.volume.coerceIn(0f, 1f))
     val latestStartTimeUs by rememberUpdatedState(layer.startTimeUs)
 
@@ -249,18 +254,47 @@ fun VideoLayerSurface(
         }
     }
 
-    // Sync play/pause & timeline position
-    LaunchedEffect(isPrepared, isPlaying, currentTimeUs, layer.startTimeUs) {
+    // Sync play/pause & timeline position (supports regular speed AND full speed/time-remap curves)
+    LaunchedEffect(isPrepared, isPlaying, currentTimeUs, layer.startTimeUs, layer.durationUs, layer.speedMode, layer.speedCurve) {
         val mp = mediaPlayerRef ?: return@LaunchedEffect
         if (!isPrepared) return@LaunchedEffect
         val maxMs = mp.duration.coerceAtLeast(0).toLong()
-        val desiredMs = (((currentTimeUs - layer.startTimeUs).coerceAtLeast(0L) * latestSpeed) / 1000L)
-            .toLong()
-            .coerceIn(0L, maxMs)
+        val relUs = (currentTimeUs - layer.startTimeUs).coerceAtLeast(0L)
+        val useCurve = latestSpeedMode == ClipSpeedMode.GRAPH
+        val normT = (relUs.toDouble() / latestDurationUs.toDouble()).coerceIn(0.0, 1.0)
+        val desiredMs = if (useCurve) {
+            (ClipSpeedCurveService.evaluateFrameProgress(latestSpeedCurve, normT) * maxMs.toDouble())
+                .toLong()
+                .coerceIn(0L, maxMs)
+        } else {
+            ((relUs * latestSpeed) / 1000L)
+                .toLong()
+                .coerceIn(0L, maxMs)
+        }
         val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
 
         if (isPlaying) {
-            if (abs(actualMs - desiredMs) > 280L) {
+            if (useCurve && latestSpeedCurve.isTimeRemap) {
+                val slope = ClipSpeedCurveService.evaluateFrameSlope(latestSpeedCurve, normT)
+                val targetSpeed = ClipSpeedCurveService.evaluateSpeedAt(latestSpeedCurve, normT).toFloat().coerceIn(0.1f, 10f)
+                if (slope <= 0.02 || abs(actualMs - desiredMs) > 120L) {
+                    runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
+                } else {
+                    runCatching {
+                        val params = PlaybackParams().apply { speed = targetSpeed }
+                        mp.playbackParams = params
+                    }
+                }
+            } else if (useCurve) {
+                val instSpeed = ClipSpeedCurveService.evaluateSpeedAt(latestSpeedCurve, normT).toFloat().coerceIn(0.1f, 10f)
+                runCatching {
+                    val params = PlaybackParams().apply { speed = instSpeed }
+                    mp.playbackParams = params
+                }
+                if (abs(actualMs - desiredMs) > 220L) {
+                    runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
+                }
+            } else if (abs(actualMs - desiredMs) > 280L) {
                 runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
             }
             if (!runCatching { mp.isPlaying }.getOrDefault(false)) {

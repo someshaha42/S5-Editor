@@ -678,6 +678,7 @@ data class EditorLayer(
     val speedMultiplier: Float = 1.0f,
     val speedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
     val speedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
+    val baseDurationUs: Long? = null,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
     val baseTransform: TransformState = TransformState(),
@@ -693,6 +694,16 @@ data class EditorLayer(
     val accentColorHex: Long = 0xFF9CA3AF
 ) {
     val endTimeUs: Long get() = startTimeUs + durationUs
+
+    /**
+     * Resolves the layer's true 1.0x unscaled duration so applying/changing speed or
+     * speed curves repeatedly never compounds drift.
+     */
+    fun resolveBaseDurationUs(): Long {
+        baseDurationUs?.takeIf { it >= 50_000L }?.let { return it }
+        val safeMult = speedMultiplier.takeIf { it.isFinite() && it > 0f } ?: 1f
+        return (durationUs.toDouble() * safeMult.toDouble()).toLong().coerceAtLeast(50_000L)
+    }
 }
 
 @Serializable
@@ -711,6 +722,20 @@ enum class ClipSpeedPreset(val label: String) {
     JUMP_CUT("Jump Cut"),
     FAST_IN("Fast In"),
     FAST_OUT("Fast Out"),
+    DIRECT("Direct"),
+    REVERSE("Reverse"),
+    SMOOTH_REVERSE("Smooth rev"),
+    BOOMERANG("Boomerang"),
+    PING_PONG("Ping-pong"),
+    REWIND("Rewind"),
+    SPEED_RAMP("Speed ramp"),
+    SLOW_DOWN("Slow down"),
+    SPEED_UP("Speed up"),
+    PULSE("Pulse"),
+    IMPACT("Impact"),
+    REPLAY("Replay"),
+    FREEZE_FRAME("Freeze"),
+    STUTTER("Stutter"),
     CUSTOM("Custom")
 }
 
@@ -718,7 +743,17 @@ enum class ClipSpeedPreset(val label: String) {
 data class ClipSpeedPoint(
     val id: String,
     val x: Float,
-    val speed: Float = 1.0f
+    val speed: Float = 1.0f,
+    /** Normalized source frame position (0..1) when curve is in time-remap mode. */
+    val frameProgress: Float? = null,
+    /** Incoming cubic Bezier tangent offset relative to this point in graph coordinates. */
+    val inTangentDx: Float = -0.08f,
+    val inTangentDy: Float = 0f,
+    /** Outgoing cubic Bezier tangent offset relative to this point in graph coordinates. */
+    val outTangentDx: Float = 0.08f,
+    val outTangentDy: Float = 0f,
+    /** When true, dragging one tangent handle smoothly mirrors the opposite handle direction. */
+    val tangentLinked: Boolean = true
 )
 
 @Serializable
@@ -727,7 +762,10 @@ data class ClipSpeedCurveData(
         ClipSpeedPoint(id = "speed_start", x = 0f, speed = 1f),
         ClipSpeedPoint(id = "speed_end", x = 1f, speed = 1f)
     ),
-    val preset: ClipSpeedPreset = ClipSpeedPreset.NONE
+    val preset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    val isTimeRemap: Boolean = false,
+    val durationFactor: Float = 1.0f,
+    val baseTravel: Float = 1.0f
 )
 
 @Serializable

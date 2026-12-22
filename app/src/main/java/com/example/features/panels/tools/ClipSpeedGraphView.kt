@@ -32,12 +32,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -46,11 +49,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.model.ClipSpeedCurveData
+import com.example.core.model.ClipSpeedPoint
 import com.example.core.model.ClipSpeedPreset
 import com.example.core.service.ClipSpeedCurveService
 import com.example.ui.theme.InterFont
 import java.util.Locale
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 internal val SpeedPanelAccentPink = Color(0xFFFF2D6C)
 internal val SpeedPanelBg = Color(0xFF111216)
@@ -68,14 +73,28 @@ private val SPEED_GRID_TICKS = listOf(
     0.1 to "0.1x"
 )
 
+private val REMAP_GRID_TICKS = listOf(
+    1.0 to "100%",
+    0.5 to "50%",
+    0.0 to "0%"
+)
+
+private enum class SpeedGraphDragTarget {
+    PLAYHEAD,
+    POINT,
+    TANGENT_IN,
+    TANGENT_OUT
+}
+
 /**
- * Interactive logarithmic clip speed curve editor (0.1x .. 10x, centered at 1x)
- * styled after the reference video:
- *  - Smooth white curve with magenta/pink white-ringed control dots
- *  - Dashed log-scale gridlines labeled 10x, 5x, 1x, 0.5x, 0.1x
- *  - Vertical white playhead line spanning the full graph
- *  - Floating pink callout pill directly above the dragged point
- *  - Right-side vertical scrollable preset strip (Normal + 6 speed ramp presets)
+ * Interactive clip speed & time-remap curve editor inside the existing Speed -> Curve panel:
+ *  - Preserves the app's existing dark matte panel, pink accents, and vertical preset strip
+ *  - Supports BOTH traditional log-scale speed-rate curves (0.1x..10x) AND all reference-video
+ *    cubic Bezier time-remap presets (Direct, Reverse, Smooth rev, Boomerang, Ping-pong, Rewind,
+ *    Speed ramp, Slow down, Speed up, Pulse, Impact, Replay, Freeze, Stutter)
+ *  - Diamond control nodes + draggable Bezier tangent handle lines (`●- - -◆- - -●`) on the
+ *    selected point, matching the control interaction style of the reference video
+ *  - Diagonal hatched fill under reverse (negative-slope) segments for clear visual feedback
  */
 @Composable
 fun ClipSpeedGraphView(
@@ -92,7 +111,8 @@ fun ClipSpeedGraphView(
     val latestOnPlayhead by rememberUpdatedState(onPlayheadXChange)
     val latestOnUndoSnapshot by rememberUpdatedState(onRecordUndoSnapshot)
 
-    var activePointId by remember { mutableStateOf<String?>(null) }
+    var selectedPointId by remember { mutableStateOf<String?>(null) }
+    var activeDragTarget by remember { mutableStateOf<SpeedGraphDragTarget?>(null) }
 
     val allPresets = remember {
         listOf(ClipSpeedPreset.NONE) + ClipSpeedCurveService.visiblePresets
@@ -105,7 +125,7 @@ fun ClipSpeedGraphView(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Main logarithmic curve editor canvas
+        // Left: Main interactive curve editor canvas
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -121,9 +141,9 @@ fun ClipSpeedGraphView(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val padLeft = 36.dp.toPx()
+                            val padLeft = 38.dp.toPx()
                             val padRight = 16.dp.toPx()
-                            val padTop = 32.dp.toPx()
+                            val padTop = 30.dp.toPx()
                             val padBottom = 18.dp.toPx()
                             val w = (size.width - padLeft - padRight).coerceAtLeast(1f)
                             val h = (size.height - padTop - padBottom).coerceAtLeast(1f)
@@ -131,28 +151,70 @@ fun ClipSpeedGraphView(
                             val cur = latestCurve
                             val hitRadius = 26.dp.toPx()
                             var grabbedId: String? = null
-                            var bestDist = hitRadius
+                            var dragTarget = SpeedGraphDragTarget.PLAYHEAD
 
-                            for (pt in cur.points) {
-                                val px = padLeft + pt.x * w
-                                val yNorm = ClipSpeedCurveService.speedToYNorm(pt.speed.toDouble()).toFloat()
-                                val py = padTop + (1f - yNorm) * h
-                                val d = hypot(down.position.x - px, down.position.y - py)
-                                if (d < bestDist) {
-                                    bestDist = d
-                                    grabbedId = pt.id
+                            // 1) Check selected point's Bezier tangent handles first (only on time-remap curves)
+                            val selId = selectedPointId
+                            if (cur.isTimeRemap && selId != null) {
+                                val selIdx = cur.points.indexOfFirst { it.id == selId }
+                                if (selIdx != -1) {
+                                    val pt = cur.points[selIdx]
+                                    val px = padLeft + pt.x * w
+                                    val pyNorm = ClipSpeedCurveService.pointYNorm(pt, isTimeRemap = true).toFloat()
+                                    val py = padTop + (1f - pyNorm) * h
+
+                                    var bestHandleDist = hitRadius
+                                    if (selIdx > 0) {
+                                        val hx = px + pt.inTangentDx * w
+                                        val hy = py - pt.inTangentDy * h
+                                        val d = hypot(down.position.x - hx, down.position.y - hy)
+                                        if (d < bestHandleDist) {
+                                            bestHandleDist = d
+                                            grabbedId = pt.id
+                                            dragTarget = SpeedGraphDragTarget.TANGENT_IN
+                                        }
+                                    }
+                                    if (selIdx < cur.points.lastIndex) {
+                                        val hx = px + pt.outTangentDx * w
+                                        val hy = py - pt.outTangentDy * h
+                                        val d = hypot(down.position.x - hx, down.position.y - hy)
+                                        if (d < bestHandleDist) {
+                                            bestHandleDist = d
+                                            grabbedId = pt.id
+                                            dragTarget = SpeedGraphDragTarget.TANGENT_OUT
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2) If no handle grabbed, hit-test diamond control nodes
+                            if (grabbedId == null) {
+                                var bestDist = hitRadius
+                                for (pt in cur.points) {
+                                    val px = padLeft + pt.x * w
+                                    val yNorm = ClipSpeedCurveService.pointYNorm(pt, cur.isTimeRemap).toFloat()
+                                    val py = padTop + (1f - yNorm) * h
+                                    val d = hypot(down.position.x - px, down.position.y - py)
+                                    if (d < bestDist) {
+                                        bestDist = d
+                                        grabbedId = pt.id
+                                        dragTarget = SpeedGraphDragTarget.POINT
+                                    }
                                 }
                             }
 
                             var recordedSnapshot = false
                             if (grabbedId != null) {
-                                activePointId = grabbedId
-                                val grabbedPt = cur.points.firstOrNull { it.id == grabbedId }
-                                if (grabbedPt != null) {
-                                    latestOnPlayhead(grabbedPt.x)
+                                selectedPointId = grabbedId
+                                activeDragTarget = dragTarget
+                                if (dragTarget == SpeedGraphDragTarget.POINT) {
+                                    val grabbedPt = cur.points.firstOrNull { it.id == grabbedId }
+                                    if (grabbedPt != null) {
+                                        latestOnPlayhead(grabbedPt.x)
+                                    }
                                 }
                             } else {
-                                activePointId = null
+                                activeDragTarget = SpeedGraphDragTarget.PLAYHEAD
                                 latestOnPlayhead(((down.position.x - padLeft) / w).coerceIn(0f, 1f))
                             }
                             down.consume()
@@ -161,128 +223,341 @@ fun ClipSpeedGraphView(
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull() ?: break
                                 if (!change.pressed) {
-                                    activePointId = null
+                                    activeDragTarget = null
                                     break
                                 }
                                 val pos = change.position
                                 val nx = ((pos.x - padLeft) / w).coerceIn(0f, 1f)
                                 val ny = ((pos.y - padTop) / h).coerceIn(0f, 1f)
-                                if (grabbedId != null) {
-                                    if (!recordedSnapshot) {
-                                        latestOnUndoSnapshot(latestCurve)
-                                        recordedSnapshot = true
+                                val targetId = grabbedId
+
+                                when (dragTarget) {
+                                    SpeedGraphDragTarget.TANGENT_IN,
+                                    SpeedGraphDragTarget.TANGENT_OUT -> if (targetId != null) {
+                                        val cNow = latestCurve
+                                        val pt = cNow.points.firstOrNull { it.id == targetId }
+                                        if (pt != null) {
+                                            if (!recordedSnapshot) {
+                                                latestOnUndoSnapshot(cNow)
+                                                recordedSnapshot = true
+                                            }
+                                            val px = padLeft + pt.x * w
+                                            val pyNorm = ClipSpeedCurveService.pointYNorm(pt, cNow.isTimeRemap).toFloat()
+                                            val py = padTop + (1f - pyNorm) * h
+                                            val rawDx = (pos.x - px) / w
+                                            val rawDy = (py - pos.y) / h
+                                            val next = ClipSpeedCurveService.updateTangent(
+                                                curve = cNow,
+                                                pointId = targetId,
+                                                isInHandle = dragTarget == SpeedGraphDragTarget.TANGENT_IN,
+                                                newDx = rawDx,
+                                                newDy = rawDy
+                                            )
+                                            latestOnUpdate(next)
+                                        }
                                     }
-                                    val nextSpeed = ClipSpeedCurveService
-                                        .yNormToSpeed((1f - ny).toDouble())
-                                        .toFloat()
-                                    val nextCurve = ClipSpeedCurveService.movePoint(
-                                        latestCurve, grabbedId, nx, nextSpeed
-                                    )
-                                    val moved = nextCurve.points.firstOrNull { it.id == grabbedId }
-                                    if (moved != null) {
-                                        latestOnPlayhead(moved.x)
+
+                                    SpeedGraphDragTarget.POINT -> if (targetId != null) {
+                                        val cNow = latestCurve
+                                        if (!recordedSnapshot) {
+                                            latestOnUndoSnapshot(cNow)
+                                            recordedSnapshot = true
+                                        }
+                                        val nextCurve = if (cNow.isTimeRemap) {
+                                            ClipSpeedCurveService.moveRemapPoint(
+                                                cNow, targetId, nx, (1f - ny).coerceIn(0f, 1f)
+                                            )
+                                        } else {
+                                            val nextSpeed = ClipSpeedCurveService
+                                                .yNormToSpeed((1f - ny).toDouble())
+                                                .toFloat()
+                                            ClipSpeedCurveService.movePoint(cNow, targetId, nx, nextSpeed)
+                                        }
+                                        val moved = nextCurve.points.firstOrNull { it.id == targetId }
+                                        if (moved != null) {
+                                            latestOnPlayhead(moved.x)
+                                        }
+                                        latestOnUpdate(nextCurve)
                                     }
-                                    latestOnUpdate(nextCurve)
-                                } else {
-                                    latestOnPlayhead(nx)
+
+                                    SpeedGraphDragTarget.PLAYHEAD -> {
+                                        latestOnPlayhead(nx)
+                                    }
                                 }
                                 change.consume()
                             }
                         }
                     }
             ) {
-                val padLeft = 36.dp.toPx()
+                val padLeft = 38.dp.toPx()
                 val padRight = 16.dp.toPx()
-                val padTop = 32.dp.toPx()
+                val padTop = 30.dp.toPx()
                 val padBottom = 18.dp.toPx()
                 val w = (size.width - padLeft - padRight).coerceAtLeast(1f)
                 val h = (size.height - padTop - padBottom).coerceAtLeast(1f)
+                val bottomY = padTop + h
 
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()), 0f)
+                val handleDashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
                 val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     color = android.graphics.Color.argb(175, 166, 173, 186)
-                    textSize = 10.sp.toPx()
+                    textSize = 9.5.sp.toPx()
                     textAlign = android.graphics.Paint.Align.RIGHT
                 }
 
-                // Exact log-scale horizontal dashed gridlines + labels (10x, 5x, 1x, 0.5x, 0.1x)
-                SPEED_GRID_TICKS.forEach { (speedVal, label) ->
-                    val yn = ClipSpeedCurveService.speedToYNorm(speedVal).toFloat()
-                    val gy = padTop + (1f - yn) * h
-                    val isBaseline = speedVal == 1.0
+                // Subtle vertical gridlines (quarter steps)
+                for (i in 1..3) {
+                    val vx = padLeft + (i / 4f) * w
                     drawLine(
-                        color = if (isBaseline) SpeedPanelGrid.copy(alpha = 0.95f) else SpeedPanelGrid.copy(alpha = 0.65f),
-                        start = Offset(padLeft, gy),
-                        end = Offset(padLeft + w, gy),
-                        strokeWidth = if (isBaseline) 1.1.dp.toPx() else 0.9.dp.toPx(),
+                        color = SpeedPanelGrid.copy(alpha = 0.35f),
+                        start = Offset(vx, padTop),
+                        end = Offset(vx, bottomY),
+                        strokeWidth = 0.8.dp.toPx(),
                         pathEffect = dashEffect
                     )
-                    drawContext.canvas.nativeCanvas.drawText(
-                        label,
-                        padLeft - 6.dp.toPx(),
-                        gy + 3.5.dp.toPx(),
-                        labelPaint
+                }
+
+                // Horizontal gridlines & labels
+                if (safeCurve.isTimeRemap) {
+                    REMAP_GRID_TICKS.forEach { (valNorm, label) ->
+                        val gy = padTop + (1f - valNorm.toFloat()) * h
+                        drawLine(
+                            color = SpeedPanelGrid.copy(alpha = if (valNorm == 0.5) 0.8f else 0.55f),
+                            start = Offset(padLeft, gy),
+                            end = Offset(padLeft + w, gy),
+                            strokeWidth = 0.9.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                        drawContext.canvas.nativeCanvas.drawText(
+                            label,
+                            padLeft - 6.dp.toPx(),
+                            gy + 3.5.dp.toPx(),
+                            labelPaint
+                        )
+                    }
+                    // Subtle diagonal 1x reference line for time-remap curves
+                    drawLine(
+                        color = SpeedPanelGrid.copy(alpha = 0.45f),
+                        start = Offset(padLeft, bottomY),
+                        end = Offset(padLeft + w, padTop),
+                        strokeWidth = 0.9.dp.toPx(),
+                        pathEffect = dashEffect
                     )
+                } else {
+                    SPEED_GRID_TICKS.forEach { (speedVal, label) ->
+                        val yn = ClipSpeedCurveService.speedToYNorm(speedVal).toFloat()
+                        val gy = padTop + (1f - yn) * h
+                        val isBaseline = speedVal == 1.0
+                        drawLine(
+                            color = if (isBaseline) SpeedPanelGrid.copy(alpha = 0.95f) else SpeedPanelGrid.copy(alpha = 0.65f),
+                            start = Offset(padLeft, gy),
+                            end = Offset(padLeft + w, gy),
+                            strokeWidth = if (isBaseline) 1.1.dp.toPx() else 0.9.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                        drawContext.canvas.nativeCanvas.drawText(
+                            label,
+                            padLeft - 6.dp.toPx(),
+                            gy + 3.5.dp.toPx(),
+                            labelPaint
+                        )
+                    }
+                }
+
+                // Sample curve points + track forward vs reverse (negative slope) segments
+                val steps = 128
+                val xs = FloatArray(steps + 1)
+                val ys = FloatArray(steps + 1)
+                val isReverse = BooleanArray(steps + 1)
+                val curvePath = Path()
+                val fullFillPath = Path()
+                val reverseFillPath = Path()
+
+                for (i in 0..steps) {
+                    val t = i.toDouble() / steps.toDouble()
+                    val yn = if (safeCurve.isTimeRemap) {
+                        ClipSpeedCurveService.evaluateFrameProgress(safeCurve, t).toFloat()
+                    } else {
+                        val sp = ClipSpeedCurveService.evaluateSpeedAt(safeCurve, t)
+                        ClipSpeedCurveService.speedToYNorm(sp).toFloat()
+                    }
+                    val cx = padLeft + t.toFloat() * w
+                    val cy = padTop + (1f - yn) * h
+                    xs[i] = cx
+                    ys[i] = cy
+                    isReverse[i] = safeCurve.isTimeRemap &&
+                        ClipSpeedCurveService.evaluateFrameSlope(safeCurve, t) < -0.02
+                    if (i == 0) {
+                        curvePath.moveTo(cx, cy)
+                        fullFillPath.moveTo(cx, bottomY)
+                        fullFillPath.lineTo(cx, cy)
+                    } else {
+                        curvePath.lineTo(cx, cy)
+                        fullFillPath.lineTo(cx, cy)
+                    }
+                }
+                fullFillPath.lineTo(xs[steps], bottomY)
+                fullFillPath.close()
+
+                // Soft translucent area fill under forward curve (matching existing dark panel style)
+                drawPath(
+                    path = fullFillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            SpeedPanelAccentPink.copy(alpha = 0.22f),
+                            SpeedPanelAccentPink.copy(alpha = 0.03f)
+                        ),
+                        startY = padTop,
+                        endY = bottomY
+                    )
+                )
+
+                // Subtle diagonal hatched fill under reverse (negative-speed) segments
+                if (safeCurve.isTimeRemap) {
+                    var segStart = -1
+                    for (i in 0..steps) {
+                        if (isReverse[i] && segStart == -1) segStart = i
+                        val closing = segStart != -1 && (!isReverse[i] || i == steps)
+                        if (closing) {
+                            val endIdx = if (isReverse[i]) i else (i - 1).coerceAtLeast(segStart)
+                            if (endIdx > segStart) {
+                                reverseFillPath.moveTo(xs[segStart], bottomY)
+                                for (k in segStart..endIdx) {
+                                    reverseFillPath.lineTo(xs[k], ys[k])
+                                }
+                                reverseFillPath.lineTo(xs[endIdx], bottomY)
+                                reverseFillPath.close()
+                            }
+                            segStart = -1
+                        }
+                    }
+                    if (!reverseFillPath.isEmpty) {
+                        clipPath(reverseFillPath) {
+                            val spacing = 6.dp.toPx()
+                            val span = h + w
+                            var ox = -h
+                            while (ox < span) {
+                                drawLine(
+                                    color = SpeedPanelAccentPink.copy(alpha = 0.40f),
+                                    start = Offset(padLeft + ox, bottomY),
+                                    end = Offset(padLeft + ox + h, padTop),
+                                    strokeWidth = 1.1.dp.toPx()
+                                )
+                                ox += spacing
+                            }
+                        }
+                    }
                 }
 
                 // Vertical white playhead line spanning the entire graph height
                 val phX = padLeft + playheadX.coerceIn(0f, 1f) * w
                 drawLine(
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.85f),
                     start = Offset(phX, 0f),
                     end = Offset(phX, size.height),
-                    strokeWidth = 1.5.dp.toPx()
+                    strokeWidth = 1.3.dp.toPx()
                 )
 
-                // Smooth white logarithmic curve
-                val curvePath = Path()
-                val steps = 128
-                for (i in 0..steps) {
-                    val t = i.toDouble() / steps.toDouble()
-                    val sp = ClipSpeedCurveService.evaluateSpeedAt(safeCurve, t)
-                    val yn = ClipSpeedCurveService.speedToYNorm(sp).toFloat()
-                    val cx = padLeft + t.toFloat() * w
-                    val cy = padTop + (1f - yn) * h
-                    if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
-                }
+                // Smooth crisp white curve stroke
                 drawPath(
                     path = curvePath,
                     color = Color.White,
                     style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
-                // Magenta/pink control dots with crisp white border rings
+                // Selected node's Bezier tangent handle lines + circular dots (●- - -◆- - -●)
+                val selIdx = safeCurve.points.indexOfFirst { it.id == selectedPointId }
+                if (safeCurve.isTimeRemap && selIdx != -1) {
+                    val pt = safeCurve.points[selIdx]
+                    val px = padLeft + pt.x * w
+                    val pyNorm = ClipSpeedCurveService.pointYNorm(pt, isTimeRemap = true).toFloat()
+                    val py = padTop + (1f - pyNorm) * h
+
+                    if (selIdx > 0) {
+                        val hx = px + pt.inTangentDx * w
+                        val hy = py - pt.inTangentDy * h
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.8f),
+                            start = Offset(px, py),
+                            end = Offset(hx, hy),
+                            strokeWidth = 1.3.dp.toPx(),
+                            pathEffect = handleDashEffect
+                        )
+                        val isActiveHandle = activeDragTarget == SpeedGraphDragTarget.TANGENT_IN
+                        drawCircle(
+                            color = SpeedPanelAccentPink,
+                            radius = if (isActiveHandle) 6.5.dp.toPx() else 5.2.dp.toPx(),
+                            center = Offset(hx, hy)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = if (isActiveHandle) 6.5.dp.toPx() else 5.2.dp.toPx(),
+                            center = Offset(hx, hy),
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                    }
+                    if (selIdx < safeCurve.points.lastIndex) {
+                        val hx = px + pt.outTangentDx * w
+                        val hy = py - pt.outTangentDy * h
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.8f),
+                            start = Offset(px, py),
+                            end = Offset(hx, hy),
+                            strokeWidth = 1.3.dp.toPx(),
+                            pathEffect = handleDashEffect
+                        )
+                        val isActiveHandle = activeDragTarget == SpeedGraphDragTarget.TANGENT_OUT
+                        drawCircle(
+                            color = SpeedPanelAccentPink,
+                            radius = if (isActiveHandle) 6.5.dp.toPx() else 5.2.dp.toPx(),
+                            center = Offset(hx, hy)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = if (isActiveHandle) 6.5.dp.toPx() else 5.2.dp.toPx(),
+                            center = Offset(hx, hy),
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                    }
+                }
+
+                // Diamond control nodes (◆) matching the reference video interaction style
                 var tooltipPos: Offset? = null
                 var tooltipText: String? = null
                 safeCurve.points.forEach { pt ->
                     val px = padLeft + pt.x * w
-                    val yn = ClipSpeedCurveService.speedToYNorm(pt.speed.toDouble()).toFloat()
+                    val yn = ClipSpeedCurveService.pointYNorm(pt, safeCurve.isTimeRemap).toFloat()
                     val py = padTop + (1f - yn) * h
-                    val isActive = pt.id == activePointId
-                    val outerRadius = if (isActive) 8.dp.toPx() else 6.5.dp.toPx()
-                    if (isActive) {
+                    val isSelected = pt.id == selectedPointId
+                    val isActivelyDragged = isSelected && activeDragTarget != null &&
+                        activeDragTarget != SpeedGraphDragTarget.PLAYHEAD
+                    val dRadius = if (isSelected) 7.5.dp.toPx() else 5.8.dp.toPx()
+
+                    if (isActivelyDragged) {
                         drawCircle(
-                            color = SpeedPanelAccentPink.copy(alpha = 0.28f),
+                            color = SpeedPanelAccentPink.copy(alpha = 0.25f),
                             radius = 13.dp.toPx(),
                             center = Offset(px, py)
                         )
                         tooltipPos = Offset(px, py)
-                        tooltipText = String.format(Locale.US, "%.2fx", pt.speed)
+                        tooltipText = if (safeCurve.isTimeRemap) {
+                            val pct = ((pt.frameProgress ?: pt.x) * 100f).roundToInt()
+                            "$pct%"
+                        } else {
+                            String.format(Locale.US, "%.2fx", pt.speed)
+                        }
                     }
-                    drawCircle(
-                        color = SpeedPanelAccentPink,
-                        radius = outerRadius,
-                        center = Offset(px, py)
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = outerRadius,
+
+                    drawDiamondNode(
                         center = Offset(px, py),
-                        style = Stroke(width = if (isActive) 2.2.dp.toPx() else 1.7.dp.toPx())
+                        halfSize = dRadius,
+                        fillColor = if (isSelected) SpeedPanelAccentPink else Color.White,
+                        strokeColor = if (isSelected) Color.White else SpeedPanelBg,
+                        strokeWidthPx = if (isSelected) 2.dp.toPx() else 1.2.dp.toPx()
                     )
                 }
 
-                // Floating pink speed readout callout above active dragged point
+                // Floating pink readout callout above active dragged diamond node
                 if (tooltipPos != null && tooltipText != null) {
                     val tp = tooltipPos!!
                     val txt = tooltipText!!
@@ -325,7 +600,7 @@ fun ClipSpeedGraphView(
             }
         }
 
-        // Right: Vertical scrollable strip of speed curve preset cards
+        // Right: Vertical scrollable strip containing existing + all 14 video curve presets
         Column(
             modifier = Modifier
                 .width(74.dp)
@@ -347,7 +622,9 @@ fun ClipSpeedGraphView(
                         .clickable {
                             if (safeCurve.preset != preset || safeCurve.points != presetData.points) {
                                 onRecordUndoSnapshot(safeCurve)
-                                activePointId = null
+                                // Auto-select an interior diamond node on multi-point presets so handles appear immediately
+                                selectedPointId = presetData.points.getOrNull(presetData.points.size / 2)?.id
+                                activeDragTarget = null
                                 onUpdateCurve(presetData)
                             }
                         }
@@ -373,25 +650,57 @@ fun ClipSpeedGraphView(
                             val padY = 3.dp.toPx()
                             val w = (size.width - padX * 2f).coerceAtLeast(1f)
                             val h = (size.height - padY * 2f).coerceAtLeast(1f)
+                            val bottomY = padY + h
 
-                            // Subtle 1x baseline
-                            drawLine(
-                                color = SpeedPanelGrid.copy(alpha = 0.65f),
-                                start = Offset(padX, padY + h * 0.5f),
-                                end = Offset(padX + w, padY + h * 0.5f),
-                                strokeWidth = 0.8.dp.toPx()
-                            )
+                            // Baseline
+                            if (presetData.isTimeRemap) {
+                                drawLine(
+                                    color = SpeedPanelGrid.copy(alpha = 0.5f),
+                                    start = Offset(padX, bottomY),
+                                    end = Offset(padX + w, padY),
+                                    strokeWidth = 0.8.dp.toPx()
+                                )
+                            } else {
+                                drawLine(
+                                    color = SpeedPanelGrid.copy(alpha = 0.65f),
+                                    start = Offset(padX, padY + h * 0.5f),
+                                    end = Offset(padX + w, padY + h * 0.5f),
+                                    strokeWidth = 0.8.dp.toPx()
+                                )
+                            }
 
                             val path = Path()
+                            val fillPath = Path()
                             val steps = 36
                             for (i in 0..steps) {
                                 val t = i.toDouble() / steps.toDouble()
-                                val sp = ClipSpeedCurveService.evaluateSpeedAt(presetData, t)
-                                val yn = ClipSpeedCurveService.speedToYNorm(sp).toFloat()
+                                val yn = if (presetData.isTimeRemap) {
+                                    ClipSpeedCurveService.evaluateFrameProgress(presetData, t).toFloat()
+                                } else {
+                                    val sp = ClipSpeedCurveService.evaluateSpeedAt(presetData, t)
+                                    ClipSpeedCurveService.speedToYNorm(sp).toFloat()
+                                }
                                 val cx = padX + t.toFloat() * w
                                 val cy = padY + (1f - yn) * h
-                                if (i == 0) path.moveTo(cx, cy) else path.lineTo(cx, cy)
+                                if (i == 0) {
+                                    path.moveTo(cx, cy)
+                                    fillPath.moveTo(cx, bottomY)
+                                    fillPath.lineTo(cx, cy)
+                                } else {
+                                    path.lineTo(cx, cy)
+                                    fillPath.lineTo(cx, cy)
+                                }
                             }
+                            fillPath.lineTo(padX + w, bottomY)
+                            fillPath.close()
+
+                            if (presetData.isTimeRemap) {
+                                drawPath(
+                                    path = fillPath,
+                                    color = SpeedPanelAccentPink.copy(alpha = if (isSelected) 0.24f else 0.10f)
+                                )
+                            }
+
                             drawPath(
                                 path = path,
                                 color = if (isSelected) Color.White else Color(0xFFD5D9E2),
@@ -400,13 +709,15 @@ fun ClipSpeedGraphView(
 
                             presetData.points.forEachIndexed { idx, pt ->
                                 val px = padX + pt.x * w
-                                val yn = ClipSpeedCurveService.speedToYNorm(pt.speed.toDouble()).toFloat()
+                                val yn = ClipSpeedCurveService.pointYNorm(pt, presetData.isTimeRemap).toFloat()
                                 val py = padY + (1f - yn) * h
                                 val isEndpoint = idx == 0 || idx == presetData.points.lastIndex
-                                drawCircle(
-                                    color = if (isSelected || !isEndpoint) SpeedPanelAccentPink else Color.White,
-                                    radius = if (isEndpoint) 2.2.dp.toPx() else 2.dp.toPx(),
-                                    center = Offset(px, py)
+                                drawDiamondNode(
+                                    center = Offset(px, py),
+                                    halfSize = if (isEndpoint) 2.2.dp.toPx() else 1.9.dp.toPx(),
+                                    fillColor = if (isSelected || !isEndpoint) SpeedPanelAccentPink else Color.White,
+                                    strokeColor = SpeedPanelBg,
+                                    strokeWidthPx = 0.5.dp.toPx()
                                 )
                             }
                         }
@@ -423,5 +734,29 @@ fun ClipSpeedGraphView(
                 }
             }
         }
+    }
+}
+
+private fun DrawScope.drawDiamondNode(
+    center: Offset,
+    halfSize: Float,
+    fillColor: Color,
+    strokeColor: Color,
+    strokeWidthPx: Float
+) {
+    val diamond = Path().apply {
+        moveTo(center.x, center.y - halfSize)
+        lineTo(center.x + halfSize, center.y)
+        lineTo(center.x, center.y + halfSize)
+        lineTo(center.x - halfSize, center.y)
+        close()
+    }
+    drawPath(path = diamond, color = fillColor)
+    if (strokeWidthPx > 0f) {
+        drawPath(
+            path = diamond,
+            color = strokeColor,
+            style = Stroke(width = strokeWidthPx, join = StrokeJoin.Miter)
+        )
     }
 }

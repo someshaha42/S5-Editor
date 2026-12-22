@@ -87,4 +87,64 @@ class ClipSpeedCurveServiceTest {
         assertTrue(modes.contains("GRAPH"))
         assertTrue(modes.contains("PINCH"))
     }
+
+    @Test
+    fun videoTimeRemapPresets_allIncludedAndChangeTotalDuration() {
+        val baseDur = 4.0
+        val expectedPresets = listOf(
+            ClipSpeedPreset.DIRECT,
+            ClipSpeedPreset.REVERSE,
+            ClipSpeedPreset.SMOOTH_REVERSE,
+            ClipSpeedPreset.BOOMERANG,
+            ClipSpeedPreset.PING_PONG,
+            ClipSpeedPreset.REWIND,
+            ClipSpeedPreset.SPEED_RAMP,
+            ClipSpeedPreset.SLOW_DOWN,
+            ClipSpeedPreset.SPEED_UP,
+            ClipSpeedPreset.PULSE,
+            ClipSpeedPreset.IMPACT,
+            ClipSpeedPreset.REPLAY,
+            ClipSpeedPreset.FREEZE_FRAME,
+            ClipSpeedPreset.STUTTER
+        )
+        for (preset in expectedPresets) {
+            assertTrue("Preset missing from visiblePresets: $preset", preset in ClipSpeedCurveService.visiblePresets)
+            val curve = ClipSpeedCurveService.presetCurve(preset)
+            assertTrue("Expected time-remap mode for $preset", curve.isTimeRemap)
+            val eff = ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, curve)
+            assertTrue("Invalid duration for $preset: $eff", eff.isFinite() && eff > 0.05)
+        }
+
+        val speedUpDur = ClipSpeedCurveService.computeEffectiveDurationSec(
+            baseDur, ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SPEED_UP)
+        )
+        val slowDownDur = ClipSpeedCurveService.computeEffectiveDurationSec(
+            baseDur, ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SLOW_DOWN)
+        )
+        assertTrue("Speed up should shorten total clip duration", speedUpDur < baseDur)
+        assertTrue("Slow down should lengthen total clip duration", slowDownDur > baseDur)
+
+        val revCurve = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REVERSE)
+        assertTrue("Reverse slope must be negative", ClipSpeedCurveService.evaluateFrameSlope(revCurve, 0.5) < -0.5)
+        assertEquals(1.0, ClipSpeedCurveService.evaluateFrameProgress(revCurve, 0.0), 1e-4)
+        assertEquals(0.0, ClipSpeedCurveService.evaluateFrameProgress(revCurve, 1.0), 1e-4)
+    }
+
+    @Test
+    fun tangentEditingAndRemapPointMove_updatesCurveAndDuration() {
+        val direct = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.DIRECT)
+        val (withMid, midId) = ClipSpeedCurveService.addOrUpdatePoint(direct, 0.5f, 1.0f)
+        assertEquals(3, withMid.points.size)
+        val bent = ClipSpeedCurveService.updateTangent(withMid, midId, isInHandle = true, newDx = -0.15f, newDy = 0.25f)
+        val bentPt = bent.points.first { it.id == midId }
+        assertTrue(bentPt.inTangentDy > 0.1f)
+        assertTrue("Expected linked out-handle to mirror opposite sign, got ${bentPt.outTangentDy}", bentPt.outTangentDy < 0f)
+        val inSlope = bentPt.inTangentDy / bentPt.inTangentDx
+        val outSlope = bentPt.outTangentDy / bentPt.outTangentDx
+        assertEquals("Linked tangent handles must share the same slope", inSlope, outSlope, 1e-2f)
+
+        val peaked = ClipSpeedCurveService.moveRemapPoint(withMid, midId, 0.5f, 1.0f)
+        val peakedDur = ClipSpeedCurveService.computeEffectiveDurationSec(4.0, peaked)
+        assertTrue("Moving mid node to peak increases total travel & duration: $peakedDur", peakedDur > 4.0)
+    }
 }

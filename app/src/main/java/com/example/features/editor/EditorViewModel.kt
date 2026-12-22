@@ -471,7 +471,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     updateActiveProject(pushUndo = false) { p ->
                         p.copy(
                             layers = p.layers.map { l ->
-                                if (l.id == layerId) l.copy(durationUs = realDurationUs) else l
+                                if (l.id == layerId) l.copy(durationUs = realDurationUs, baseDurationUs = realDurationUs) else l
                             }
                         )
                     }
@@ -822,10 +822,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (l.id != layerId || l.isLocked) l
                     else if (isStartEdge) {
                         val nextStart = (l.startTimeUs + deltaUs).coerceIn(0L, l.endTimeUs - 250_000L)
-                        l.copy(startTimeUs = nextStart, durationUs = l.endTimeUs - nextStart)
+                        val nextDur = l.endTimeUs - nextStart
+                        val newBase = (nextDur.toDouble() * l.speedMultiplier.coerceIn(0.1f, 10f).toDouble()).toLong().coerceAtLeast(50_000L)
+                        l.copy(startTimeUs = nextStart, durationUs = nextDur, baseDurationUs = newBase)
                     } else {
                         val nextDur = (l.durationUs + deltaUs).coerceAtLeast(250_000L)
-                        l.copy(durationUs = nextDur)
+                        val newBase = (nextDur.toDouble() * l.speedMultiplier.coerceIn(0.1f, 10f).toDouble()).toLong().coerceAtLeast(50_000L)
+                        l.copy(durationUs = nextDur, baseDurationUs = newBase)
                     }
                 }
             )
@@ -1344,13 +1347,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 },
                 focusTextInputTrigger = if (panel == OptionPanelType.TEXT) it.focusTextInputTrigger + 1 else it.focusTextInputTrigger,
                 draftVolume = layer?.audio?.volume ?: 1f,
-                draftSpeed = layer?.speedMultiplier ?: 1f,
-                draftKeepPitch = layer?.audio?.keepPitch ?: true,
-                draftPitch = layer?.audio?.pitchSemitones ?: 0f,
-                draftSpeedMode = layer?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftAppliedSpeedMode = layer?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftSpeedCurve = layer?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
-                draftSpeedBaseDurationUs = layer?.durationUs ?: 2_060_000L,
+                draftSpeed = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMultiplier ?: 1f,
+                draftKeepPitch = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.audio?.keepPitch ?: true,
+                draftPitch = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.audio?.pitchSemitones ?: 0f,
+                draftSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftAppliedSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftSpeedCurve = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
+                draftSpeedBaseDurationUs = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.resolveBaseDurationUs() ?: 2_060_000L,
                 draftMask = (layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData(),
                 isMaskAutoFitting = false,
                 maskAutoFitMessage = null,
@@ -2011,23 +2014,49 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (target != null) {
                         val appliedMode = state.draftAppliedSpeedMode.takeIf { it != ClipSpeedMode.PINCH }
                             ?: ClipSpeedMode.SPEED
-                        val effectiveMultiplier = if (appliedMode == ClipSpeedMode.GRAPH) {
-                            ClipSpeedCurveService.computeAverageSpeedMultiplier(state.draftSpeedCurve)
+                        val normalizedCurve = ClipSpeedCurveService.normalize(state.draftSpeedCurve)
+                        val baseDurUs = target.resolveBaseDurationUs()
+                        val oldDurUs = target.durationUs.coerceAtLeast(50_000L)
+                        val newDurationUs = if (appliedMode == ClipSpeedMode.GRAPH) {
+                            ClipSpeedCurveService.computeEffectiveDurationUs(baseDurUs, normalizedCurve)
                         } else {
-                            state.draftSpeed
+                            val clampedSpeed = state.draftSpeed.coerceIn(0.1f, 10.0f).toDouble()
+                            (baseDurUs.toDouble() / clampedSpeed).toLong().coerceAtLeast(50_000L)
                         }
+                        val effectiveMultiplier = (baseDurUs.toDouble() / newDurationUs.toDouble())
+                            .toFloat()
+                            .coerceIn(0.1f, 10.0f)
+
                         updateActiveProject(pushUndo = true) { p ->
-                            p.copy(layers = p.layers.map {
-                                if (it.id == target.id) it.copy(
-                                    speedMultiplier = effectiveMultiplier,
-                                    speedMode = appliedMode,
-                                    speedCurve = ClipSpeedCurveService.normalize(state.draftSpeedCurve),
-                                    audio = it.audio.copy(
-                                        keepPitch = state.draftKeepPitch,
-                                        pitchSemitones = if (state.draftKeepPitch) 0f else state.draftPitch
-                                    )
-                                ) else it
-                            })
+                            // Scale keyframes attached to this layer so animations stay aligned with the new duration
+                            val nextTracks = if (newDurationUs != oldDurUs && p.keyframeTracks.containsKey(target.id)) {
+                                val track = p.keyframeTracks.getValue(target.id)
+                                val ratio = newDurationUs.toDouble() / oldDurUs.toDouble()
+                                val scaledKfs = track.keyframes.map { kf ->
+                                    val rel = (kf.timestampUs - target.startTimeUs).coerceAtLeast(0L)
+                                    val nextTs = target.startTimeUs + (rel.toDouble() * ratio).toLong()
+                                    kf.copy(timestampUs = nextTs.coerceIn(target.startTimeUs, target.startTimeUs + newDurationUs))
+                                }.sortedBy { it.timestampUs }
+                                p.keyframeTracks + (target.id to track.copy(keyframes = scaledKfs))
+                            } else {
+                                p.keyframeTracks
+                            }
+                            p.copy(
+                                layers = p.layers.map {
+                                    if (it.id == target.id) it.copy(
+                                        durationUs = newDurationUs,
+                                        baseDurationUs = baseDurUs,
+                                        speedMultiplier = effectiveMultiplier,
+                                        speedMode = appliedMode,
+                                        speedCurve = normalizedCurve,
+                                        audio = it.audio.copy(
+                                            keepPitch = state.draftKeepPitch,
+                                            pitchSemitones = if (state.draftKeepPitch) 0f else state.draftPitch
+                                        )
+                                    ) else it
+                                },
+                                keyframeTracks = nextTracks
+                            )
                         }
                     } else {
                         showToast("Select a layer to apply speed")
