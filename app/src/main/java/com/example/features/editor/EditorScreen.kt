@@ -537,6 +537,7 @@ fun EditorScreen(
                                 onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
                                 onUpdateStepCurve = { viewModel.updateStepCurve(it) },
                                 onUpdateLineCurve = { viewModel.updateLineCurve(it) },
+                                onUpdatePresetStyleCurve = { tab, pt -> viewModel.updatePresetStyleCurve(tab, pt) },
                                 onUpdateGraphPlayheadX = { viewModel.updateGraphPlayheadX(it) },
                                 onToggleGraphKeyframePoint = { viewModel.toggleGraphKeyframePointAtPlayhead() },
                                 onMoveGraphCustomPoint = { id, x, y -> viewModel.moveGraphCustomPoint(id, x, y) },

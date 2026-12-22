@@ -5,7 +5,9 @@ import com.example.core.model.BounceCurveData
 import com.example.core.model.InterpolationMode
 import com.example.core.model.InterpolationSettings
 import com.example.core.model.KeyframeData
+import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LineCurveData
+import com.example.core.model.PresetStyleCurveData
 import com.example.core.model.StepCurveData
 import com.example.core.model.TransformState
 import org.junit.Assert.assertEquals
@@ -273,6 +275,111 @@ class KeyframeGraphServiceTest {
             val t = i / 50.0
             val y = KeyframeGraphService.evaluateWithOffsetPointsDouble(t, pts, base)
             assertEquals(base(t), y, 1e-6)
+        }
+    }
+
+    @Test
+    fun presetVideoStyles_allNineEvaluateSmoothlyHitHandlesAndDisableSliderKeypoints() {
+        val originalTabs = listOf(
+            KeyframeGraphTab.LINE,
+            KeyframeGraphTab.BEZIER,
+            KeyframeGraphTab.BOUNCE,
+            KeyframeGraphTab.STEP
+        )
+        val videoTabs = listOf(
+            KeyframeGraphTab.EASE_IN,
+            KeyframeGraphTab.EASE_OUT,
+            KeyframeGraphTab.EASE_IN_OUT,
+            KeyframeGraphTab.EASE_OUT_IN,
+            KeyframeGraphTab.BACK_OUT,
+            KeyframeGraphTab.BACK_IN_OUT,
+            KeyframeGraphTab.ELASTIC_OUT,
+            KeyframeGraphTab.ELASTIC_IN,
+            KeyframeGraphTab.BOUNCE_IN
+        )
+        assertEquals(originalTabs + videoTabs, KeyframeGraphTab.entries)
+        originalTabs.forEach { assertTrue("${it.name} must support slider/keypoints", it.supportsSliderAndKeypoints) }
+        videoTabs.forEach { assertTrue("${it.name} must disable slider/keypoints", !it.supportsSliderAndKeypoints) }
+
+        videoTabs.forEach { tab ->
+            val h = KeyframeGraphService.defaultPresetHandle(tab)
+            val data = PresetStyleCurveData(tab, h.x, h.y)
+            assertEquals("${tab.name} start", 0.0, KeyframeGraphService.evaluatePresetStyleDouble(0.0, data), 1e-6)
+            assertEquals("${tab.name} end", 1.0, KeyframeGraphService.evaluatePresetStyleDouble(1.0, data), 1e-6)
+            assertEquals("${tab.name} handle hit", h.y.toDouble(), KeyframeGraphService.evaluatePresetStyleDouble(h.x.toDouble(), data), 0.015)
+
+            for (i in 0..100) {
+                val y = KeyframeGraphService.evaluatePresetStyleDouble(i / 100.0, data)
+                assertTrue("${tab.name} finite at $i", y.isFinite())
+            }
+        }
+
+        // Ease styles remain monotonically non-decreasing in [0, 1]
+        listOf(
+            KeyframeGraphTab.EASE_IN,
+            KeyframeGraphTab.EASE_OUT,
+            KeyframeGraphTab.EASE_IN_OUT,
+            KeyframeGraphTab.EASE_OUT_IN
+        ).forEach { tab ->
+            val h = KeyframeGraphService.defaultPresetHandle(tab)
+            val data = PresetStyleCurveData(tab, h.x, h.y)
+            var prev = 0.0
+            for (i in 0..100) {
+                val y = KeyframeGraphService.evaluatePresetStyleDouble(i / 100.0, data)
+                assertTrue("${tab.name} monotonic at $i: $y >= $prev", y >= prev - 1e-9)
+                assertTrue("${tab.name} bounded [0,1]", y in 0.0..1.0)
+                prev = y
+            }
+        }
+
+        // Overshoot & anticipation characteristics
+        val backOutMax = (0..100).maxOf {
+            val h = KeyframeGraphService.defaultPresetHandle(KeyframeGraphTab.BACK_OUT)
+            KeyframeGraphService.evaluatePresetStyleDouble(it / 100.0, PresetStyleCurveData(KeyframeGraphTab.BACK_OUT, h.x, h.y))
+        }
+        assertTrue("BACK_OUT overshoots > 1.0: $backOutMax", backOutMax > 1.1)
+
+        val backInOutVals = (0..100).map {
+            val h = KeyframeGraphService.defaultPresetHandle(KeyframeGraphTab.BACK_IN_OUT)
+            KeyframeGraphService.evaluatePresetStyleDouble(it / 100.0, PresetStyleCurveData(KeyframeGraphTab.BACK_IN_OUT, h.x, h.y))
+        }
+        assertTrue("BACK_IN_OUT dips < 0.0", backInOutVals.min() < -0.05)
+        assertTrue("BACK_IN_OUT overshoots > 1.0", backInOutVals.max() > 1.05)
+
+        val elasticInMin = (0..100).minOf {
+            val h = KeyframeGraphService.defaultPresetHandle(KeyframeGraphTab.ELASTIC_IN)
+            KeyframeGraphService.evaluatePresetStyleDouble(it / 100.0, PresetStyleCurveData(KeyframeGraphTab.ELASTIC_IN, h.x, h.y))
+        }
+        assertTrue("ELASTIC_IN dips < 0.0: $elasticInMin", elasticInMin < -0.05)
+
+        // InterpolationService preserves overshoot progress cleanly without clamping transform below 1.0 or crashing
+        val hElastic = KeyframeGraphService.defaultPresetHandle(KeyframeGraphTab.ELASTIC_OUT)
+        val kfElastic = KeyframeData(
+            id = "e1",
+            objectId = "o",
+            timestampUs = 0L,
+            transform = TransformState(),
+            interpolation = InterpolationSettings(
+                mode = InterpolationMode.PRESET_STYLE_CURVE,
+                presetCurve = PresetStyleCurveData(KeyframeGraphTab.ELASTIC_OUT, hElastic.x, hElastic.y)
+            )
+        )
+        val prog = KeyframeInterpolationService.evaluateSegmentProgressDouble(hElastic.x.toDouble(), kfElastic)
+        assertTrue("InterpolationService retains elastic overshoot > 1.1, got $prog", prog > 1.1)
+
+        // Horizontal drag attempts must never shift handleX off its fixed vertical rail
+        videoTabs.forEach { tab ->
+            val fixedX = KeyframeGraphService.defaultPresetHandle(tab).x
+            val draggedLeft = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.05f, 0.5f)
+            )
+            val draggedRight = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.95f, 0.5f)
+            )
+            assertEquals("${tab.name} fixedX left", fixedX, draggedLeft.handleX, 1e-6f)
+            assertEquals("${tab.name} fixedX right", fixedX, draggedRight.handleX, 1e-6f)
+            val (minY, maxY) = KeyframeGraphService.visualYRange(tab)
+            assertTrue("${tab.name} handleY in visual range", draggedLeft.handleY.toDouble() in minY..maxY)
         }
     }
 }

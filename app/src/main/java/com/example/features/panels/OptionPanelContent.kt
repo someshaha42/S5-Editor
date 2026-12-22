@@ -31,6 +31,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -111,6 +112,7 @@ fun OptionPanelSection(
     onUpdateBounceCurve: (BounceCurveData) -> Unit = {},
     onUpdateStepCurve: (StepCurveData) -> Unit = {},
     onUpdateLineCurve: (LineCurveData) -> Unit = {},
+    onUpdatePresetStyleCurve: (KeyframeGraphTab, BezierControlPoint) -> Unit = { _, _ -> },
     onUpdateGraphPlayheadX: (Float) -> Unit = {},
     onToggleGraphKeyframePoint: () -> Unit = {},
     onMoveGraphCustomPoint: (String, Float, Float) -> Unit = { _, _, _ -> },
@@ -233,14 +235,17 @@ fun OptionPanelSection(
                     }
                 }
                 if (panel == OptionPanelType.CURVE_GRAPH) {
-                    val hasPointAtPlayhead = KeyframeGraphService.findCustomPointNear(
+                    val allowKeypoints = state.graphEditor.activeTab.supportsSliderAndKeypoints
+                    val hasPointAtPlayhead = allowKeypoints && KeyframeGraphService.findCustomPointNear(
                         points = state.graphEditor.activePoints,
                         x = state.graphEditor.activePlayheadX,
                         toleranceX = 0.045f
                     ) != null
                     IconButton(
                         onClick = onToggleGraphKeyframePoint,
+                        enabled = allowKeypoints,
                         modifier = Modifier
+                            .alpha(if (allowKeypoints) 1f else 0.25f)
                             .testTag("graph_header_add_remove_point")
                             .semantics {
                                 contentDescription = if (hasPointAtPlayhead) {
@@ -319,6 +324,7 @@ fun OptionPanelSection(
                         onUpdateBounce = onUpdateBounceCurve,
                         onUpdateStep = onUpdateStepCurve,
                         onUpdateLine = onUpdateLineCurve,
+                        onUpdatePresetStyle = onUpdatePresetStyleCurve,
                         onUpdatePlayheadX = onUpdateGraphPlayheadX,
                         onMoveCustomPoint = onMoveGraphCustomPoint
                     )

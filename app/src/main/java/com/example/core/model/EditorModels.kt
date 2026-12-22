@@ -62,15 +62,28 @@ enum class InterpolationMode {
     BEZIER_CURVE,
     BOUNCE_CURVE,
     STEP_CURVE,
+    PRESET_STYLE_CURVE,
     SPEED_GRAPH
 }
 
 @Serializable
-enum class KeyframeGraphTab(val label: String) {
-    LINE("Line"),
-    BEZIER("Bezier"),
-    BOUNCE("Bounce"),
-    STEP("Step")
+enum class KeyframeGraphTab(
+    val label: String,
+    val supportsSliderAndKeypoints: Boolean = true
+) {
+    LINE("Line", supportsSliderAndKeypoints = true),
+    BEZIER("Bezier", supportsSliderAndKeypoints = true),
+    BOUNCE("Bounce", supportsSliderAndKeypoints = true),
+    STEP("Step", supportsSliderAndKeypoints = true),
+    EASE_IN("Ease In", supportsSliderAndKeypoints = false),
+    EASE_OUT("Ease Out", supportsSliderAndKeypoints = false),
+    EASE_IN_OUT("Ease In Out", supportsSliderAndKeypoints = false),
+    EASE_OUT_IN("Ease Out In", supportsSliderAndKeypoints = false),
+    BACK_OUT("Back Out", supportsSliderAndKeypoints = false),
+    BACK_IN_OUT("Back In Out", supportsSliderAndKeypoints = false),
+    ELASTIC_OUT("Elastic Out", supportsSliderAndKeypoints = false),
+    ELASTIC_IN("Elastic In", supportsSliderAndKeypoints = false),
+    BOUNCE_IN("Bounce In", supportsSliderAndKeypoints = false)
 }
 
 @Serializable
@@ -182,6 +195,13 @@ data class LineCurveData(
 )
 
 @Serializable
+data class PresetStyleCurveData(
+    val style: KeyframeGraphTab = KeyframeGraphTab.EASE_IN,
+    val handleX: Float = 0.55f,
+    val handleY: Float = 0.18f
+)
+
+@Serializable
 data class InterpolationSettings(
     val mode: InterpolationMode = InterpolationMode.BEZIER_CURVE,
     val curvePreset: CurvePreset = CurvePreset.LINEAR,
@@ -192,6 +212,7 @@ data class InterpolationSettings(
     val lineCurve: LineCurveData = LineCurveData(),
     val bounceCurve: BounceCurveData = BounceCurveData(),
     val stepCurve: StepCurveData = StepCurveData(),
+    val presetCurve: PresetStyleCurveData = PresetStyleCurveData(),
     val linePoints: List<GraphKeyframePoint> = emptyList(),
     val bezierPoints: List<GraphKeyframePoint> = emptyList(),
     val bouncePoints: List<GraphKeyframePoint> = emptyList(),
@@ -776,6 +797,7 @@ data class GraphEditorState(
     val draftLine: LineCurveData = LineCurveData(),
     val draftBounce: BounceCurveData = BounceCurveData(),
     val draftStep: StepCurveData = StepCurveData(),
+    val draftPresetStyleHandles: Map<KeyframeGraphTab, BezierControlPoint> = defaultPresetStyleHandlesMap(),
     val linePoints: List<GraphKeyframePoint> = emptyList(),
     val bezierPoints: List<GraphKeyframePoint> = emptyList(),
     val bouncePoints: List<GraphKeyframePoint> = emptyList(),
@@ -796,13 +818,20 @@ data class GraphEditorState(
         get() = playheadForTab(activeTab)
 
     val activeSelectedPointId: String?
-        get() = selectedPointIdByTab[activeTab]
+        get() = if (activeTab.supportsSliderAndKeypoints) selectedPointIdByTab[activeTab] else null
+
+    fun presetHandleForTab(tab: KeyframeGraphTab): BezierControlPoint =
+        draftPresetStyleHandles[tab] ?: defaultPresetHandleForTab(tab)
+
+    fun withPresetHandleForTab(tab: KeyframeGraphTab, handle: BezierControlPoint): GraphEditorState =
+        copy(draftPresetStyleHandles = draftPresetStyleHandles + (tab to handle))
 
     fun pointsForTab(tab: KeyframeGraphTab): List<GraphKeyframePoint> = when (tab) {
         KeyframeGraphTab.LINE -> linePoints
         KeyframeGraphTab.BEZIER -> bezierPoints
         KeyframeGraphTab.BOUNCE -> bouncePoints
         KeyframeGraphTab.STEP -> stepPoints
+        else -> emptyList()
     }
 
     fun playheadForTab(tab: KeyframeGraphTab): Float = when (tab) {
@@ -810,6 +839,7 @@ data class GraphEditorState(
         KeyframeGraphTab.BEZIER -> bezierPlayheadX
         KeyframeGraphTab.BOUNCE -> bouncePlayheadX
         KeyframeGraphTab.STEP -> stepPlayheadX
+        else -> 0.25f
     }
 
     fun withPointsForTab(tab: KeyframeGraphTab, points: List<GraphKeyframePoint>): GraphEditorState = when (tab) {
@@ -817,6 +847,7 @@ data class GraphEditorState(
         KeyframeGraphTab.BEZIER -> copy(bezierPoints = points)
         KeyframeGraphTab.BOUNCE -> copy(bouncePoints = points)
         KeyframeGraphTab.STEP -> copy(stepPoints = points)
+        else -> this
     }
 
     fun withPlayheadForTab(tab: KeyframeGraphTab, x: Float): GraphEditorState = when (tab) {
@@ -824,11 +855,33 @@ data class GraphEditorState(
         KeyframeGraphTab.BEZIER -> copy(bezierPlayheadX = x)
         KeyframeGraphTab.BOUNCE -> copy(bouncePlayheadX = x)
         KeyframeGraphTab.STEP -> copy(stepPlayheadX = x)
+        else -> this
     }
 
     fun withSelectedPointForTab(tab: KeyframeGraphTab, pointId: String?): GraphEditorState {
+        if (!tab.supportsSliderAndKeypoints) return this
         val next = if (pointId == null) selectedPointIdByTab - tab else selectedPointIdByTab + (tab to pointId)
         return copy(selectedPointIdByTab = next)
+    }
+
+    companion object {
+        fun defaultPresetHandleForTab(tab: KeyframeGraphTab): BezierControlPoint = when (tab) {
+            KeyframeGraphTab.EASE_IN -> BezierControlPoint(0.46f, 0.18f)
+            KeyframeGraphTab.EASE_OUT -> BezierControlPoint(0.54f, 0.82f)
+            KeyframeGraphTab.EASE_IN_OUT -> BezierControlPoint(0.34f, 0.08f)
+            KeyframeGraphTab.EASE_OUT_IN -> BezierControlPoint(0.25f, 0.44f)
+            KeyframeGraphTab.BACK_OUT -> BezierControlPoint(0.56f, 1.24f)
+            KeyframeGraphTab.BACK_IN_OUT -> BezierControlPoint(0.72f, 1.18f)
+            KeyframeGraphTab.ELASTIC_OUT -> BezierControlPoint(0.24f, 1.24f)
+            KeyframeGraphTab.ELASTIC_IN -> BezierControlPoint(0.76f, -0.24f)
+            KeyframeGraphTab.BOUNCE_IN -> BezierControlPoint(0.74f, 0.65f)
+            else -> BezierControlPoint(0.5f, 0.5f)
+        }
+
+        fun defaultPresetStyleHandlesMap(): Map<KeyframeGraphTab, BezierControlPoint> =
+            KeyframeGraphTab.entries
+                .filter { !it.supportsSliderAndKeypoints }
+                .associateWith { defaultPresetHandleForTab(it) }
     }
 }
 

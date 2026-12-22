@@ -73,7 +73,7 @@ object KeyframeInterpolationService {
         end: TransformState,
         progress: Double
     ): TransformState {
-        val p = finiteDouble(progress, 0.0).coerceIn(0.0, 1.0)
+        val p = finiteDouble(progress, 0.0).coerceIn(-0.5, 1.5)
         val posX = lerpDouble(finiteDouble(start.positionX, 0.0), finiteDouble(end.positionX, 0.0), p)
         val posY = lerpDouble(finiteDouble(start.positionY, 0.0), finiteDouble(end.positionY, 0.0), p)
         val posZ = lerpDouble(finiteDouble(start.positionZ, 0.0), finiteDouble(end.positionZ, 0.0), p)
@@ -136,10 +136,18 @@ object KeyframeInterpolationService {
                 KeyframeGraphService.evaluateWithOffsetPointsDouble(t, settings.stepPoints) { u ->
                     KeyframeGraphService.evaluateStepDouble(u, settings.stepCurve)
                 }
+            InterpolationMode.PRESET_STYLE_CURVE ->
+                KeyframeGraphService.evaluatePresetStyleDouble(t, settings.presetCurve)
             InterpolationMode.SPEED_GRAPH ->
                 SpeedGraphEvaluationService.evaluateProgressDouble(t, settings.speedGraph)
         }
-        return if (raw.isFinite()) raw.coerceIn(0.0, 1.0) else t
+        return if (!raw.isFinite()) {
+            t
+        } else if (settings.mode == InterpolationMode.PRESET_STYLE_CURVE) {
+            raw.coerceIn(-0.5, 1.5)
+        } else {
+            raw.coerceIn(0.0, 1.0)
+        }
     }
 
     private fun ensureSorted(keyframes: List<KeyframeData>): List<KeyframeData> {

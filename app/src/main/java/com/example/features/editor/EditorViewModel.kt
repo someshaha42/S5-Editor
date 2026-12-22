@@ -40,6 +40,7 @@ import com.example.core.model.LineCurveData
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
 import com.example.core.model.PlaybackState
+import com.example.core.model.PresetStyleCurveData
 import com.example.core.model.SegmentInterpolationData
 import com.example.core.model.ShadowEffectData
 import com.example.core.model.ShadowToolTab
@@ -2013,7 +2014,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             InterpolationMode.LINE_CURVE -> KeyframeGraphTab.LINE
             InterpolationMode.BOUNCE_CURVE -> KeyframeGraphTab.BOUNCE
             InterpolationMode.STEP_CURVE -> KeyframeGraphTab.STEP
+            InterpolationMode.PRESET_STYLE_CURVE ->
+                origInterp.presetCurve.style.takeIf { !it.supportsSliderAndKeypoints }
+                    ?: KeyframeGraphTab.EASE_IN
             else -> KeyframeGraphTab.BEZIER
+        }
+        val basePresetMap = GraphEditorState.defaultPresetStyleHandlesMap()
+        val initialPresetMap = if (origInterp.mode == InterpolationMode.PRESET_STYLE_CURVE) {
+            val sanitized = KeyframeGraphService.sanitizePresetStyleCurve(origInterp.presetCurve)
+            basePresetMap + (sanitized.style to BezierControlPoint(sanitized.handleX, sanitized.handleY))
+        } else {
+            basePresetMap
         }
         val curve = origInterp.curve
         val preset = origInterp.curvePreset
@@ -2042,6 +2053,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     draftLine = KeyframeGraphService.sanitizeLine(origInterp.lineCurve),
                     draftBounce = KeyframeGraphService.sanitizeBounce(origInterp.bounceCurve),
                     draftStep = KeyframeGraphService.sanitizeStep(origInterp.stepCurve),
+                    draftPresetStyleHandles = initialPresetMap,
                     linePoints = origInterp.linePoints,
                     bezierPoints = origInterp.bezierPoints,
                     bouncePoints = origInterp.bouncePoints,
@@ -2077,6 +2089,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateGraphPlayheadX(x: Float) {
+        val tab = _uiState.value.graphEditor.activeTab
+        if (!tab.supportsSliderAndKeypoints) return
         val clamped = if (x.isFinite()) x.coerceIn(0f, 1f) else 0f
         _uiState.update {
             val g = it.graphEditor
@@ -2087,6 +2101,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleGraphKeyframePointAtPlayhead() {
         val graph = _uiState.value.graphEditor
         val tab = graph.activeTab
+        if (!tab.supportsSliderAndKeypoints) return
         val tabPoints = graph.pointsForTab(tab)
         val tabPlayhead = graph.playheadForTab(tab)
         val existing = KeyframeGraphService.findCustomPointNear(
@@ -2126,6 +2141,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun moveGraphCustomPoint(pointId: String, x: Float, y: Float) {
         val graph = _uiState.value.graphEditor
         val tab = graph.activeTab
+        if (!tab.supportsSliderAndKeypoints) return
         val tabPoints = graph.pointsForTab(tab)
         val updatedPoints = KeyframeGraphService.moveCustomPoint(tabPoints, pointId, x, y)
         val moved = updatedPoints.firstOrNull { it.id == pointId }
@@ -2169,6 +2185,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 KeyframeGraphService.evaluateWithOffsetPointsDouble(x, graph.stepPoints) { u ->
                     KeyframeGraphService.evaluateStepDouble(u, graph.draftStep)
                 }
+            else -> {
+                val handle = graph.presetHandleForTab(graph.activeTab)
+                KeyframeGraphService.evaluatePresetStyleDouble(
+                    x,
+                    PresetStyleCurveData(graph.activeTab, handle.x, handle.y)
+                )
+            }
         }.coerceIn(0.0, 1.0)
     }
 
@@ -2207,6 +2230,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     activeTab = KeyframeGraphTab.STEP,
                     draftStep = valid
                 )
+            )
+        }
+        applyGraphDraftLive()
+    }
+
+    fun updatePresetStyleCurve(tab: KeyframeGraphTab, handle: BezierControlPoint) {
+        if (tab.supportsSliderAndKeypoints) return
+        val sanitized = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(style = tab, handleX = handle.x, handleY = handle.y)
+        )
+        _uiState.update {
+            it.copy(
+                graphEditor = it.graphEditor
+                    .copy(activeTab = tab)
+                    .withPresetHandleForTab(tab, BezierControlPoint(sanitized.handleX, sanitized.handleY))
             )
         }
         applyGraphDraftLive()
@@ -2271,6 +2309,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 updateStepCurve(StepCurveData())
             }
+            else -> {
+                updatePresetStyleCurve(tab, KeyframeGraphService.defaultPresetHandle(tab))
+            }
         }
     }
 
@@ -2284,6 +2325,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             KeyframeGraphTab.BEZIER -> InterpolationMode.BEZIER_CURVE
             KeyframeGraphTab.BOUNCE -> InterpolationMode.BOUNCE_CURVE
             KeyframeGraphTab.STEP -> InterpolationMode.STEP_CURVE
+            else -> InterpolationMode.PRESET_STYLE_CURVE
+        }
+        val activePresetCurve = if (!graph.activeTab.supportsSliderAndKeypoints) {
+            val h = graph.presetHandleForTab(graph.activeTab)
+            KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(style = graph.activeTab, handleX = h.x, handleY = h.y)
+            )
+        } else {
+            graph.originalInterpolation.presetCurve
         }
         return InterpolationSettings(
             mode = mode,
@@ -2292,6 +2342,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             lineCurve = graph.draftLine,
             bounceCurve = graph.draftBounce,
             stepCurve = graph.draftStep,
+            presetCurve = activePresetCurve,
             linePoints = graph.linePoints,
             bezierPoints = graph.bezierPoints,
             bouncePoints = graph.bouncePoints,
