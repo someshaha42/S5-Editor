@@ -570,42 +570,15 @@ object KeyframeGraphService {
         val rawX = if (data.handleX.isFinite()) data.handleX else def.x
         val rawY = if (data.handleY.isFinite()) data.handleY else def.y
 
-        return when (style) {
-            KeyframeGraphTab.EASE_IN,
-            KeyframeGraphTab.EASE_OUT,
-            KeyframeGraphTab.EASE_IN_OUT,
-            KeyframeGraphTab.EASE_OUT_IN -> {
-                val hx = rawX.coerceIn(0.06f, 0.94f)
-                val hy = rawY.coerceIn(0.06f, 0.94f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            KeyframeGraphTab.BACK_OUT -> {
-                val hx = rawX.coerceIn(0.12f, 0.88f)
-                val hy = rawY.coerceIn(1.02f, 1.34f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            KeyframeGraphTab.BACK_IN_OUT -> {
-                val hx = rawX.coerceIn(0.54f, 0.88f)
-                val hy = rawY.coerceIn(1.02f, 1.30f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            KeyframeGraphTab.ELASTIC_OUT -> {
-                val hx = rawX.coerceIn(0.08f, 0.60f)
-                val hy = rawY.coerceIn(1.03f, 1.34f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            KeyframeGraphTab.ELASTIC_IN -> {
-                val hx = rawX.coerceIn(0.40f, 0.92f)
-                val hy = rawY.coerceIn(-0.34f, -0.03f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            KeyframeGraphTab.BOUNCE_IN -> {
-                val hx = rawX.coerceIn(0.10f, 0.92f)
-                val hy = rawY.coerceIn(0.06f, 0.94f)
-                PresetStyleCurveData(style, hx, hy)
-            }
-            else -> PresetStyleCurveData(KeyframeGraphTab.EASE_IN, def.x, def.y)
+        val hx = rawX.coerceIn(0.08f, 0.92f)
+        val hy = when (style) {
+            KeyframeGraphTab.BACK_OUT -> rawY.coerceIn(0.06f, 1.34f)
+            KeyframeGraphTab.BACK_IN_OUT -> rawY.coerceIn(0.06f, 1.32f)
+            KeyframeGraphTab.ELASTIC_OUT -> rawY.coerceIn(0.04f, 1.34f)
+            KeyframeGraphTab.ELASTIC_IN -> rawY.coerceIn(-0.34f, 0.94f)
+            else -> rawY.coerceIn(0.06f, 0.94f)
         }
+        return PresetStyleCurveData(style, hx, hy)
     }
 
     fun evaluatePresetStyleDouble(normalizedTime: Double, rawData: PresetStyleCurveData): Double {
@@ -613,71 +586,119 @@ object KeyframeGraphService {
         if (normalizedTime >= 1.0) return 1.0
         val t = normalizedTime.coerceIn(0.0, 1.0)
         val data = sanitizePresetStyleCurve(rawData)
-        val hx = data.handleX.toDouble()
+        val def = defaultPresetHandle(data.style)
+        val x0 = def.x.toDouble().coerceIn(0.08, 0.92)
+        val y0 = def.y.toDouble()
+        val hx = data.handleX.toDouble().coerceIn(0.08, 0.92)
         val hy = data.handleY.toDouble()
+
+        // Global horizontal X-axis distribution transform:
+        // Drag Right (hx > x0) stretches entire curve rightwards; Drag Left (hx < x0) compresses leftwards.
+        val gammaX = if (abs(hx - x0) < 1e-6) 1.0 else (ln(x0) / ln(hx)).coerceIn(0.04, 24.0)
+        val u = if (gammaX == 1.0) t else t.pow(gammaX).coerceIn(0.0, 1.0)
 
         val result = when (data.style) {
             KeyframeGraphTab.EASE_IN -> {
-                val p = if (abs(hx - hy) < 1e-4) 1.0 else (ln(hy) / ln(hx)).coerceIn(0.02, 48.0)
-                t.pow(p)
+                val p0 = ln(y0) / ln(x0)
+                val baseVal = u.pow(p0).coerceIn(0.0, 1.0)
+                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
+                baseVal.pow(gammaY)
             }
             KeyframeGraphTab.EASE_OUT -> {
-                val p = if (abs(hy - hx) < 1e-4) 1.0 else (ln(1.0 - hy) / ln(1.0 - hx)).coerceIn(0.02, 48.0)
-                1.0 - (1.0 - t).pow(p)
+                val p0 = ln(1.0 - y0) / ln(1.0 - x0)
+                val baseVal = (1.0 - (1.0 - u).pow(p0)).coerceIn(0.0, 1.0)
+                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
+                baseVal.pow(gammaY)
             }
             KeyframeGraphTab.EASE_IN_OUT -> {
-                val midSlope = max(hy / hx, (1.0 - hy) / (1.0 - hx)) * 2.2
-                if (t <= hx) {
-                    val p = (midSlope * hx / hy).coerceIn(1.3, 10.0)
-                    val u = (t / hx).coerceIn(0.0, 1.0)
-                    hy * u.pow(p)
+                val p0 = ln(2.0 * y0) / ln(2.0 * x0)
+                val baseVal = if (u <= 0.5) {
+                    0.5 * (2.0 * u).pow(p0)
                 } else {
-                    val q = (midSlope * (1.0 - hx) / (1.0 - hy)).coerceIn(1.3, 10.0)
-                    val v = ((1.0 - t) / (1.0 - hx)).coerceIn(0.0, 1.0)
-                    1.0 - (1.0 - hy) * v.pow(q)
-                }
+                    1.0 - 0.5 * (2.0 * (1.0 - u)).pow(p0)
+                }.coerceIn(0.0, 1.0)
+                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
+                baseVal.pow(gammaY)
             }
             KeyframeGraphTab.EASE_OUT_IN -> {
-                val exp = 2.6
-                if (t <= hx) {
-                    val u = (t / hx).coerceIn(0.0, 1.0)
-                    hy * (1.0 - (1.0 - u).pow(exp))
+                val p0 = ln(1.0 - 2.0 * y0) / ln(1.0 - 2.0 * x0)
+                val baseVal = if (u <= 0.5) {
+                    0.5 * (1.0 - (1.0 - 2.0 * u).pow(p0))
                 } else {
-                    val w = ((t - hx) / (1.0 - hx)).coerceIn(0.0, 1.0)
-                    hy + (1.0 - hy) * w.pow(exp)
-                }
+                    0.5 + 0.5 * (2.0 * u - 1.0).pow(p0)
+                }.coerceIn(0.0, 1.0)
+                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
+                baseVal.pow(gammaY)
             }
             KeyframeGraphTab.BACK_OUT -> {
-                val base = 1.0 - (1.0 - t).pow(2.2)
-                val baseAtP = 1.0 - (1.0 - hx).pow(2.2)
-                val bump = (t / hx).pow(hx * 3.2) * ((1.0 - t) / (1.0 - hx)).pow((1.0 - hx) * 3.2)
-                (base + (hy - baseAtP) * bump).coerceIn(-0.05, 1.42)
+                val baseAtU = evalBackOutBase(u, x0, y0)
+                val anchorU = u * u * u
+                val anchorAtX0 = x0 * x0 * x0
+                if (hy >= anchorAtX0) {
+                    val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.6)
+                    (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.05, 1.42)
+                } else {
+                    val gammaY = (ln(hy.coerceAtLeast(1e-4)) / ln(anchorAtX0)).coerceIn(0.1, 24.0)
+                    anchorU.pow(gammaY)
+                }
             }
             KeyframeGraphTab.BACK_IN_OUT -> {
-                fun asymShape(u: Double): Double =
-                    -sin(2.0 * PI * u) * (4.0 * u * (1.0 - u)).coerceIn(0.0, 1.0).pow(0.75)
-                val base = t * t * (3.0 - 2.0 * t)
-                val baseAtP = hx * hx * (3.0 - 2.0 * hx)
-                val shapeAtP = asymShape(hx).coerceAtLeast(1e-4)
-                val gain = (hy - baseAtP) / shapeAtP
-                (base + gain * asymShape(t)).coerceIn(-0.42, 1.42)
+                val baseAtU = evalBackInOutBase(u, x0, y0)
+                val anchorU = u * u * (3.0 - 2.0 * u)
+                val anchorAtX0 = x0 * x0 * (3.0 - 2.0 * x0)
+                if (hy >= anchorAtX0) {
+                    val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 2.0)
+                    (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.42, 1.42)
+                } else {
+                    val gammaY = (ln(hy.coerceAtLeast(1e-4)) / ln(anchorAtX0)).coerceIn(0.1, 24.0)
+                    anchorU.pow(gammaY)
+                }
             }
-            KeyframeGraphTab.ELASTIC_OUT -> evalElasticOutDouble(t, hx, hy)
+            KeyframeGraphTab.ELASTIC_OUT -> {
+                val baseAtU = evalElasticOutDouble(u, x0, y0)
+                val anchorU = u * u * u
+                val anchorAtX0 = x0 * x0 * x0
+                val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.5)
+                (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.10, 1.42)
+            }
             KeyframeGraphTab.ELASTIC_IN -> {
-                val mirrorHx = (1.0 - hx).coerceIn(0.08, 0.60)
-                val mirrorHy = (1.0 - hy).coerceIn(1.03, 1.34)
-                (1.0 - evalElasticOutDouble(1.0 - t, mirrorHx, mirrorHy)).coerceIn(-0.42, 1.10)
+                val baseAtU = (1.0 - evalElasticOutDouble(1.0 - u, 1.0 - x0, 1.0 - y0))
+                val invU = 1.0 - u
+                val anchorU = 1.0 - invU * invU * invU
+                val invX0 = 1.0 - x0
+                val anchorAtX0 = 1.0 - invX0 * invX0 * invX0
+                val scaleY = ((anchorAtX0 - hy) / (anchorAtX0 - y0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.5)
+                (anchorU - scaleY * (anchorU - baseAtU)).coerceIn(-0.42, 1.10)
             }
             KeyframeGraphTab.BOUNCE_IN -> {
                 val mirror = BounceCurveData(
-                    handleX = (1.0 - hx).toFloat().coerceIn(MIN_BOUNCE_X, MAX_BOUNCE_X),
-                    handleY = (1.0 - hy).toFloat().coerceIn(0f, 1f)
+                    handleX = (1.0 - x0).toFloat().coerceIn(MIN_BOUNCE_X, MAX_BOUNCE_X),
+                    handleY = (1.0 - y0).toFloat().coerceIn(0f, 1f)
                 )
-                (1.0 - evaluateBounceDouble(1.0 - t, mirror)).coerceIn(0.0, 1.0)
+                val baseVal = (1.0 - evaluateBounceDouble(1.0 - u, mirror)).coerceIn(0.0, 1.0)
+                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.04, 24.0)
+                baseVal.pow(gammaY)
             }
             else -> t
         }
         return if (result.isFinite()) result else t
+    }
+
+    private fun evalBackOutBase(u: Double, x0: Double, y0: Double): Double {
+        val base = 1.0 - (1.0 - u).pow(2.2)
+        val baseAtP = 1.0 - (1.0 - x0).pow(2.2)
+        val bump = (u / x0).pow(x0 * 3.2) * ((1.0 - u) / (1.0 - x0)).pow((1.0 - x0) * 3.2)
+        return (base + (y0 - baseAtP) * bump).coerceIn(-0.05, 1.42)
+    }
+
+    private fun evalBackInOutBase(u: Double, x0: Double, y0: Double): Double {
+        fun asymShape(v: Double): Double =
+            -sin(2.0 * PI * v) * (4.0 * v * (1.0 - v)).coerceIn(0.0, 1.0).pow(0.75)
+        val base = u * u * (3.0 - 2.0 * u)
+        val baseAtP = x0 * x0 * (3.0 - 2.0 * x0)
+        val shapeAtP = asymShape(x0).coerceAtLeast(1e-4)
+        val gain = (y0 - baseAtP) / shapeAtP
+        return (base + gain * asymShape(u)).coerceIn(-0.42, 1.42)
     }
 
     private fun evalElasticOutDouble(t: Double, hx: Double, hy: Double): Double {

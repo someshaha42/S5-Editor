@@ -105,6 +105,8 @@ fun CurveGraphPanelBody(
     // 0 = none, 1 = primary/p1/stepCount, 2 = secondary/p2/ramp, 3 = playhead slider, 4 = custom point
     var activeHandle by remember(state.activeTab) { mutableIntStateOf(0) }
     var activeCustomPointId by remember(state.activeTab) { mutableStateOf<String?>(null) }
+    var presetDragStartTouch by remember(state.activeTab) { mutableStateOf(Offset.Zero) }
+    var presetDragStartHandle by remember(state.activeTab) { mutableStateOf(Offset.Zero) }
 
     Column(
         modifier = modifier
@@ -252,7 +254,13 @@ fun CurveGraphPanelBody(
                                         .coerceIn(0f, 1f)
                                     val hPos = Offset(padX + safePreset.handleX * w, padY + (1f - fracY) * h)
                                     val d = hypot(startOffset.x - hPos.x, startOffset.y - hPos.y)
-                                    activeHandle = if (d <= handleHitPx) 1 else 0
+                                    if (d <= handleHitPx) {
+                                        activeHandle = 1
+                                        presetDragStartTouch = startOffset
+                                        presetDragStartHandle = Offset(safePreset.handleX, fracY)
+                                    } else {
+                                        activeHandle = 0
+                                    }
                                 }
                             }
                         },
@@ -346,9 +354,13 @@ fun CurveGraphPanelBody(
                             }
                             else -> {
                                 if (activeHandle == 1) {
+                                    val deltaNx = (change.position.x - presetDragStartTouch.x) / w
+                                    val deltaNy = -(change.position.y - presetDragStartTouch.y) / h
+                                    val targetNx = (presetDragStartHandle.x + deltaNx).coerceIn(0f, 1f)
+                                    val targetFracY = (presetDragStartHandle.y + deltaNy).coerceIn(0f, 1f)
                                     val (minY, maxY) = KeyframeGraphService.visualYRange(st.activeTab)
-                                    val progressY = (minY + ny.toDouble() * (maxY - minY)).toFloat()
-                                    latestUpdatePresetStyle(st.activeTab, BezierControlPoint(nx, progressY))
+                                    val progressY = (minY + targetFracY.toDouble() * (maxY - minY)).toFloat()
+                                    latestUpdatePresetStyle(st.activeTab, BezierControlPoint(targetNx, progressY))
                                 }
                             }
                         }

@@ -367,21 +367,57 @@ class KeyframeGraphServiceTest {
         val prog = KeyframeInterpolationService.evaluateSegmentProgressDouble(hElastic.x.toDouble(), kfElastic)
         assertTrue("InterpolationService retains elastic overshoot > 1.1, got $prog", prog > 1.1)
 
-        // Moving handle across 2D X and Y always deforms curve through handle (never freezes curve while dot moves)
+        // Verify global 2D Graph Shape Transformation across ALL 9 presets:
+        // 1) Drag Right stretches horizontally, Drag Left compresses horizontally
+        // 2) Drag Up stretches vertically, Drag Down compresses vertically
+        // 3) Diagonal Drag transforms both axes simultaneously while Control Point tracks curve accurately
         videoTabs.forEach { tab ->
-            val h1 = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.25f, 0.70f)
+            val def = KeyframeGraphService.defaultPresetHandle(tab)
+            val baseCurve = PresetStyleCurveData(tab, def.x, def.y)
+            val baseMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, baseCurve)
+
+            // Drag Right (stretch horizontally): value at 0.5 shifts from earlier region (smaller u < 0.5)
+            val stretchedRight = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, (def.x + 0.25f).coerceAtMost(0.92f), def.y)
             )
-            val h2 = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.75f, 0.25f)
+            // Drag Left (compress horizontally)
+            val compressedLeft = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, (def.x - 0.20f).coerceAtLeast(0.08f), def.y)
             )
-            assertEquals("${tab.name} h1 curve passes through dot", h1.handleY.toDouble(),
-                KeyframeGraphService.evaluatePresetStyleDouble(h1.handleX.toDouble(), h1), 0.02)
-            assertEquals("${tab.name} h2 curve passes through dot", h2.handleY.toDouble(),
-                KeyframeGraphService.evaluatePresetStyleDouble(h2.handleX.toDouble(), h2), 0.02)
+            val rightMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, stretchedRight)
+            val leftMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, compressedLeft)
+            assertTrue(
+                "${tab.name} horizontal drag must change global intermediate distribution: left=$leftMid base=$baseMid right=$rightMid",
+                abs(rightMid - baseMid) > 1e-3 && abs(leftMid - baseMid) > 1e-3
+            )
+
+            // Drag Up / Down (vertical stretch / compress across entire curve)
+            val stretchedUp = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, def.x, def.y + 0.14f)
+            )
+            val compressedDown = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, def.x, def.y - 0.14f)
+            )
+            val upAtX0 = KeyframeGraphService.evaluatePresetStyleDouble(def.x.toDouble(), stretchedUp)
+            val downAtX0 = KeyframeGraphService.evaluatePresetStyleDouble(def.x.toDouble(), compressedDown)
+            assertEquals("${tab.name} drag up tracks handleY", stretchedUp.handleY.toDouble(), upAtX0, 0.01)
+            assertEquals("${tab.name} drag down tracks handleY", compressedDown.handleY.toDouble(), downAtX0, 0.01)
+            assertTrue("${tab.name} up > down", upAtX0 > downAtX0)
+
+            // Diagonal drag transforms both axes simultaneously & keeps dot glued to curve
+            val diag1 = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.28f, 0.72f)
+            )
+            val diag2 = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.72f, 0.28f)
+            )
+            assertEquals("${tab.name} diag1 dot on curve", diag1.handleY.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(diag1.handleX.toDouble(), diag1), 0.02)
+            assertEquals("${tab.name} diag2 dot on curve", diag2.handleY.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(diag2.handleX.toDouble(), diag2), 0.02)
             val (minY, maxY) = KeyframeGraphService.visualYRange(tab)
-            assertTrue("${tab.name} h1 in visual range", h1.handleY.toDouble() in minY..maxY)
-            assertTrue("${tab.name} h2 in visual range", h2.handleY.toDouble() in minY..maxY)
+            assertTrue("${tab.name} diag1 in visual range", diag1.handleY.toDouble() in minY..maxY)
+            assertTrue("${tab.name} diag2 in visual range", diag2.handleY.toDouble() in minY..maxY)
         }
     }
 }
