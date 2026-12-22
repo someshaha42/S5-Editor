@@ -147,7 +147,7 @@ private fun computeMaskGeometry(
         frameLeft = frameBoundsInRoot.left - rootOriginInRoot.x,
         frameTop = frameBoundsInRoot.top - rootOriginInRoot.y,
         safeTr = SelectionService.sanitizeTransform(layerTransform),
-        mirrorHalfBand = mask.heightFrac.coerceIn(0.04f, 1.8f) * h * 0.5f,
+        mirrorHalfBand = mask.heightFrac.coerceIn(0f, 1.8f) * h * 0.5f,
         rectHalfW = mask.widthFrac.coerceIn(0.06f, 2.4f) * w * 0.5f,
         rectHalfH = mask.heightFrac.coerceIn(0.06f, 2.4f) * h * 0.5f,
         circleBaseRadius = baseRadius,
@@ -195,7 +195,7 @@ fun FloatingMaskOverlay(
         val safeTr = geom.safeTr
         val zScale = (1f + safeTr.positionZ / 1000f).coerceIn(0.15f, 4.0f)
         val diag = hypot(size.width, size.height) + hypot(w, h)
-        val featherPx = mask.feather.coerceIn(0f, 1f) * geom.minDim * 0.45f
+        val featherPx = LayerMaskRenderer.computeFadeParams(mask.feather, w, h).featherPx
         val showFadeGuide = activeHandle == MaskActiveHandle.FADE_ATTACHED && featherPx > 2f
 
         withTransform({
@@ -304,10 +304,12 @@ fun FloatingMaskOverlay(
                     val sx = mask.circleSquashX.coerceIn(MaskGestureService.MIN_CIRCLE_SQUASH, MaskGestureService.MAX_CIRCLE_SQUASH)
                     val sy = mask.circleSquashY.coerceIn(MaskGestureService.MIN_CIRCLE_SQUASH, MaskGestureService.MAX_CIRCLE_SQUASH)
                     if (showFadeGuide) {
+                        val exRx = rx + featherPx * sx
+                        val exRy = ry + featherPx * sy
                         drawOval(
                             color = MaskGuideGreen.copy(alpha = 0.5f),
-                            topLeft = Offset(-(rx + featherPx * 0.95f * sx), -(ry + featherPx * 0.95f * sy)),
-                            size = Size((rx + featherPx * 0.95f * sx) * 2f, (ry + featherPx * 0.95f * sy) * 2f),
+                            topLeft = Offset(-exRx, -exRy),
+                            size = Size(exRx * 2f, exRy * 2f),
                             style = Stroke(width = 1.2.dp.toPx() * invScale, pathEffect = dashEffect)
                         )
                     }
@@ -412,7 +414,7 @@ fun Modifier.continuousMaskGestureTracking(
 
     return this.pointerInput(enabled, mask.shape) {
         val handleHitRadiusPx = 30.dp.toPx()
-        val fadeFullSwipeRangePx = 115.dp.toPx()
+        val fadeFullSwipeRangePx = 105.dp.toPx()
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
