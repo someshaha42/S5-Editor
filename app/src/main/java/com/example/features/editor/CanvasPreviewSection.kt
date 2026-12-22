@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -167,6 +168,7 @@ fun CanvasPreviewSection(
     onDrawingDeleteStroke: (String) -> Unit = {},
     onDoubleTapTextLayer: (String) -> Unit = {},
     gestureBridge: CanvasGestureBridge = rememberCanvasGestureBridge(),
+    onPreviewBoundsChanged: (Rect) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -277,6 +279,9 @@ fun CanvasPreviewSection(
         modifier = modifier
             .background(palette.canvasBackdrop)
             .clipToBounds()
+            .onGloballyPositioned { coords ->
+                onPreviewBoundsChanged(coords.boundsInRoot())
+            }
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { latestOnSelectLayer(null) })
             },
@@ -520,17 +525,8 @@ fun CanvasPreviewSection(
                 }
             }
 
-            // 3a. LIVE INTERACTIVE MASK OVERLAY (covers full preview viewport so 2-finger pinch/rotate never clips near edges)
-            if (activeOptionPanel == OptionPanelType.MASK && maskTargetLayer != null && draftMask != null && draftMask.shape != LayerMaskShape.NONE) {
-                val activeTransform = liveTransformsState.value[maskTargetLayer.id] ?: maskTargetLayer.baseTransform
-                MaskCanvasOverlay(
-                    mask = draftMask,
-                    layerTransform = activeTransform,
-                    frameSize = canvasIntSize,
-                    onUpdateMask = onUpdateDraftMask,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            // Masking overlay now renders floating at root EditorScreen level (zIndex 10f)
+            // so it floats unclipped above normal editor UI layers and below the Mask Option Panel.
 
             // 3b. LIVE INTERACTIVE DRAWING OVERLAY
             if (activeOptionPanel == OptionPanelType.DRAWING && drawingState != null) {

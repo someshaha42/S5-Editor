@@ -3,172 +3,182 @@ package com.example.core.service
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
 import com.example.core.service.MaskGestureService.PointF
-import com.example.core.service.MaskGestureService.TwoFingerIntent
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MaskGestureServiceTest {
 
     @Test
-    fun detectIntent_identifiesUndecidedZoomRotateAndPanSeparately() {
-        val mask = LayerMaskData(shape = LayerMaskShape.ROUND_SQUARE, widthFrac = 0.5f, heightFrac = 0.5f)
-        val snap = MaskGestureService.captureTwoFingerSnapshot(mask, PointF(100f, 200f), PointF(200f, 200f))
-
-        // Tiny jitter stays UNDECIDED
-        assertEquals(
-            TwoFingerIntent.UNDECIDED,
-            MaskGestureService.detectTwoFingerIntent(snap, PointF(96f, 200f), PointF(204f, 200f), thresholdPx = 16f)
+    fun split_oneFingerPositionOnly_twoFingerRotationOnly_noZoomOrDrift() {
+        val base = LayerMaskData(
+            shape = LayerMaskShape.SPLIT,
+            centerX = 0.5f,
+            centerY = 0.5f,
+            widthFrac = 0.6f,
+            heightFrac = 0.4f,
+            rotationDeg = 15f
         )
 
-        // Spreading fingers horizontally locks to ZOOM_ONLY
-        assertEquals(
-            TwoFingerIntent.ZOOM_ONLY,
-            MaskGestureService.detectTwoFingerIntent(snap, PointF(60f, 200f), PointF(240f, 200f), thresholdPx = 16f)
-        )
+        // 1-Finger moves position ONLY; rotation and dimensions strictly frozen
+        val moved = MaskGestureService.applySingleFingerPosition(base, dxLocal = 80f, dyLocal = -40f, layerWidth = 400f, layerHeight = 400f)
+        assertEquals(0.7f, moved.centerX, 1e-4f)
+        assertEquals(0.4f, moved.centerY, 1e-4f)
+        assertEquals(base.rotationDeg, moved.rotationDeg, 0f)
+        assertEquals(base.widthFrac, moved.widthFrac, 0f)
+        assertEquals(base.heightFrac, moved.heightFrac, 0f)
 
-        // Twisting around fixed midpoint with same span locks to ROTATE_ONLY
-        assertEquals(
-            TwoFingerIntent.ROTATE_ONLY,
-            MaskGestureService.detectTwoFingerIntent(snap, PointF(125f, 157f), PointF(175f, 243f), thresholdPx = 16f)
-        )
-
-        // Shifting both fingers together with same span & angle locks to PAN_ONLY
-        assertEquals(
-            TwoFingerIntent.PAN_ONLY,
-            MaskGestureService.detectTwoFingerIntent(snap, PointF(140f, 230f), PointF(240f, 230f), thresholdPx = 16f)
-        )
+        // 2-Finger rotates ONLY even with massive pinch (2.5x) and midpoint translation
+        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
+        val rotated = MaskGestureService.applyTwoFingerGesture(snap, PointF(200f, 50f), PointF(200f, 300f)) // +90 deg, 2.5x pinch, shifted
+        assertEquals(105f, rotated.rotationDeg, 1e-3f)
+        assertEquals(base.centerX, rotated.centerX, 0f)
+        assertEquals(base.centerY, rotated.centerY, 0f)
+        assertEquals(base.widthFrac, rotated.widthFrac, 0f)
+        assertEquals(base.heightFrac, rotated.heightFrac, 0f)
     }
 
     @Test
-    fun zoomOnly_neverChangesRotationOrPositionEvenWithCombinedFingerMotion() {
+    fun mirror_twoFingerSpacingOnly_noZoomRotationOrPosition() {
+        val base = LayerMaskData(
+            shape = LayerMaskShape.MIRROR,
+            centerX = 0.42f,
+            centerY = 0.58f,
+            widthFrac = 0.8f,
+            heightFrac = 0.30f,
+            rotationDeg = -20f
+        )
+        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
+
+        // Pinch 2x while also twisting and translating midpoint
+        val out = MaskGestureService.applyTwoFingerGesture(snap, PointF(150f, 100f), PointF(250f, 273.205f)) // dist=200
+        assertEquals(0.60f, out.heightFrac, 1e-3f)
+        assertEquals(base.widthFrac, out.widthFrac, 0f)
+        assertEquals(base.centerX, out.centerX, 0f)
+        assertEquals(base.centerY, out.centerY, 0f)
+        assertEquals(base.rotationDeg, out.rotationDeg, 0f)
+    }
+
+    @Test
+    fun rectangle_twoFingerOverallSizeOnly_redHandlesStrictWidthAndHeightOnly() {
         val base = LayerMaskData(
             shape = LayerMaskShape.ROUND_SQUARE,
-            centerX = 0.45f,
+            centerX = 0.48f,
             centerY = 0.52f,
             widthFrac = 0.4f,
             heightFrac = 0.3f,
-            rotationDeg = 18f
+            rotationDeg = 12f
         )
-        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
 
-        // Simultaneously pinch 2x, twist 45 deg, and shift midpoint +60,+40
-        val out = MaskGestureService.applyTwoFingerTransformLocked(
-            snap, TwoFingerIntent.ZOOM_ONLY,
-            PointF(100f, 140f), PointF(220f, 300f), // dist=200, tilted, shifted
-            400f, 400f
-        )
-        assertEquals(0.8f, out.widthFrac, 1e-4f)
-        assertEquals(0.6f, out.heightFrac, 1e-4f)
-        // Strictly frozen:
-        assertEquals(base.rotationDeg, out.rotationDeg, 0f)
-        assertEquals(base.centerX, out.centerX, 0f)
-        assertEquals(base.centerY, out.centerY, 0f)
+        // 2-Finger scales proportionally ONLY; position & rotation strictly frozen
+        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
+        val scaled = MaskGestureService.applyTwoFingerGesture(snap, PointF(120f, 140f), PointF(280f, 260f)) // dist=200
+        assertEquals(0.8f, scaled.widthFrac, 1e-4f)
+        assertEquals(0.6f, scaled.heightFrac, 1e-4f)
+        assertEquals(base.centerX, scaled.centerX, 0f)
+        assertEquals(base.centerY, scaled.centerY, 0f)
+        assertEquals(base.rotationDeg, scaled.rotationDeg, 0f)
+
+        // Horizontal red handle modifies width ONLY
+        val wider = MaskGestureService.applyRectangleDimensionHandle(base, maskLocalX = 160f, maskLocalY = 45f, layerWidth = 400f, layerHeight = 400f, isHorizontalWidth = true)
+        assertEquals(0.8f, wider.widthFrac, 1e-4f)
+        assertEquals(base.heightFrac, wider.heightFrac, 0f)
+        assertEquals(base.centerX, wider.centerX, 0f)
+        assertEquals(base.centerY, wider.centerY, 0f)
+        assertEquals(base.rotationDeg, wider.rotationDeg, 0f)
+
+        // Vertical red handle modifies height ONLY
+        val taller = MaskGestureService.applyRectangleDimensionHandle(base, maskLocalX = 95f, maskLocalY = -150f, layerWidth = 400f, layerHeight = 400f, isHorizontalWidth = false)
+        assertEquals(0.75f, taller.heightFrac, 1e-4f)
+        assertEquals(base.widthFrac, taller.widthFrac, 0f)
+        assertEquals(base.centerX, taller.centerX, 0f)
+        assertEquals(base.centerY, taller.centerY, 0f)
+        assertEquals(base.rotationDeg, taller.rotationDeg, 0f)
     }
 
     @Test
-    fun rotateOnly_neverChangesZoomOrPositionEvenWithCombinedFingerMotion() {
-        val base = LayerMaskData(
-            shape = LayerMaskShape.OVAL,
-            centerX = 0.45f,
-            centerY = 0.52f,
-            widthFrac = 0.4f,
-            heightFrac = 0.25f,
-            rotationDeg = 170f
-        )
-        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
-
-        // Simultaneously pinch 2x, twist +30 deg, and shift midpoint
-        val out = MaskGestureService.applyTwoFingerTransformLocked(
-            snap, TwoFingerIntent.ROTATE_ONLY,
-            PointF(110f, 150f), PointF(283f, 250f),
-            400f, 400f
-        )
-        // Rotation wraps cleanly near -160
-        assertTrue("Expected wrapped angle near -160, got ${out.rotationDeg}", out.rotationDeg < -140f && out.rotationDeg > -175f)
-        // Strictly frozen:
-        assertEquals(base.widthFrac, out.widthFrac, 0f)
-        assertEquals(base.heightFrac, out.heightFrac, 0f)
-        assertEquals(base.centerX, out.centerX, 0f)
-        assertEquals(base.centerY, out.centerY, 0f)
-    }
-
-    @Test
-    fun panOnly_neverChangesZoomOrRotationEvenWithCombinedFingerMotion() {
+    fun circle_twoFingerPreservesAspectRatio_shapeHandlesPreserveEffectiveSize() {
         val base = LayerMaskData(
             shape = LayerMaskShape.CIRCLE,
             centerX = 0.5f,
             centerY = 0.5f,
-            widthFrac = 0.45f,
-            heightFrac = 0.45f,
-            rotationDeg = 22f
+            widthFrac = 0.6f,
+            heightFrac = 0.4f,
+            rotationDeg = 25f
         )
+        val initialSize = MaskGestureService.computeEffectiveSize(base)
+
+        // 2-Finger scales overall size while preserving exact width/height aspect ratio
         val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
+        val scaled = MaskGestureService.applyTwoFingerGesture(snap, PointF(50f, 200f), PointF(250f, 200f)) // dist=200 (2x)
+        assertEquals(1.2f, scaled.widthFrac, 1e-4f)
+        assertEquals(0.8f, scaled.heightFrac, 1e-4f)
+        assertEquals(base.widthFrac / base.heightFrac, scaled.widthFrac / scaled.heightFrac, 1e-4f)
+        assertEquals(base.centerX, scaled.centerX, 0f)
+        assertEquals(base.centerY, scaled.centerY, 0f)
+        assertEquals(base.rotationDeg, scaled.rotationDeg, 0f)
 
-        // Shift midpoint (+40, -20) while ALSO pinching and twisting
-        val out = MaskGestureService.applyTwoFingerTransformLocked(
-            snap, TwoFingerIntent.PAN_ONLY,
-            PointF(110f, 120f), PointF(270f, 240f), // mid=(190,180)
-            400f, 400f
+        // Horizontal shape handle reshapes width-to-height proportion while keeping overall size constant
+        val reshapedH = MaskGestureService.applyCircleShapeHandle(
+            base, maskLocalX = 160f, maskLocalY = 0f, layerWidth = 400f, layerHeight = 400f, isHorizontalShape = true
         )
-        assertEquals(0.6f, out.centerX, 1e-4f)
-        assertEquals(0.45f, out.centerY, 1e-4f)
-        // Strictly frozen:
-        assertEquals(base.widthFrac, out.widthFrac, 0f)
-        assertEquals(base.heightFrac, out.heightFrac, 0f)
-        assertEquals(base.rotationDeg, out.rotationDeg, 0f)
+        assertEquals(initialSize, MaskGestureService.computeEffectiveSize(reshapedH), 1e-4f)
+        assertTrue(reshapedH.widthFrac > base.widthFrac)
+        assertTrue(reshapedH.heightFrac < base.heightFrac)
+        assertEquals(base.centerX, reshapedH.centerX, 0f)
+        assertEquals(base.rotationDeg, reshapedH.rotationDeg, 0f)
+
+        // Vertical shape handle reshapes height-to-width proportion while keeping overall size constant
+        val reshapedV = MaskGestureService.applyCircleShapeHandle(
+            base, maskLocalX = 0f, maskLocalY = -160f, layerWidth = 400f, layerHeight = 400f, isHorizontalShape = false
+        )
+        assertEquals(initialSize, MaskGestureService.computeEffectiveSize(reshapedV), 1e-4f)
+        assertTrue(reshapedV.heightFrac > base.heightFrac)
+        assertTrue(reshapedV.widthFrac < base.widthFrac)
+        assertEquals(base.centerY, reshapedV.centerY, 0f)
+        assertEquals(base.rotationDeg, reshapedV.rotationDeg, 0f)
     }
 
     @Test
-    fun hasSignificantMotion_detectsPauseAccurately() {
-        assertFalse(
-            MaskGestureService.hasSignificantMotion(
-                PointF(100f, 100f), PointF(200f, 200f),
-                PointF(101f, 101f), PointF(201f, 199f),
-                epsilonPx = 3.5f
-            )
-        )
-        assertTrue(
-            MaskGestureService.hasSignificantMotion(
-                PointF(100f, 100f), PointF(200f, 200f),
-                PointF(108f, 100f), PointF(200f, 200f),
-                epsilonPx = 3.5f
-            )
-        )
-    }
-
-    @Test
-    fun singleFingerHandles_resizeFeatherAndCornerRadiusWorkSmoothly() {
-        val rect = LayerMaskData(
-            shape = LayerMaskShape.ROUND_SQUARE,
-            widthFrac = 0.5f,
-            heightFrac = 0.5f,
-            cornerRadiusFrac = 0.2f,
-            feather = 0.1f
+    fun ovalStadium_twoFingerStraightSideSpacingOnly_leftRightCurvatureIndependent() {
+        val base = LayerMaskData(
+            shape = LayerMaskShape.OVAL,
+            centerX = 0.5f,
+            centerY = 0.5f,
+            widthFrac = 0.72f,
+            heightFrac = 0.32f,
+            rotationDeg = 8f,
+            leftEndCurvature = 0.5f,
+            rightEndCurvature = 0.5f
         )
 
-        val taller = MaskGestureService.applyResizeAxis(rect, 0f, -150f, 400f, 400f, isTopHandle = true)
-        assertEquals(0.75f, taller.heightFrac, 1e-4f)
-        assertEquals(0.5f, taller.widthFrac, 1e-4f)
+        // 2-Finger alters straight-side spacing (heightFrac) ONLY
+        val snap = MaskGestureService.captureTwoFingerSnapshot(base, PointF(100f, 200f), PointF(200f, 200f))
+        val spaced = MaskGestureService.applyTwoFingerGesture(snap, PointF(100f, 150f), PointF(250f, 250f))
+        assertTrue(spaced.heightFrac > base.heightFrac)
+        assertEquals(base.widthFrac, spaced.widthFrac, 0f)
+        assertEquals(base.leftEndCurvature, spaced.leftEndCurvature, 0f)
+        assertEquals(base.rightEndCurvature, spaced.rightEndCurvature, 0f)
+        assertEquals(base.centerX, spaced.centerX, 0f)
+        assertEquals(base.centerY, spaced.centerY, 0f)
+        assertEquals(base.rotationDeg, spaced.rotationDeg, 0f)
 
-        val wider = MaskGestureService.applyResizeAxis(rect, 160f, 0f, 400f, 400f, isTopHandle = false)
-        assertEquals(0.8f, wider.widthFrac, 1e-4f)
-        assertEquals(0.5f, wider.heightFrac, 1e-4f)
-
-        val feathered = MaskGestureService.applyFeatherDelta(rect, 100f, 146f, featherRangePx = 92f)
-        assertEquals(0.6f, feathered.feather, 1e-4f)
-
-        val sharper = MaskGestureService.applyFeatherDelta(feathered, 146f, 0f, featherRangePx = 92f)
-        assertEquals(0f, sharper.feather, 1e-4f)
-
-        val rounder = MaskGestureService.applyCornerRadiusDelta(
-            rect,
-            startLocalMaskPos = PointF(-100f, 100f),
-            currentLocalMaskPos = PointF(-60f, 60f),
-            layerWidth = 400f,
-            layerHeight = 400f
+        // Left curvature handle changes leftEndCurvature ONLY
+        val leftUpdated = MaskGestureService.applyOvalEndCurvatureHandle(
+            base, startLocalMaskX = -144f, currentLocalMaskX = -112f, layerWidth = 400f, layerHeight = 400f, isLeftEnd = true
         )
-        assertTrue("Expected corner radius to increase from 0.2, got ${rounder.cornerRadiusFrac}", rounder.cornerRadiusFrac > 0.5f)
+        assertTrue(leftUpdated.leftEndCurvature > base.leftEndCurvature)
+        assertEquals(base.rightEndCurvature, leftUpdated.rightEndCurvature, 0f)
+        assertEquals(base.widthFrac, leftUpdated.widthFrac, 0f)
+        assertEquals(base.heightFrac, leftUpdated.heightFrac, 0f)
+
+        // Right curvature handle changes rightEndCurvature ONLY
+        val rightUpdated = MaskGestureService.applyOvalEndCurvatureHandle(
+            base, startLocalMaskX = 144f, currentLocalMaskX = 176f, layerWidth = 400f, layerHeight = 400f, isLeftEnd = false
+        )
+        assertTrue(rightUpdated.rightEndCurvature < base.rightEndCurvature)
+        assertEquals(base.leftEndCurvature, rightUpdated.leftEndCurvature, 0f)
+        assertEquals(base.widthFrac, rightUpdated.widthFrac, 0f)
+        assertEquals(base.heightFrac, rightUpdated.heightFrac, 0f)
     }
 }

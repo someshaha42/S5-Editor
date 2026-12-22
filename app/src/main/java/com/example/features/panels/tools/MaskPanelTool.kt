@@ -1,26 +1,17 @@
 package com.example.features.panels.tools
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -45,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -64,28 +56,13 @@ private val MaskPanelCapsule = Color(0xFF23252C)
 private val MaskIconInactive = Color(0xFF6B7280)
 private val MaskAccentGreen = Color(0xFF47E3B5)
 
-private val MASK_BORDER_SWATCHES: List<Long> = listOf(
-    0xFFFFFFFFL, // White
-    0xFFFF4D4FL, // Red (shown in video!)
-    0xFFFF7A45L, // Orange
-    0xFFFFC53DL, // Yellow
-    0xFF73D13DL, // Green
-    0xFF36CFC9L, // Cyan
-    0xFF4096FFL, // Blue
-    0xFF9254DEL, // Purple
-    0xFFF759ABL, // Pink
-    0xFF000000L, // Black
-    0xFF9CA3AFL  // Gray
-)
-
 /**
- * Mask Option Panel matching the reference video (`4-21_PM__22_Dec_7fd2f027.mp4`):
- *  - Includes ONLY the 6 mask tools actually demonstrated in the video:
- *    None, Split (Linear), Mirror (Filmstrip), Round Square (Rectangle), Circle, Oval (Rounded Ellipse).
- *  - Excludes unused icons from the video (Heart, Drop, Triangle, Star, Hexagon).
- *  - Border width slider capsule (`□————`) + border color swatches for Rectangle/Circle/Oval.
- *  - Left Invert toggle (`◄|►`) matching video.
- *  - Smart Auto-Fit button/status indicator for Round Square, Circle, and Oval.
+ * Clean Mask Option Panel:
+ *  - Header Row: [◄|► Invert]   Mask (+ Auto-Fit for Rectangle/Circle/Oval)   [X] [✓]
+ *  - Strictly the 6 mask shapes: None, Split, Mirror, Rectangle, Circle, Oval (Stadium)
+ *  - ONE Universal `Fade` slider positioned directly underneath the mask shape row,
+ *    dynamically controlling edge feather/fade for whichever mask tool is active.
+ *  - Zero Color options, zero Color Picker, zero border width slider.
  */
 @Composable
 fun MaskPanelBody(
@@ -94,111 +71,44 @@ fun MaskPanelBody(
     autoFitMessage: String? = null,
     onSelectShape: (LayerMaskShape) -> Unit,
     onToggleInvert: () -> Unit,
-    onUpdateBorderWidth: (Float) -> Unit,
-    onUpdateBorderColor: (Long) -> Unit,
+    onUpdateFade: (Float) -> Unit,
     onTriggerAutoFit: () -> Unit,
     onCancel: () -> Unit,
     onApply: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showBorderControls = mask.shape.supportsBorder
-    val canInvert = mask.shape != LayerMaskShape.NONE
+    val hasActiveMask = mask.shape != LayerMaskShape.NONE
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaskPanelBg)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.SpaceEvenly
     ) {
-        // Optional top Border Width slider capsule (shown for Round Square, Circle, Oval — matching video)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showBorderControls,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaskPanelCapsule)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Small hollow square outline icon (matching video)
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .border(1.8.dp, Color.White, RoundedCornerShape(3.dp))
-                    )
-                    Slider(
-                        value = mask.borderWidth.coerceIn(0f, 100f),
-                        onValueChange = { onUpdateBorderWidth(it.coerceIn(0f, 100f)) },
-                        valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color(0xFF454954)
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("mask_border_width_slider")
-                    )
-                    if (mask.borderWidth > 0.5f) {
-                        Text(
-                            text = mask.borderWidth.roundToInt().toString(),
-                            color = Color.White,
-                            fontFamily = JetBrainsMonoFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-
-            if (!showBorderControls && autoFitMessage != null) {
-                Text(
-                    text = autoFitMessage,
-                    color = MaskAccentGreen,
-                    fontFamily = InterFont,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        // Video-matched Mask Header Row: [◄|► Invert]    Mask (status)    [AutoFit?]  [X] [✓]
+        // Header Row: [◄|► Invert]    Mask (+ Auto)    [X] [✓]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp),
+                .height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Invert toggle icon (◄|►)
             IconButton(
                 onClick = onToggleInvert,
-                enabled = canInvert,
+                enabled = hasActiveMask,
                 modifier = Modifier
-                    .alpha(if (canInvert) 1f else 0.3f)
+                    .alpha(if (hasActiveMask) 1f else 0.3f)
                     .testTag("mask_invert_button")
                     .semantics { contentDescription = if (mask.inverted) "Un-invert mask" else "Invert mask" }
             ) {
                 InvertSplitIcon(
-                    tint = if (mask.inverted && canInvert) Color.White else Color(0xFFD1D5DB),
-                    highlighted = mask.inverted && canInvert,
+                    tint = if (mask.inverted && hasActiveMask) Color.White else Color(0xFFD1D5DB),
+                    highlighted = mask.inverted && hasActiveMask,
                     modifier = Modifier.size(26.dp)
                 )
             }
 
-            // Center: Mask title + subtle Auto-Fit status / pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -251,7 +161,6 @@ fun MaskPanelBody(
                 }
             }
 
-            // Right: Cancel & Apply checkmark
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onCancel,
@@ -278,11 +187,11 @@ fun MaskPanelBody(
             }
         }
 
-        // Main Mask Tool Row — strictly the 6 video-demonstrated shapes ONLY!
+        // Main Mask Tool Row — strictly the 6 mask shapes
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp),
+                .height(64.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -315,50 +224,59 @@ fun MaskPanelBody(
             }
         }
 
-        // Bottom Border Color Swatch Bar (shown when border is supported — matching video 01:22 & 01:58)
-        Box(
+        // ONE Universal Fade Slider directly underneath the Mask Tool Row
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp),
-            contentAlignment = Alignment.Center
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaskPanelCapsule)
+                .alpha(if (hasActiveMask) 1f else 0.38f)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (showBorderControls) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MASK_BORDER_SWATCHES.forEachIndexed { idx, argb ->
-                        val isSelected = mask.borderColorArgb == argb
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .width(34.dp)
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(argb))
-                                .border(
-                                    width = if (isSelected) 2.2.dp else 1.dp,
-                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(4.dp)
-                                )
-                                .clickable { onUpdateBorderColor(argb) }
-                                .testTag("mask_border_color_$idx")
-                        )
-                    }
-                }
-            } else if (mask.shape != LayerMaskShape.NONE) {
-                Text(
-                    text = "1 finger move • 2 fingers zoom & rotate • white dot feather",
-                    color = Color(0xFF7B8291),
-                    fontFamily = InterFont,
-                    fontSize = 10.sp
-                )
-            } else {
-                Spacer(modifier = Modifier.height(1.dp))
-            }
+            Text(
+                text = "Fade",
+                color = Color.White,
+                fontFamily = InterFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp
+            )
+            Slider(
+                value = mask.feather.coerceIn(0f, 1f),
+                onValueChange = { onUpdateFade(it.coerceIn(0f, 1f)) },
+                enabled = hasActiveMask,
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaskAccentGreen,
+                    activeTrackColor = MaskAccentGreen,
+                    inactiveTrackColor = Color(0xFF454954),
+                    disabledThumbColor = Color(0xFF6B7280),
+                    disabledActiveTrackColor = Color(0xFF4B5563)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("mask_fade_slider")
+                    .semantics { contentDescription = "Mask fade" }
+            )
+            Text(
+                text = (mask.feather.coerceIn(0f, 1f) * 100f).roundToInt().toString(),
+                color = if (hasActiveMask) Color.White else MaskIconInactive,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+        }
+
+        if (autoFitMessage != null && hasActiveMask && mask.shape.supportsAutoFit) {
+            Text(
+                text = autoFitMessage,
+                color = MaskAccentGreen.copy(alpha = 0.85f),
+                fontFamily = InterFont,
+                fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
         }
     }
 }
@@ -376,7 +294,6 @@ private fun InvertSplitIcon(
         val halfH = size.height * 0.28f
         val triW = size.width * 0.24f
 
-        // Center divider bar
         drawLine(
             color = tint,
             start = Offset(cx, cy - halfH - 2.dp.toPx()),
@@ -384,7 +301,6 @@ private fun InvertSplitIcon(
             strokeWidth = 1.6.dp.toPx(),
             cap = StrokeCap.Round
         )
-        // Left triangle
         val left = Path().apply {
             moveTo(cx - gap, cy - halfH)
             lineTo(cx - gap, cy + halfH)
@@ -394,9 +310,8 @@ private fun InvertSplitIcon(
         drawPath(
             path = left,
             color = tint,
-            style = if (highlighted) Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round) else androidx.compose.ui.graphics.drawscope.Fill
+            style = if (highlighted) Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round) else Fill
         )
-        // Right triangle
         val right = Path().apply {
             moveTo(cx + gap, cy - halfH)
             lineTo(cx + gap, cy + halfH)
@@ -406,7 +321,7 @@ private fun InvertSplitIcon(
         drawPath(
             path = right,
             color = tint,
-            style = if (!highlighted) Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round) else androidx.compose.ui.graphics.drawscope.Fill
+            style = if (!highlighted) Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round) else Fill
         )
     }
 }
@@ -491,7 +406,8 @@ private fun MaskShapeIcon(
             }
 
             LayerMaskShape.OVAL -> {
-                val ovalH = (h - pad * 2f) * 0.72f
+                // Stadium icon: flat parallel top/bottom + rounded ends
+                val ovalH = (h - pad * 2f) * 0.68f
                 drawRoundRect(
                     color = tint,
                     topLeft = Offset(pad, (h - ovalH) * 0.5f),

@@ -11,16 +11,20 @@ import android.graphics.RectF
 import android.graphics.Shader
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 
 /**
  * Hardware-accelerated native Canvas renderer for [LayerMaskData]:
  *  - Masks layer content using saveLayer + PorterDuff DST_IN / DST_OUT
- *  - Smooth edge feathering for all 5 mask shapes
+ *  - Smooth universal Fade/Feather edge softness for all 5 mask shapes
  *  - Invert support for all 5 mask shapes
- *  - Crisp border stroke overlay for Round Square, Circle, and Oval
+ *  - Exact shape geometry:
+ *      - SPLIT: linear half-plane
+ *      - MIRROR: parallel horizontal band
+ *      - ROUND_SQUARE: crisp rectangle (cornerRadiusFrac respected)
+ *      - CIRCLE: true circle by default; independent horizontal/vertical proportion via widthFrac/heightFrac
+ *      - OVAL: stadium with two completely straight parallel sides and two independently curved ends
  */
 object LayerMaskRenderer {
 
@@ -60,7 +64,6 @@ object LayerMaskRenderer {
         when (mask.shape) {
             LayerMaskShape.SPLIT -> {
                 val halfSpan = featherPx.coerceAtLeast(0.75f)
-                // Keeps top half (y <= 0) when not inverted; bottom half when inverted
                 maskPaint.shader = LinearGradient(
                     0f, -halfSpan,
                     0f, halfSpan,
@@ -117,50 +120,101 @@ object LayerMaskRenderer {
 
         canvas.restore()
         canvas.restoreToCount(layerSave)
-
-        // Crisp colored border stroke rendered cleanly after restoring the mask layer
-        if (mask.shape.supportsBorder && mask.borderWidth > 0.5f) {
-            val borderStrokePx = (mask.borderWidth.coerceIn(0f, 100f) / 100f) * 28f * density
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = mask.borderColorArgb.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = borderStrokePx
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-            }
-            val shapePath = buildShapePath(width, height, mask)
-            canvas.save()
-            canvas.translate(cx, cy)
-            canvas.rotate(mask.rotationDeg)
-            canvas.drawPath(shapePath, borderPaint)
-            canvas.restore()
-        }
     }
 
     /**
      * Builds the centered local mask shape path (relative to mask center `(0, 0)`).
-     * Shared by both rendering and the on-canvas outline overlay so borders stay pixel-aligned.
+     * Shared by both rendering and the floating on-canvas outline overlay.
      */
     fun buildShapePath(width: Float, height: Float, mask: LayerMaskData): Path {
         val path = Path()
+        val minDim = min(width, height)
         when (mask.shape) {
             LayerMaskShape.ROUND_SQUARE -> {
-                val rx = (mask.widthFrac.coerceIn(0.05f, 2.0f) * width * 0.5f)
-                val ry = (mask.heightFrac.coerceIn(0.05f, 2.0f) * height * 0.5f)
+                val rx = mask.widthFrac.coerceIn(0.06f, 2.4f) * width * 0.5f
+                val ry = mask.heightFrac.coerceIn(0.06f, 2.4f) * height * 0.5f
                 val cr = min(rx, ry) * mask.cornerRadiusFrac.coerceIn(0f, 1f)
                 path.addRoundRect(RectF(-rx, -ry, rx, ry), cr, cr, Path.Direction.CW)
             }
+
             LayerMaskShape.CIRCLE -> {
-                val r = min(width, height) * mask.widthFrac.coerceIn(0.05f, 2.2f) * 0.5f
-                path.addCircle(0f, 0f, r, Path.Direction.CW)
-            }
-            LayerMaskShape.OVAL -> {
-                val rx = (mask.widthFrac.coerceIn(0.05f, 2.0f) * width * 0.5f)
-                val ry = (mask.heightFrac.coerceIn(0.05f, 2.0f) * height * 0.5f)
+                // Uses minDim for both axes so widthFrac == heightFrac draws a true circle,
+                // while the Horizontal/Vertical shape handles smoothly adjust aspect proportion.
+                val rx = minDim * mask.widthFrac.coerceIn(0.06f, 2.4f) * 0.5f
+                val ry = minDim * mask.heightFrac.coerceIn(0.06f, 2.4f) * 0.5f
                 path.addOval(RectF(-rx, -ry, rx, ry), Path.Direction.CW)
             }
+
+            LayerMaskShape.OVAL -> {
+                val rx = mask.widthFrac.coerceIn(0.08f, 2.4f) * width * 0.5f
+                val ry = mask.heightFrac.coerceIn(0.05f, 2.0f) * height * 0.5f
+                buildStadiumPath(
+                    path = path,
+                    rx = rx,
+                    ry = ry,
+                    leftCurvature = mask.leftEndCurvature.coerceIn(0f, 1f),
+                    rightCurvature = mask.rightEndCurvature.coerceIn(0f, 1f)
+                )
+            }
+
             else -> Unit
         }
         return path
+    }
+
+    /**
+     * Constructs an exact stadium shape with:
+     *  - Two completely straight parallel sides along y = -ry and y = +ry
+     *  - Left curved end controlled independently by [leftCurvature] in [0, 1]
+     *  - Right curved end controlled independently by [rightCurvature] in [0, 1]
+     */
+    fun buildStadiumPath(
+        path: Path,
+        rx: Float,
+        ry: Float,
+        leftCurvature: Float,
+        rightCurvature: Float
+    ) {
+        val maxEndR = min(rx, ry).coerceAtLeast(0.5f)
+        var rL = maxEndR * leftCurvature.coerceIn(0f, 1f)
+        var rR = maxEndR * rightCurvature.coerceIn(0f, 1f)
+        val totalEnd = rL + rR
+        if (totalEnd > rx * 2f && totalEnd > 0f) {
+            val scale = (rx * 2f) / totalEnd
+            rL *= scale
+            rR *= scale
+        }
+
+        // Start on the straight top parallel side
+        path.moveTo(-rx + rL, -ry)
+        // Completely straight top parallel side
+        path.lineTo(rx - rR, -ry)
+
+        // Right curved end (0 = flat vertical edge, 1 = full smooth semicircular end)
+        if (rR > 0.5f) {
+            path.arcTo(RectF(rx - 2f * rR, -ry, rx, -ry + 2f * rR), -90f, 90f)
+            if (rR < ry - 0.5f) {
+                path.lineTo(rx, ry - rR)
+            }
+            path.arcTo(RectF(rx - 2f * rR, ry - 2f * rR, rx, ry), 0f, 90f)
+        } else {
+            path.lineTo(rx, ry)
+        }
+
+        // Completely straight bottom parallel side
+        path.lineTo(-rx + rL, ry)
+
+        // Left curved end (0 = flat vertical edge, 1 = full smooth semicircular end)
+        if (rL > 0.5f) {
+            path.arcTo(RectF(-rx, ry - 2f * rL, -rx + 2f * rL, ry), 90f, 90f)
+            if (rL < ry - 0.5f) {
+                path.lineTo(-rx, -ry + rL)
+            }
+            path.arcTo(RectF(-rx, -ry, -rx + 2f * rL, -ry + 2f * rL), 180f, 90f)
+        } else {
+            path.lineTo(-rx, -ry)
+        }
+
+        path.close()
     }
 }

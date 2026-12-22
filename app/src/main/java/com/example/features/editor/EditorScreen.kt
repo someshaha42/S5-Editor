@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,24 +52,34 @@ import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.model.EditorMode
 import com.example.core.model.ExportResolution
+import com.example.core.model.LayerMaskShape
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
+import com.example.core.model.TransformState
 import com.example.core.service.TimelineTrackingService
+import kotlin.math.roundToInt
 import com.example.features.audiofx.EraserMaskScreen
 import com.example.features.editor.tools.BottomToolItem
 import com.example.features.editor.tools.CurveGraphToolButton
@@ -106,6 +118,11 @@ fun EditorScreen(
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
     val canvasGestureBridge = rememberCanvasGestureBridge()
     var rootLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var maskPreviewBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+    var maskOptionPanelBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+    var activeMaskHandle by remember { mutableStateOf(MaskActiveHandle.NONE) }
+    val density = LocalDensity.current
+    val liveTransformsState = viewModel.transformStateService.liveTransforms.collectAsStateWithLifecycle()
 
     LaunchedEffect(state.playback.isPlaying) {
         if (!state.playback.isPlaying) return@LaunchedEffect
@@ -123,6 +140,26 @@ fun EditorScreen(
     }
     var pendingPickerEyedropperCallback by remember { mutableStateOf<((Long) -> Unit)?>(null) }
     val isPickerEyedropperActive = pendingPickerEyedropperCallback != null
+
+    val isMaskModeActive = state.editorMode == EditorMode.OPTION_PANEL &&
+        state.activeOptionPanel == OptionPanelType.MASK &&
+        !state.isFullscreenPreview &&
+        state.activeOverlay == OverlayScreen.NONE &&
+        !state.showExportSheet
+    val maskTargetLayer = visibleCanvasLayers.firstOrNull { it.id == state.selectedLayerId }
+        ?: visibleCanvasLayers.firstOrNull()
+    val isFloatingMaskVisible = isMaskModeActive &&
+        maskTargetLayer != null &&
+        state.draftMask.shape != LayerMaskShape.NONE
+    val maskLayerTransform = maskTargetLayer?.let {
+        liveTransformsState.value[it.id] ?: it.baseTransform
+    } ?: TransformState()
+
+    LaunchedEffect(isFloatingMaskVisible) {
+        if (!isFloatingMaskVisible) {
+            activeMaskHandle = MaskActiveHandle.NONE
+        }
+    }
 
     val canvasGesturesEnabled = !state.isEyedropperActive &&
         !isPickerEyedropperActive &&
@@ -170,6 +207,17 @@ fun EditorScreen(
                     viewModel.updateGestureTransformLive(id, transform, source)
                 },
                 onEndGesture = { viewModel.endGestureSession() }
+            )
+            .continuousMaskGestureTracking(
+                enabled = isFloatingMaskVisible,
+                mask = state.draftMask,
+                layerTransform = maskLayerTransform,
+                frameBoundsInRoot = canvasGestureBridge.canvasFrameBoundsInRoot,
+                previewBoundsInRoot = maskPreviewBoundsInRoot,
+                optionPanelBoundsInRoot = maskOptionPanelBoundsInRoot,
+                rootCoordinatesProvider = { rootLayoutCoords },
+                onActiveHandleChange = { activeMaskHandle = it },
+                onUpdateMask = { viewModel.updateDraftMask(it) }
             )
     ) {
         val activeCanvasBackground = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
@@ -414,6 +462,7 @@ fun EditorScreen(
                     onDrawingDeleteStroke = { viewModel.deleteDrawingStroke(it) },
                     onDoubleTapTextLayer = { viewModel.openTextEditorForLayer(it) },
                     gestureBridge = canvasGestureBridge,
+                    onPreviewBoundsChanged = { maskPreviewBoundsInRoot = it },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(canvasWeight)
@@ -513,57 +562,69 @@ fun EditorScreen(
                         }
 
                         if (isOptionMode && state.activeOptionPanel != null) {
-                            // MODE 2 — OPTION PANEL (sits directly underneath the always-visible Control Bar)
-                            OptionPanelSection(
-                                panel = state.activeOptionPanel,
-                                state = state,
-                                onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
-                                onApply = { viewModel.closeOptionPanel(applyChanges = true) },
-                                onSelectShadowTab = { viewModel.selectShadowTab(it) },
-                                onUpdateShadow = { viewModel.updateDraftShadow(it) },
-                                onResetActiveShadow = { viewModel.resetActiveShadowEffect() },
-                                onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
-                                onUpdateFilter = { viewModel.updateDraftFilter(it) },
-                                onUpdateCrop = { viewModel.updateDraftCrop(it) },
-                                onUpdateText = { viewModel.updateDraftText(it) },
-                                onUpdateVolume = { viewModel.updateDraftVolume(it) },
-                                onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
-                                onSelectSpeedMode = { viewModel.updateDraftSpeedMode(it) },
-                                onUpdateSpeedCurve = { viewModel.updateDraftSpeedCurve(it) },
-                                onTogglePlayback = { viewModel.togglePlayPause() },
-                                onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
-                                onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
-                                onToggleEyedropper = { viewModel.toggleEyedropper() },
-                                onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
-                                onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
-                                onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
-                                onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
-                                onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
-                                onUpdateStepCurve = { viewModel.updateStepCurve(it) },
-                                onUpdateLineCurve = { viewModel.updateLineCurve(it) },
-                                onUpdatePresetStyleCurve = { tab, pt -> viewModel.updatePresetStyleCurve(tab, pt) },
-                                onUpdateGraphPlayheadX = { viewModel.updateGraphPlayheadX(it) },
-                                onToggleGraphKeyframePoint = { viewModel.toggleGraphKeyframePointAtPlayhead() },
-                                onMoveGraphCustomPoint = { id, x, y -> viewModel.moveGraphCustomPoint(id, x, y) },
-                                onSelectTransformTab = { viewModel.selectTransformTab(it) },
-                                onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
-                                onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
-                                onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
-                                onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
-                                onUpdateDrawingState = { viewModel.updateDrawingEditorState(it) },
-                                onDrawingUndo = { viewModel.undoDrawingStroke() },
-                                onDrawingRedo = { viewModel.redoDrawingStroke() },
-                                onDrawingClear = { viewModel.clearDrawingCanvas() },
-                                onDrawingCutToNewLayer = { viewModel.cutDrawingMaskToNewLayer() },
-                                onSelectMaskShape = { viewModel.selectMaskShape(it) },
-                                onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
-                                onUpdateMaskBorderWidth = { viewModel.updateDraftMaskBorderWidth(it) },
-                                onUpdateMaskBorderColor = { viewModel.updateDraftMaskBorderColor(it) },
-                                onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            )
+                            if (state.activeOptionPanel == OptionPanelType.MASK) {
+                                // Reserve exact layout slot while the real Mask Option Panel renders
+                                // at root zIndex(20f) strictly above FloatingMaskOverlay (zIndex 10f).
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .onGloballyPositioned { coords ->
+                                            maskOptionPanelBoundsInRoot = coords.boundsInRoot()
+                                        }
+                                )
+                            } else {
+                                // MODE 2 — OPTION PANEL (sits directly underneath the always-visible Control Bar)
+                                OptionPanelSection(
+                                    panel = state.activeOptionPanel,
+                                    state = state,
+                                    onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
+                                    onApply = { viewModel.closeOptionPanel(applyChanges = true) },
+                                    onSelectShadowTab = { viewModel.selectShadowTab(it) },
+                                    onUpdateShadow = { viewModel.updateDraftShadow(it) },
+                                    onResetActiveShadow = { viewModel.resetActiveShadowEffect() },
+                                    onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
+                                    onUpdateFilter = { viewModel.updateDraftFilter(it) },
+                                    onUpdateCrop = { viewModel.updateDraftCrop(it) },
+                                    onUpdateText = { viewModel.updateDraftText(it) },
+                                    onUpdateVolume = { viewModel.updateDraftVolume(it) },
+                                    onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                                    onSelectSpeedMode = { viewModel.updateDraftSpeedMode(it) },
+                                    onUpdateSpeedCurve = { viewModel.updateDraftSpeedCurve(it) },
+                                    onTogglePlayback = { viewModel.togglePlayPause() },
+                                    onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                                    onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
+                                    onToggleEyedropper = { viewModel.toggleEyedropper() },
+                                    onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
+                                    onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
+                                    onSelectGraphTab = { viewModel.selectCurveGraphTab(it) },
+                                    onUpdateBezierHandles = { p1, p2 -> viewModel.updateCurveHandles(p1, p2) },
+                                    onUpdateBounceCurve = { viewModel.updateBounceCurve(it) },
+                                    onUpdateStepCurve = { viewModel.updateStepCurve(it) },
+                                    onUpdateLineCurve = { viewModel.updateLineCurve(it) },
+                                    onUpdatePresetStyleCurve = { tab, pt -> viewModel.updatePresetStyleCurve(tab, pt) },
+                                    onUpdateGraphPlayheadX = { viewModel.updateGraphPlayheadX(it) },
+                                    onToggleGraphKeyframePoint = { viewModel.toggleGraphKeyframePointAtPlayhead() },
+                                    onMoveGraphCustomPoint = { id, x, y -> viewModel.moveGraphCustomPoint(id, x, y) },
+                                    onSelectTransformTab = { viewModel.selectTransformTab(it) },
+                                    onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
+                                    onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
+                                    onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
+                                    onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
+                                    onUpdateDrawingState = { viewModel.updateDrawingEditorState(it) },
+                                    onDrawingUndo = { viewModel.undoDrawingStroke() },
+                                    onDrawingRedo = { viewModel.redoDrawingStroke() },
+                                    onDrawingClear = { viewModel.clearDrawingCanvas() },
+                                    onDrawingCutToNewLayer = { viewModel.cutDrawingMaskToNewLayer() },
+                                    onSelectMaskShape = { viewModel.selectMaskShape(it) },
+                                    onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
+                                    onUpdateMaskFade = { viewModel.updateDraftMaskFade(it) },
+                                    onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                )
+                            }
                         } else {
                             // BAR 4 — TIMELINE BAR
                             TimelineBarSection(
@@ -601,6 +662,61 @@ fun EditorScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // FLOATING MASK OVERLAY (zIndex 10f): floats cleanly above normal editor UI layers
+        // while Mask Mode is active, and disappears completely on Cancel/Apply/Back.
+        if (isFloatingMaskVisible) {
+            val rootOrigin = rootLayoutCoords?.positionInRoot() ?: Offset.Zero
+            FloatingMaskOverlay(
+                mask = state.draftMask,
+                layerTransform = maskLayerTransform,
+                frameBoundsInRoot = canvasGestureBridge.canvasFrameBoundsInRoot,
+                rootOriginInRoot = rootOrigin,
+                activeHandle = activeMaskHandle,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(10f)
+            )
+        }
+
+        // ACTIVE MASK OPTION PANEL (zIndex 20f): sits strictly ABOVE the Floating Mask Overlay
+        // so both the floating controls and the panel controls stay crisp and interactive.
+        if (isMaskModeActive && maskOptionPanelBoundsInRoot.width > 1f && maskOptionPanelBoundsInRoot.height > 1f) {
+            val rootOrigin = rootLayoutCoords?.positionInRoot() ?: Offset.Zero
+            val offsetX = (maskOptionPanelBoundsInRoot.left - rootOrigin.x).roundToInt()
+            val offsetY = (maskOptionPanelBoundsInRoot.top - rootOrigin.y).roundToInt()
+            val panelWidthDp = with(density) { maskOptionPanelBoundsInRoot.width.toDp() }
+            val panelHeightDp = with(density) { maskOptionPanelBoundsInRoot.height.toDp() }
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(offsetX, offsetY) }
+                    .size(width = panelWidthDp, height = panelHeightDp)
+                    .zIndex(20f)
+            ) {
+                OptionPanelSection(
+                    panel = OptionPanelType.MASK,
+                    state = state,
+                    onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
+                    onApply = { viewModel.closeOptionPanel(applyChanges = true) },
+                    onUpdateFade = { i, o -> viewModel.updateDraftFade(i, o) },
+                    onUpdateFilter = { viewModel.updateDraftFilter(it) },
+                    onUpdateCrop = { viewModel.updateDraftCrop(it) },
+                    onUpdateText = { viewModel.updateDraftText(it) },
+                    onUpdateVolume = { viewModel.updateDraftVolume(it) },
+                    onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
+                    onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
+                    onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
+                    onToggleEyedropper = { viewModel.toggleEyedropper() },
+                    onAddMediaUri = { uri, isVid, name, demo -> viewModel.addMediaLayer(uri, isVid, name, demo) },
+                    onFlipSelected = { state.selectedLayerId?.let { viewModel.flipLayerHorizontal(it) } },
+                    onSelectMaskShape = { viewModel.selectMaskShape(it) },
+                    onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
+                    onUpdateMaskFade = { viewModel.updateDraftMaskFade(it) },
+                    onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 

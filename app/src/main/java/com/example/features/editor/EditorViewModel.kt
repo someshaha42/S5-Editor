@@ -1816,6 +1816,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(draftMask = it.draftMask.copy(inverted = !it.draftMask.inverted)) }
     }
 
+    fun updateDraftMaskFade(fade: Float) {
+        _uiState.update { it.copy(draftMask = it.draftMask.copy(feather = fade.coerceIn(0f, 1f))) }
+    }
+
     fun updateDraftMaskBorderWidth(width: Float) {
         _uiState.update { it.copy(draftMask = it.draftMask.copy(borderWidth = width.coerceIn(0f, 100f))) }
     }

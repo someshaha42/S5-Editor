@@ -6,24 +6,25 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
@@ -33,378 +34,115 @@ import com.example.core.service.MaskGestureService.PointF
 import com.example.core.service.SelectionService
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
 private val MaskGuideGreen = Color(0xFF47E3B5)
+private val MaskHandleRed = Color(0xFFFF3B30)
+private val MaskIconInk = Color(0xFF1A1D24)
 
-private enum class MaskHandleDrag {
+enum class MaskActiveHandle {
     NONE,
-    MOVE,
-    ROTATE_LINE,
-    RESIZE_TOP,
-    RESIZE_RIGHT,
-    FEATHER,
-    CORNER_RADIUS,
-    BAND_HEIGHT,
-    TWO_FINGER_TRANSFORM
+    POSITION_ONE_FINGER,
+    RECT_WIDTH_RED,
+    RECT_HEIGHT_RED,
+    CIRCLE_SHAPE_HORIZONTAL,
+    CIRCLE_SHAPE_VERTICAL,
+    OVAL_END_CURVATURE_LEFT,
+    OVAL_END_CURVATURE_RIGHT,
+    TWO_FINGER_ACTIVE
+}
+
+private data class MaskHandleGeometry(
+    val layerW: Float,
+    val layerH: Float,
+    val frameLeft: Float,
+    val frameTop: Float,
+    val safeTr: TransformState,
+    val rectHalfW: Float,
+    val rectHalfH: Float,
+    val circleRx: Float,
+    val circleRy: Float,
+    val ovalRx: Float,
+    val ovalRy: Float
+) {
+    fun maskLocalToRoot(mx: Float, my: Float, mask: LayerMaskData): Offset {
+        val rotRad = Math.toRadians(mask.rotationDeg.toDouble())
+        val cosR = cos(rotRad).toFloat()
+        val sinR = sin(rotRad).toFloat()
+        val lx = mask.centerX * layerW + mx * cosR - my * sinR
+        val ly = mask.centerY * layerH + mx * sinR + my * cosR
+        return layerLocalToRoot(Offset(lx, ly), frameLeft, frameTop, layerW, layerH, safeTr)
+    }
+
+    fun rootToLayerLocal(rootPos: Offset): PointF {
+        val inFrame = Offset(rootPos.x - frameLeft, rootPos.y - frameTop)
+        val local = canvasToLayerLocal(inFrame, layerW, layerH, safeTr)
+        return PointF(local.x, local.y)
+    }
+}
+
+private fun computeMaskGeometry(
+    mask: LayerMaskData,
+    layerTransform: TransformState,
+    frameBoundsInRoot: Rect,
+    rootOriginInRoot: Offset
+): MaskHandleGeometry {
+    val w = frameBoundsInRoot.width.coerceAtLeast(1f)
+    val h = frameBoundsInRoot.height.coerceAtLeast(1f)
+    val minDim = min(w, h)
+    return MaskHandleGeometry(
+        layerW = w,
+        layerH = h,
+        frameLeft = frameBoundsInRoot.left - rootOriginInRoot.x,
+        frameTop = frameBoundsInRoot.top - rootOriginInRoot.y,
+        safeTr = SelectionService.sanitizeTransform(layerTransform),
+        rectHalfW = mask.widthFrac.coerceIn(0.06f, 2.4f) * w * 0.5f,
+        rectHalfH = mask.heightFrac.coerceIn(0.06f, 2.4f) * h * 0.5f,
+        circleRx = mask.widthFrac.coerceIn(0.06f, 2.4f) * minDim * 0.5f,
+        circleRy = mask.heightFrac.coerceIn(0.06f, 2.4f) * minDim * 0.5f,
+        ovalRx = mask.widthFrac.coerceIn(0.08f, 2.4f) * w * 0.5f,
+        ovalRy = mask.heightFrac.coerceIn(0.05f, 2.0f) * h * 0.5f
+    )
 }
 
 /**
- * Interactive multi-touch on-canvas mask overlay covering the full preview viewport:
- *  - 2-finger pinch: zooms/resizes the mask smoothly (Circle, Oval, Rectangle, Mirror band)
- *  - 2-finger twist: rotates direction smoothly for all mask shapes
- *  - 2-finger drag: pans mask center smoothly (seamless 1↔2↔1 finger transitions!)
- *  - 1-finger drag on canvas/center: moves mask position
- *  - 1-finger drag on Feather handle: softens/sharpens inner+outer edge with live dashed guide
- *  - 1-finger drag on Top (^) / Right (>) arrows: resizes height/width independently
- *  - 1-finger drag on bottom-left dial (Rectangle): smoothly rounds/sharpens corners
- *  - 1-finger drag on Split/Mirror green lines: rotates split or widens/narrows mirror band
+ * Pure visual Floating Mask Overlay rendered at root EditorScreen level (zIndex 10f),
+ * strictly above normal editor UI layers (bars, canvas, splitter, timeline) and below
+ * the active Mask Option Panel (zIndex 20f).
+ *
+ * ZERO on-canvas Fade/Feather icons are drawn on any mask tool — Fade is controlled
+ * exclusively by the single universal Fade slider inside the Mask Option Panel.
  */
 @Composable
-fun MaskCanvasOverlay(
+fun FloatingMaskOverlay(
     mask: LayerMaskData,
     layerTransform: TransformState,
-    frameSize: IntSize,
-    onUpdateMask: (LayerMaskData) -> Unit,
+    frameBoundsInRoot: Rect,
+    rootOriginInRoot: Offset,
+    activeHandle: MaskActiveHandle,
     modifier: Modifier = Modifier
 ) {
-    if (mask.shape == LayerMaskShape.NONE) return
-
-    val latestMask by rememberUpdatedState(mask)
-    val latestTransform by rememberUpdatedState(layerTransform)
-    val latestFrameSize by rememberUpdatedState(frameSize)
-    val latestOnUpdate by rememberUpdatedState(onUpdateMask)
-    var activeDrag by remember { mutableStateOf(MaskHandleDrag.NONE) }
+    if (mask.shape == LayerMaskShape.NONE || frameBoundsInRoot.width <= 1f || frameBoundsInRoot.height <= 1f) {
+        return
+    }
 
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .testTag("mask_canvas_overlay")
-            .pointerInput(mask.shape) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val outerW = size.width.toFloat().coerceAtLeast(1f)
-                    val outerH = size.height.toFloat().coerceAtLeast(1f)
-                    val fs = latestFrameSize
-                    val w = (if (fs.width > 0) fs.width.toFloat() else outerW).coerceAtLeast(1f)
-                    val h = (if (fs.height > 0) fs.height.toFloat() else outerH).coerceAtLeast(1f)
-                    val frameLeft = (outerW - w) * 0.5f
-                    val frameTop = (outerH - h) * 0.5f
-
-                    val safeTr0 = SelectionService.sanitizeTransform(latestTransform)
-                    fun toLayerLocal(outerPos: Offset, tr: TransformState = safeTr0): PointF {
-                        val inFrame = Offset(outerPos.x - frameLeft, outerPos.y - frameTop)
-                        val loc = canvasToLayerLocal(inFrame, w, h, tr)
-                        return PointF(loc.x, loc.y)
-                    }
-
-                    val curMask = latestMask
-                    val downLocal = toLayerLocal(down.position, safeTr0)
-                    val cx = curMask.centerX * w
-                    val cy = curMask.centerY * h
-                    val minDim = min(w, h)
-                    val featherBaseDist = 26.dp.toPx()
-                    val featherRangePx = 92.dp.toPx()
-                    val featherHandleDist = featherBaseDist + curMask.feather.coerceIn(0f, 1f) * featherRangePx
-                    val handleHitRadius = 28.dp.toPx()
-
-                    val rotRad = Math.toRadians(curMask.rotationDeg.toDouble())
-                    val cosR = cos(rotRad).toFloat()
-                    val sinR = sin(rotRad).toFloat()
-                    fun maskToLocal(mx: Float, my: Float): Offset = Offset(
-                        cx + mx * cosR - my * sinR,
-                        cy + mx * sinR + my * cosR
-                    )
-
-                    val downInMask = MaskGestureService.toMaskLocal(
-                        downLocal.x, downLocal.y, cx, cy, curMask.rotationDeg
-                    )
-                    val shapeHalfW = when (curMask.shape) {
-                        LayerMaskShape.CIRCLE -> minDim * curMask.widthFrac * 0.5f
-                        else -> w * curMask.widthFrac * 0.5f
-                    }
-                    val shapeHalfH = when (curMask.shape) {
-                        LayerMaskShape.CIRCLE -> minDim * curMask.widthFrac * 0.5f
-                        else -> h * curMask.heightFrac * 0.5f
-                    }
-
-                    var dragMode = when (curMask.shape) {
-                        LayerMaskShape.SPLIT -> {
-                            val featherPos = maskToLocal(0f, featherHandleDist)
-                            when {
-                                hypot(downLocal.x - featherPos.x, downLocal.y - featherPos.y) <= handleHitRadius ->
-                                    MaskHandleDrag.FEATHER
-                                hypot(downLocal.x - cx, downLocal.y - cy) <= 28.dp.toPx() ->
-                                    MaskHandleDrag.MOVE
-                                abs(downInMask.y) <= 22.dp.toPx() ->
-                                    MaskHandleDrag.ROTATE_LINE
-                                else -> MaskHandleDrag.MOVE
-                            }
-                        }
-
-                        LayerMaskShape.MIRROR -> {
-                            val halfBand = shapeHalfH
-                            val featherPos = maskToLocal(0f, halfBand + featherHandleDist)
-                            when {
-                                hypot(downLocal.x - featherPos.x, downLocal.y - featherPos.y) <= handleHitRadius ->
-                                    MaskHandleDrag.FEATHER
-                                hypot(downLocal.x - cx, downLocal.y - cy) <= 28.dp.toPx() ->
-                                    MaskHandleDrag.MOVE
-                                abs(abs(downInMask.y) - halfBand) <= 24.dp.toPx() ->
-                                    MaskHandleDrag.BAND_HEIGHT
-                                else -> MaskHandleDrag.MOVE
-                            }
-                        }
-
-                        LayerMaskShape.ROUND_SQUARE,
-                        LayerMaskShape.CIRCLE,
-                        LayerMaskShape.OVAL -> {
-                            val topHandle = maskToLocal(0f, -shapeHalfH - 12.dp.toPx())
-                            val rightHandle = maskToLocal(shapeHalfW + 12.dp.toPx(), 0f)
-                            val featherPos = maskToLocal(0f, shapeHalfH + featherHandleDist)
-                            val cornerPos = if (curMask.shape == LayerMaskShape.ROUND_SQUARE) {
-                                maskToLocal(-shapeHalfW, shapeHalfH)
-                            } else null
-
-                            when {
-                                cornerPos != null && hypot(downLocal.x - cornerPos.x, downLocal.y - cornerPos.y) <= handleHitRadius + 6.dp.toPx() ->
-                                    MaskHandleDrag.CORNER_RADIUS
-                                hypot(downLocal.x - featherPos.x, downLocal.y - featherPos.y) <= handleHitRadius ->
-                                    MaskHandleDrag.FEATHER
-                                hypot(downLocal.x - topHandle.x, downLocal.y - topHandle.y) <= handleHitRadius ->
-                                    MaskHandleDrag.RESIZE_TOP
-                                hypot(downLocal.x - rightHandle.x, downLocal.y - rightHandle.y) <= handleHitRadius ->
-                                    MaskHandleDrag.RESIZE_RIGHT
-                                else -> MaskHandleDrag.MOVE
-                            }
-                        }
-
-                        LayerMaskShape.NONE -> MaskHandleDrag.NONE
-                    }
-
-                    activeDrag = dragMode
-                    var singleId: PointerId = down.id
-                    var startMask = curMask
-                    var startLocal = downLocal
-                    var startMaskLocal = downInMask
-                    var startAngleDeg = Math.toDegrees(
-                        atan2((downLocal.y - cy).toDouble(), (downLocal.x - cx).toDouble())
-                    ).toFloat()
-                    var twoFingerSnapshot: MaskGestureService.TwoFingerSnapshot? = null
-                    var twoFingerIds: Pair<PointerId, PointerId>? = null
-                    var lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
-                    var prevP1: PointF? = null
-                    var prevP2: PointF? = null
-                    var lastMotionTimeMs = down.uptimeMillis
-                    val lockThresholdPx = 14.dp.toPx()
-                    val dwellUnlockMs = 240L
-                    val motionEpsilonPx = 2.8.dp.toPx()
-
-                    down.consume()
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) {
-                            activeDrag = MaskHandleDrag.NONE
-                            break
-                        }
-
-                        val trNow = SelectionService.sanitizeTransform(latestTransform)
-                        val fsNow = latestFrameSize
-                        val wNow = (if (fsNow.width > 0) fsNow.width.toFloat() else size.width.toFloat()).coerceAtLeast(1f)
-                        val hNow = (if (fsNow.height > 0) fsNow.height.toFloat() else size.height.toFloat()).coerceAtLeast(1f)
-                        val flNow = (size.width.toFloat() - wNow) * 0.5f
-                        val ftNow = (size.height.toFloat() - hNow) * 0.5f
-                        fun toLocalNow(p: Offset): PointF {
-                            val res = canvasToLayerLocal(Offset(p.x - flNow, p.y - ftNow), wNow, hNow, trNow)
-                            return PointF(res.x, res.y)
-                        }
-
-                        if (pressed.size >= 2) {
-                            val c1 = pressed[0]
-                            val c2 = pressed[1]
-                            val lp1 = toLocalNow(c1.position)
-                            val lp2 = toLocalNow(c2.position)
-                            val curPair = Pair(c1.id, c2.id)
-                            val nowMs = maxOf(c1.uptimeMillis, c2.uptimeMillis)
-
-                            if (dragMode != MaskHandleDrag.TWO_FINGER_TRANSFORM || twoFingerSnapshot == null || twoFingerIds != curPair) {
-                                // Start fresh two-finger session in UNDECIDED state
-                                dragMode = MaskHandleDrag.TWO_FINGER_TRANSFORM
-                                activeDrag = MaskHandleDrag.TWO_FINGER_TRANSFORM
-                                twoFingerIds = curPair
-                                lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
-                                twoFingerSnapshot = MaskGestureService.captureTwoFingerSnapshot(
-                                    mask = latestMask,
-                                    p1 = lp1,
-                                    p2 = lp2
-                                )
-                                prevP1 = lp1
-                                prevP2 = lp2
-                                lastMotionTimeMs = nowMs
-                            } else {
-                                val p1Last = prevP1
-                                val p2Last = prevP2
-                                val moved = p1Last == null || p2Last == null ||
-                                    MaskGestureService.hasSignificantMotion(p1Last, p2Last, lp1, lp2, motionEpsilonPx)
-
-                                if (moved) {
-                                    // If user paused motion long enough while holding locked intent,
-                                    // re-anchor and allow switching to a new single intent cleanly.
-                                    if (lockedIntent != MaskGestureService.TwoFingerIntent.UNDECIDED &&
-                                        (nowMs - lastMotionTimeMs) >= dwellUnlockMs
-                                    ) {
-                                        lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
-                                        twoFingerSnapshot = MaskGestureService.captureTwoFingerSnapshot(
-                                            mask = latestMask,
-                                            p1 = lp1,
-                                            p2 = lp2
-                                        )
-                                    }
-                                    prevP1 = lp1
-                                    prevP2 = lp2
-                                    lastMotionTimeMs = nowMs
-                                }
-
-                                val snap = twoFingerSnapshot!!
-                                if (lockedIntent == MaskGestureService.TwoFingerIntent.UNDECIDED) {
-                                    lockedIntent = MaskGestureService.detectTwoFingerIntent(
-                                        start = snap,
-                                        p1 = lp1,
-                                        p2 = lp2,
-                                        thresholdPx = lockThresholdPx,
-                                        minRotateDeg = 6f
-                                    )
-                                }
-
-                                if (lockedIntent != MaskGestureService.TwoFingerIntent.UNDECIDED) {
-                                    val nextMask = MaskGestureService.applyTwoFingerTransformLocked(
-                                        start = snap,
-                                        intent = lockedIntent,
-                                        p1 = lp1,
-                                        p2 = lp2,
-                                        layerWidth = wNow,
-                                        layerHeight = hNow
-                                    )
-                                    if (nextMask != latestMask) {
-                                        latestOnUpdate(nextMask)
-                                    }
-                                }
-                            }
-                            pressed.forEach { it.consume() }
-                        } else {
-                            val c = pressed[0]
-                            val curLocal = toLocalNow(c.position)
-
-                            // Seamless handoff from 2 fingers back to 1 finger move (zero jump!)
-                            if (dragMode == MaskHandleDrag.TWO_FINGER_TRANSFORM || c.id != singleId) {
-                                dragMode = MaskHandleDrag.MOVE
-                                activeDrag = MaskHandleDrag.MOVE
-                                singleId = c.id
-                                startMask = latestMask
-                                startLocal = curLocal
-                                twoFingerSnapshot = null
-                                twoFingerIds = null
-                                lockedIntent = MaskGestureService.TwoFingerIntent.UNDECIDED
-                                prevP1 = null
-                                prevP2 = null
-                            }
-
-                            val startCx = startMask.centerX * wNow
-                            val startCy = startMask.centerY * hNow
-                            val curInStartMask = MaskGestureService.toMaskLocal(
-                                curLocal.x, curLocal.y, startCx, startCy, startMask.rotationDeg
-                            )
-
-                            val nextMask = when (dragMode) {
-                                MaskHandleDrag.MOVE -> MaskGestureService.applySingleFingerMove(
-                                    startMask = startMask,
-                                    dxLocal = curLocal.x - startLocal.x,
-                                    dyLocal = curLocal.y - startLocal.y,
-                                    layerWidth = wNow,
-                                    layerHeight = hNow
-                                )
-
-                                MaskHandleDrag.ROTATE_LINE -> {
-                                    val curAngle = Math.toDegrees(
-                                        atan2((curLocal.y - startCy).toDouble(), (curLocal.x - startCx).toDouble())
-                                    ).toFloat()
-                                    val delta = MaskGestureService.shortestAngleDeltaDeg(startAngleDeg, curAngle)
-                                    startMask.copy(rotationDeg = MaskGestureService.normalizeDegrees(startMask.rotationDeg + delta))
-                                }
-
-                                MaskHandleDrag.BAND_HEIGHT -> {
-                                    val newHalfH = abs(curInStartMask.y).coerceIn(hNow * 0.02f, hNow * 0.9f)
-                                    startMask.copy(heightFrac = (newHalfH * 2f / hNow).coerceIn(0.04f, 1.8f))
-                                }
-
-                                MaskHandleDrag.FEATHER -> MaskGestureService.applyFeatherDelta(
-                                    startMask = startMask,
-                                    startLocalMaskY = startMaskLocal.y,
-                                    currentLocalMaskY = curInStartMask.y,
-                                    featherRangePx = featherRangePx
-                                )
-
-                                MaskHandleDrag.RESIZE_TOP -> MaskGestureService.applyResizeAxis(
-                                    startMask = startMask,
-                                    maskLocalX = curInStartMask.x,
-                                    maskLocalY = curInStartMask.y,
-                                    layerWidth = wNow,
-                                    layerHeight = hNow,
-                                    isTopHandle = true
-                                )
-
-                                MaskHandleDrag.RESIZE_RIGHT -> MaskGestureService.applyResizeAxis(
-                                    startMask = startMask,
-                                    maskLocalX = curInStartMask.x,
-                                    maskLocalY = curInStartMask.y,
-                                    layerWidth = wNow,
-                                    layerHeight = hNow,
-                                    isTopHandle = false
-                                )
-
-                                MaskHandleDrag.CORNER_RADIUS -> MaskGestureService.applyCornerRadiusDelta(
-                                    startMask = startMask,
-                                    startLocalMaskPos = startMaskLocal,
-                                    currentLocalMaskPos = curInStartMask,
-                                    layerWidth = wNow,
-                                    layerHeight = hNow
-                                )
-
-                                else -> startMask
-                            }
-
-                            if (nextMask != latestMask) {
-                                latestOnUpdate(nextMask)
-                            }
-                            c.consume()
-                        }
-                    }
-                }
-            }
+            .testTag("floating_mask_overlay")
     ) {
-        val outerW = size.width
-        val outerH = size.height
-        val w = (if (frameSize.width > 0) frameSize.width.toFloat() else outerW).coerceAtLeast(1f)
-        val h = (if (frameSize.height > 0) frameSize.height.toFloat() else outerH).coerceAtLeast(1f)
-        val frameLeft = (outerW - w) * 0.5f
-        val frameTop = (outerH - h) * 0.5f
-        val safeTr = SelectionService.sanitizeTransform(layerTransform)
+        val geom = computeMaskGeometry(mask, layerTransform, frameBoundsInRoot, rootOriginInRoot)
+        val w = geom.layerW
+        val h = geom.layerH
+        val safeTr = geom.safeTr
         val zScale = (1f + safeTr.positionZ / 1000f).coerceIn(0.15f, 4.0f)
-        val minDim = min(w, h)
-        val featherBaseDist = 26.dp.toPx()
-        val featherRangePx = 92.dp.toPx()
-        val featherHandleDist = featherBaseDist + mask.feather.coerceIn(0f, 1f) * featherRangePx
-        val featherPx = mask.feather.coerceIn(0f, 1f) * minDim * 0.28f
-        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
+        val diag = hypot(size.width, size.height) + hypot(w, h)
 
         withTransform({
-            translate(left = frameLeft + safeTr.positionX, top = frameTop + safeTr.positionY)
+            translate(left = geom.frameLeft + safeTr.positionX, top = geom.frameTop + safeTr.positionY)
             rotate(degrees = safeTr.rotationDeg, pivot = Offset(w * 0.5f, h * 0.5f))
             scale(
                 scaleX = safeTr.scaleX * zScale * (if (safeTr.flipX) -1f else 1f),
@@ -414,217 +152,564 @@ fun MaskCanvasOverlay(
             translate(left = mask.centerX * w, top = mask.centerY * h)
             rotate(degrees = mask.rotationDeg, pivot = Offset.Zero)
         }) {
-            val diag = hypot(w, h)
+            // Keep stroke & handle visuals crisp and uniform regardless of layer scale
+            val invScale = (1f / ((abs(safeTr.scaleX) + abs(safeTr.scaleY)) * 0.5f * zScale).coerceAtLeast(0.2f))
+                .coerceIn(0.25f, 4f)
+            val outlineWidth = 2.dp.toPx() * invScale
+
             when (mask.shape) {
                 LayerMaskShape.SPLIT -> {
-                    // Subtle inner/outer feather zone guides while adjusting feather
-                    if (activeDrag == MaskHandleDrag.FEATHER && featherPx > 2f) {
-                        drawLine(
-                            color = MaskGuideGreen.copy(alpha = 0.45f),
-                            start = Offset(-diag, -featherPx),
-                            end = Offset(diag, -featherPx),
-                            strokeWidth = 1.2.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                        drawLine(
-                            color = MaskGuideGreen.copy(alpha = 0.45f),
-                            start = Offset(-diag, featherPx),
-                            end = Offset(diag, featherPx),
-                            strokeWidth = 1.2.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                    }
                     drawLine(
                         color = MaskGuideGreen,
                         start = Offset(-diag, 0f),
                         end = Offset(diag, 0f),
-                        strokeWidth = 2.dp.toPx()
+                        strokeWidth = outlineWidth
                     )
-                    drawCenterAnchor()
-                    drawFeatherHandle(
-                        center = Offset(0f, featherHandleDist),
-                        isActive = activeDrag == MaskHandleDrag.FEATHER
-                    )
+                    drawCenterAnchor(invScale)
                 }
 
                 LayerMaskShape.MIRROR -> {
-                    val halfBand = (mask.heightFrac.coerceIn(0.04f, 1.8f) * h * 0.5f)
-                    if (activeDrag == MaskHandleDrag.FEATHER && featherPx > 2f) {
-                        drawLine(
-                            color = MaskGuideGreen.copy(alpha = 0.45f),
-                            start = Offset(-diag, -halfBand - featherPx),
-                            end = Offset(diag, -halfBand - featherPx),
-                            strokeWidth = 1.2.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                        drawLine(
-                            color = MaskGuideGreen.copy(alpha = 0.45f),
-                            start = Offset(-diag, halfBand + featherPx),
-                            end = Offset(diag, halfBand + featherPx),
-                            strokeWidth = 1.2.dp.toPx(),
-                            pathEffect = dashEffect
-                        )
-                    }
+                    val halfBand = mask.heightFrac.coerceIn(0.04f, 1.8f) * h * 0.5f
                     drawLine(
                         color = MaskGuideGreen,
                         start = Offset(-diag, -halfBand),
                         end = Offset(diag, -halfBand),
-                        strokeWidth = 2.dp.toPx()
+                        strokeWidth = outlineWidth
                     )
                     drawLine(
                         color = MaskGuideGreen,
                         start = Offset(-diag, halfBand),
                         end = Offset(diag, halfBand),
-                        strokeWidth = 2.dp.toPx()
+                        strokeWidth = outlineWidth
                     )
-                    drawCenterAnchor()
-                    drawFeatherHandle(
-                        center = Offset(0f, halfBand + featherHandleDist),
-                        isActive = activeDrag == MaskHandleDrag.FEATHER
-                    )
+                    drawCenterAnchor(invScale)
                 }
 
-                LayerMaskShape.ROUND_SQUARE,
-                LayerMaskShape.CIRCLE,
+                LayerMaskShape.ROUND_SQUARE -> {
+                    val shapePath = LayerMaskRenderer.buildShapePath(w, h, mask).asComposePath()
+                    drawPath(
+                        path = shapePath,
+                        color = MaskGuideGreen,
+                        style = Stroke(width = outlineWidth)
+                    )
+                    drawCenterAnchor(invScale)
+                }
+
+                LayerMaskShape.CIRCLE -> {
+                    val shapePath = LayerMaskRenderer.buildShapePath(w, h, mask).asComposePath()
+                    drawPath(
+                        path = shapePath,
+                        color = MaskGuideGreen,
+                        style = Stroke(width = outlineWidth)
+                    )
+                    drawCenterAnchor(invScale)
+                }
+
                 LayerMaskShape.OVAL -> {
                     val shapePath = LayerMaskRenderer.buildShapePath(w, h, mask).asComposePath()
                     drawPath(
                         path = shapePath,
                         color = MaskGuideGreen,
-                        style = Stroke(width = 2.dp.toPx())
+                        style = Stroke(width = outlineWidth)
                     )
-                    val halfW = if (mask.shape == LayerMaskShape.CIRCLE) {
-                        minDim * mask.widthFrac * 0.5f
-                    } else {
-                        w * mask.widthFrac * 0.5f
-                    }
-                    val halfH = if (mask.shape == LayerMaskShape.CIRCLE) {
-                        minDim * mask.widthFrac * 0.5f
-                    } else {
-                        h * mask.heightFrac * 0.5f
-                    }
-
-                    // Show soft outer feather guide while dragging Feather handle
-                    if (activeDrag == MaskHandleDrag.FEATHER && featherPx > 2f) {
-                        val expandedMask = mask.copy(
-                            widthFrac = mask.widthFrac + (featherPx * 2f / w),
-                            heightFrac = mask.heightFrac + (featherPx * 2f / h)
-                        )
-                        drawPath(
-                            path = LayerMaskRenderer.buildShapePath(w, h, expandedMask).asComposePath(),
-                            color = MaskGuideGreen.copy(alpha = 0.45f),
-                            style = Stroke(width = 1.3.dp.toPx(), pathEffect = dashEffect)
-                        )
-                    }
-
-                    drawCenterAnchor()
-                    drawArrowHandle(
-                        center = Offset(0f, -halfH - 12.dp.toPx()),
-                        isRight = false,
-                        isActive = activeDrag == MaskHandleDrag.RESIZE_TOP
-                    )
-                    drawArrowHandle(
-                        center = Offset(halfW + 12.dp.toPx(), 0f),
-                        isRight = true,
-                        isActive = activeDrag == MaskHandleDrag.RESIZE_RIGHT
-                    )
-                    if (mask.shape == LayerMaskShape.ROUND_SQUARE) {
-                        drawCornerRadiusHandle(
-                            center = Offset(-halfW, halfH),
-                            cornerRadiusFrac = mask.cornerRadiusFrac,
-                            isActive = activeDrag == MaskHandleDrag.CORNER_RADIUS
-                        )
-                    }
-                    drawFeatherHandle(
-                        center = Offset(0f, halfH + featherHandleDist),
-                        isActive = activeDrag == MaskHandleDrag.FEATHER
-                    )
+                    drawCenterAnchor(invScale)
                 }
 
                 LayerMaskShape.NONE -> Unit
             }
         }
+
+        // Draw dedicated control handles in root screen space so they stay exact, un-distorted,
+        // and crisp above the outline regardless of layer flip/scale/rotation!
+        when (mask.shape) {
+            LayerMaskShape.ROUND_SQUARE -> {
+                val widthHandlePos = geom.maskLocalToRoot(geom.rectHalfW, 0f, mask)
+                val heightHandlePos = geom.maskLocalToRoot(0f, -geom.rectHalfH, mask)
+                drawRedDimensionHandle(
+                    center = widthHandlePos,
+                    isHorizontal = true,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.RECT_WIDTH_RED
+                )
+                drawRedDimensionHandle(
+                    center = heightHandlePos,
+                    isHorizontal = false,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.RECT_HEIGHT_RED
+                )
+            }
+
+            LayerMaskShape.CIRCLE -> {
+                val horizPos = geom.maskLocalToRoot(geom.circleRx, 0f, mask)
+                val vertPos = geom.maskLocalToRoot(0f, -geom.circleRy, mask)
+                drawCircleShapeHandle(
+                    center = horizPos,
+                    isHorizontal = true,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.CIRCLE_SHAPE_HORIZONTAL
+                )
+                drawCircleShapeHandle(
+                    center = vertPos,
+                    isHorizontal = false,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.CIRCLE_SHAPE_VERTICAL
+                )
+            }
+
+            LayerMaskShape.OVAL -> {
+                val leftPos = geom.maskLocalToRoot(-geom.ovalRx, 0f, mask)
+                val rightPos = geom.maskLocalToRoot(geom.ovalRx, 0f, mask)
+                drawOvalCurvatureHandle(
+                    center = leftPos,
+                    isLeftEnd = true,
+                    curvature = mask.leftEndCurvature,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.OVAL_END_CURVATURE_LEFT
+                )
+                drawOvalCurvatureHandle(
+                    center = rightPos,
+                    isLeftEnd = false,
+                    curvature = mask.rightEndCurvature,
+                    rotationDeg = mask.rotationDeg + safeTr.rotationDeg,
+                    isActive = activeHandle == MaskActiveHandle.OVAL_END_CURVATURE_RIGHT
+                )
+            }
+
+            else -> Unit
+        }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCenterAnchor() {
+/**
+ * Root-level continuous gesture tracker for Masking Mode using [PointerEventPass.Initial].
+ *
+ * Guarantees:
+ *  - Touches starting inside [optionPanelBoundsInRoot] are completely ignored so the Mask Option Panel
+ *    (Fade slider, Cancel, Apply, Invert, Auto-Fit, 6 shape icons) stays 100% responsive.
+ *  - Touches starting anywhere inside [previewBoundsInRoot] OR directly on any floating handle
+ *    are claimed immediately and tracked CONTINUOUSLY across the ENTIRE screen — even when fingers
+ *    move outside canvas boundaries — until all fingers are lifted.
+ *  - Enforces strict per-tool gesture separation via [MaskGestureService]:
+ *      * SPLIT:        1F = Position ONLY, 2F = Rotation ONLY
+ *      * MIRROR:       1F = Position ONLY, 2F = Mirror Line Spacing ONLY
+ *      * ROUND_SQUARE: 1F = Position ONLY, 2F = Overall Size ONLY, Red handles = Width/Height ONLY
+ *      * CIRCLE:       1F = Position ONLY, 2F = Overall Size ONLY, Shape handles = area-preserving proportion ONLY
+ *      * OVAL:         1F = Position ONLY, 2F = Straight-Side Spacing ONLY, End handles = Left/Right curvature ONLY
+ */
+@Composable
+fun Modifier.continuousMaskGestureTracking(
+    enabled: Boolean,
+    mask: LayerMaskData,
+    layerTransform: TransformState,
+    frameBoundsInRoot: Rect,
+    previewBoundsInRoot: Rect,
+    optionPanelBoundsInRoot: Rect,
+    rootCoordinatesProvider: () -> LayoutCoordinates?,
+    onActiveHandleChange: (MaskActiveHandle) -> Unit,
+    onUpdateMask: (LayerMaskData) -> Unit
+): Modifier {
+    val latestMask by rememberUpdatedState(mask)
+    val latestTransform by rememberUpdatedState(layerTransform)
+    val latestFrameBounds by rememberUpdatedState(frameBoundsInRoot)
+    val latestPreviewBounds by rememberUpdatedState(previewBoundsInRoot)
+    val latestOptionBounds by rememberUpdatedState(optionPanelBoundsInRoot)
+    val latestRootCoords by rememberUpdatedState(rootCoordinatesProvider)
+    val latestOnHandleChange by rememberUpdatedState(onActiveHandleChange)
+    val latestOnUpdate by rememberUpdatedState(onUpdateMask)
+
+    if (!enabled || mask.shape == LayerMaskShape.NONE) return this
+
+    return this.pointerInput(enabled, mask.shape) {
+        val handleHitRadiusPx = 30.dp.toPx()
+
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val rootCoords = latestRootCoords()
+            val rootOrigin = rootCoords?.positionInRoot() ?: Offset.Zero
+            val downInRoot = Offset(down.position.x + rootOrigin.x, down.position.y + rootOrigin.y)
+
+            // Never intercept touches that begin inside the Mask Option Panel (zIndex 20f)
+            val optBounds = latestOptionBounds
+            if (optBounds.width > 0f && optBounds.height > 0f && optBounds.contains(downInRoot)) {
+                return@awaitEachGesture
+            }
+
+            val curMask = latestMask
+            val frameBounds = latestFrameBounds
+            if (curMask.shape == LayerMaskShape.NONE || frameBounds.width <= 1f || frameBounds.height <= 1f) {
+                return@awaitEachGesture
+            }
+
+            val geom0 = computeMaskGeometry(curMask, latestTransform, frameBounds, rootOrigin)
+
+            // Hit-test floating dedicated handles in root screen space first
+            val claimedHandle = hitTestMaskHandle(
+                downRootLocal = down.position,
+                mask = curMask,
+                geom = geom0,
+                hitRadiusPx = handleHitRadiusPx
+            )
+
+            // If not on a floating handle, claim only if the initial touch starts inside the preview area
+            val previewBounds = latestPreviewBounds
+            val insidePreview = previewBounds.width > 0f && previewBounds.height > 0f && previewBounds.contains(downInRoot)
+            if (claimedHandle == MaskActiveHandle.NONE && !insidePreview) {
+                return@awaitEachGesture
+            }
+
+            var mode = if (claimedHandle != MaskActiveHandle.NONE) {
+                claimedHandle
+            } else {
+                MaskActiveHandle.POSITION_ONE_FINGER
+            }
+            val isDedicatedHandleSession = claimedHandle != MaskActiveHandle.NONE
+
+            latestOnHandleChange(mode)
+            down.consume()
+
+            var singleId: PointerId = down.id
+            var startMask = curMask
+            var startLocal = geom0.rootToLayerLocal(down.position)
+            var startMaskLocal = MaskGestureService.toMaskLocal(
+                startLocal.x,
+                startLocal.y,
+                startMask.centerX * geom0.layerW,
+                startMask.centerY * geom0.layerH,
+                startMask.rotationDeg
+            )
+            var twoFingerSnapshot: MaskGestureService.TwoFingerSnapshot? = null
+            var twoFingerIds: Pair<PointerId, PointerId>? = null
+
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) {
+                        break
+                    }
+
+                    val rOriginNow = latestRootCoords()?.positionInRoot() ?: Offset.Zero
+                    val geomNow = computeMaskGeometry(latestMask, latestTransform, latestFrameBounds, rOriginNow)
+
+                    // Consume all pointer events during an active continuous mask gesture so nothing else steals it
+                    pressed.forEach { it.consume() }
+
+                    // If user began on a dedicated single-finger handle (Red width/height, Circle shape, Oval curvature),
+                    // lock strictly to that handle until release so nothing else accidentally mixes in.
+                    if (isDedicatedHandleSession) {
+                        val c = pressed.firstOrNull { it.id == singleId } ?: pressed[0]
+                        singleId = c.id
+                        val curLocal = geomNow.rootToLayerLocal(c.position)
+                        val curInStartMask = MaskGestureService.toMaskLocal(
+                            curLocal.x,
+                            curLocal.y,
+                            startMask.centerX * geomNow.layerW,
+                            startMask.centerY * geomNow.layerH,
+                            startMask.rotationDeg
+                        )
+                        val nextMask = when (mode) {
+                            MaskActiveHandle.RECT_WIDTH_RED -> MaskGestureService.applyRectangleDimensionHandle(
+                                startMask = startMask,
+                                maskLocalX = curInStartMask.x,
+                                maskLocalY = curInStartMask.y,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isHorizontalWidth = true
+                            )
+                            MaskActiveHandle.RECT_HEIGHT_RED -> MaskGestureService.applyRectangleDimensionHandle(
+                                startMask = startMask,
+                                maskLocalX = curInStartMask.x,
+                                maskLocalY = curInStartMask.y,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isHorizontalWidth = false
+                            )
+                            MaskActiveHandle.CIRCLE_SHAPE_HORIZONTAL -> MaskGestureService.applyCircleShapeHandle(
+                                startMask = startMask,
+                                maskLocalX = curInStartMask.x,
+                                maskLocalY = curInStartMask.y,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isHorizontalShape = true
+                            )
+                            MaskActiveHandle.CIRCLE_SHAPE_VERTICAL -> MaskGestureService.applyCircleShapeHandle(
+                                startMask = startMask,
+                                maskLocalX = curInStartMask.x,
+                                maskLocalY = curInStartMask.y,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isHorizontalShape = false
+                            )
+                            MaskActiveHandle.OVAL_END_CURVATURE_LEFT -> MaskGestureService.applyOvalEndCurvatureHandle(
+                                startMask = startMask,
+                                startLocalMaskX = startMaskLocal.x,
+                                currentLocalMaskX = curInStartMask.x,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isLeftEnd = true
+                            )
+                            MaskActiveHandle.OVAL_END_CURVATURE_RIGHT -> MaskGestureService.applyOvalEndCurvatureHandle(
+                                startMask = startMask,
+                                startLocalMaskX = startMaskLocal.x,
+                                currentLocalMaskX = curInStartMask.x,
+                                layerWidth = geomNow.layerW,
+                                layerHeight = geomNow.layerH,
+                                isLeftEnd = false
+                            )
+                            else -> startMask
+                        }
+                        if (nextMask != latestMask) {
+                            latestOnUpdate(nextMask)
+                        }
+                        continue
+                    }
+
+                    // Canvas-level continuous gesture: 1-Finger = Position ONLY, 2-Finger = Tool's STRICT 2F action ONLY
+                    if (pressed.size >= 2) {
+                        val c1 = pressed[0]
+                        val c2 = pressed[1]
+                        val lp1 = geomNow.rootToLayerLocal(c1.position)
+                        val lp2 = geomNow.rootToLayerLocal(c2.position)
+                        val curPair = Pair(c1.id, c2.id)
+
+                        if (mode != MaskActiveHandle.TWO_FINGER_ACTIVE || twoFingerSnapshot == null || twoFingerIds != curPair) {
+                            mode = MaskActiveHandle.TWO_FINGER_ACTIVE
+                            twoFingerIds = curPair
+                            twoFingerSnapshot = MaskGestureService.captureTwoFingerSnapshot(
+                                mask = latestMask,
+                                p1 = lp1,
+                                p2 = lp2
+                            )
+                            latestOnHandleChange(mode)
+                        } else {
+                            val nextMask = MaskGestureService.applyTwoFingerGesture(
+                                start = twoFingerSnapshot!!,
+                                p1 = lp1,
+                                p2 = lp2
+                            )
+                            if (nextMask != latestMask) {
+                                latestOnUpdate(nextMask)
+                            }
+                        }
+                    } else {
+                        val c = pressed[0]
+                        val curLocal = geomNow.rootToLayerLocal(c.position)
+
+                        // Seamless 2 -> 1 handoff back to 1-Finger Position ONLY (zero jump!)
+                        if (mode != MaskActiveHandle.POSITION_ONE_FINGER || c.id != singleId) {
+                            mode = MaskActiveHandle.POSITION_ONE_FINGER
+                            singleId = c.id
+                            startMask = latestMask
+                            startLocal = curLocal
+                            startMaskLocal = MaskGestureService.toMaskLocal(
+                                startLocal.x,
+                                startLocal.y,
+                                startMask.centerX * geomNow.layerW,
+                                startMask.centerY * geomNow.layerH,
+                                startMask.rotationDeg
+                            )
+                            twoFingerSnapshot = null
+                            twoFingerIds = null
+                            latestOnHandleChange(mode)
+                        }
+
+                        val nextMask = MaskGestureService.applySingleFingerPosition(
+                            startMask = startMask,
+                            dxLocal = curLocal.x - startLocal.x,
+                            dyLocal = curLocal.y - startLocal.y,
+                            layerWidth = geomNow.layerW,
+                            layerHeight = geomNow.layerH
+                        )
+                        if (nextMask != latestMask) {
+                            latestOnUpdate(nextMask)
+                        }
+                    }
+                }
+            } finally {
+                latestOnHandleChange(MaskActiveHandle.NONE)
+            }
+        }
+    }
+}
+
+private fun hitTestMaskHandle(
+    downRootLocal: Offset,
+    mask: LayerMaskData,
+    geom: MaskHandleGeometry,
+    hitRadiusPx: Float
+): MaskActiveHandle {
+    fun near(target: Offset): Boolean =
+        hypot(downRootLocal.x - target.x, downRootLocal.y - target.y) <= hitRadiusPx
+
+    return when (mask.shape) {
+        LayerMaskShape.ROUND_SQUARE -> {
+            val wPos = geom.maskLocalToRoot(geom.rectHalfW, 0f, mask)
+            val hPos = geom.maskLocalToRoot(0f, -geom.rectHalfH, mask)
+            when {
+                near(wPos) -> MaskActiveHandle.RECT_WIDTH_RED
+                near(hPos) -> MaskActiveHandle.RECT_HEIGHT_RED
+                else -> MaskActiveHandle.NONE
+            }
+        }
+        LayerMaskShape.CIRCLE -> {
+            val hPos = geom.maskLocalToRoot(geom.circleRx, 0f, mask)
+            val vPos = geom.maskLocalToRoot(0f, -geom.circleRy, mask)
+            when {
+                near(hPos) -> MaskActiveHandle.CIRCLE_SHAPE_HORIZONTAL
+                near(vPos) -> MaskActiveHandle.CIRCLE_SHAPE_VERTICAL
+                else -> MaskActiveHandle.NONE
+            }
+        }
+        LayerMaskShape.OVAL -> {
+            val leftPos = geom.maskLocalToRoot(-geom.ovalRx, 0f, mask)
+            val rightPos = geom.maskLocalToRoot(geom.ovalRx, 0f, mask)
+            when {
+                near(leftPos) -> MaskActiveHandle.OVAL_END_CURVATURE_LEFT
+                near(rightPos) -> MaskActiveHandle.OVAL_END_CURVATURE_RIGHT
+                else -> MaskActiveHandle.NONE
+            }
+        }
+        else -> MaskActiveHandle.NONE
+    }
+}
+
+private fun DrawScope.drawCenterAnchor(invScale: Float) {
     drawCircle(
         color = Color.Black.copy(alpha = 0.45f),
-        radius = 7.dp.toPx(),
+        radius = 7.dp.toPx() * invScale,
         center = Offset.Zero
     )
     drawCircle(
         color = MaskGuideGreen,
-        radius = 6.dp.toPx(),
+        radius = 5.8.dp.toPx() * invScale,
         center = Offset.Zero,
-        style = Stroke(width = 2.dp.toPx())
+        style = Stroke(width = 2.dp.toPx() * invScale)
     )
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFeatherHandle(
+private fun DrawScope.drawRedDimensionHandle(
     center: Offset,
+    isHorizontal: Boolean,
+    rotationDeg: Float,
     isActive: Boolean
 ) {
     val r = if (isActive) 13.dp.toPx() else 11.dp.toPx()
-    drawCircle(color = Color.Black.copy(alpha = 0.25f), radius = r + 1.5.dp.toPx(), center = center)
-    drawCircle(color = Color.White, radius = r, center = center)
-    val sq = 4.2.dp.toPx()
-    drawRect(
-        color = Color(0xFF1F242D),
-        topLeft = Offset(center.x - sq, center.y - sq),
-        size = androidx.compose.ui.geometry.Size(sq * 2f, sq * 2f)
-    )
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowHandle(
-    center: Offset,
-    isRight: Boolean,
-    isActive: Boolean
-) {
-    val r = if (isActive) 12.5.dp.toPx() else 10.5.dp.toPx()
-    drawCircle(color = Color.Black.copy(alpha = 0.25f), radius = r + 1.5.dp.toPx(), center = center)
-    drawCircle(color = Color.White, radius = r, center = center)
-    val s = 4.dp.toPx()
-    val p = Path().apply {
-        if (isRight) {
-            moveTo(center.x - s * 0.45f, center.y - s)
-            lineTo(center.x + s * 0.55f, center.y)
-            lineTo(center.x - s * 0.45f, center.y + s)
-        } else {
-            moveTo(center.x - s, center.y + s * 0.45f)
-            lineTo(center.x, center.y - s * 0.55f)
-            lineTo(center.x + s, center.y + s * 0.45f)
+    withTransform({
+        translate(center.x, center.y)
+        rotate(rotationDeg, Offset.Zero)
+    }) {
+        drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = r + 2.dp.toPx(), center = Offset.Zero)
+        drawCircle(color = MaskHandleRed, radius = r, center = Offset.Zero)
+        drawCircle(color = Color.White, radius = r, center = Offset.Zero, style = Stroke(width = 1.8.dp.toPx()))
+        val d = 4.6.dp.toPx()
+        val p = Path().apply {
+            if (isHorizontal) {
+                moveTo(-d * 0.55f, 0f); lineTo(d * 0.55f, 0f)
+                moveTo(-d * 0.25f, -d * 0.55f); lineTo(-d * 0.72f, 0f); lineTo(-d * 0.25f, d * 0.55f)
+                moveTo(d * 0.25f, -d * 0.55f); lineTo(d * 0.72f, 0f); lineTo(d * 0.25f, d * 0.55f)
+            } else {
+                moveTo(0f, -d * 0.55f); lineTo(0f, d * 0.55f)
+                moveTo(-d * 0.55f, -d * 0.25f); lineTo(0f, -d * 0.72f); lineTo(d * 0.55f, -d * 0.25f)
+                moveTo(-d * 0.55f, d * 0.25f); lineTo(0f, d * 0.72f); lineTo(d * 0.55f, d * 0.25f)
+            }
         }
+        drawPath(
+            path = p,
+            color = Color.White,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
-    drawPath(
-        path = p,
-        color = Color(0xFF1F242D),
-        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    )
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCornerRadiusHandle(
+private fun DrawScope.drawCircleShapeHandle(
     center: Offset,
-    cornerRadiusFrac: Float,
+    isHorizontal: Boolean,
+    rotationDeg: Float,
     isActive: Boolean
 ) {
-    val r = if (isActive) 12.5.dp.toPx() else 10.5.dp.toPx()
-    drawCircle(color = Color.Black.copy(alpha = 0.25f), radius = r + 1.5.dp.toPx(), center = center)
-    drawCircle(color = Color.White, radius = r, center = center)
-    val arcR = 4.5.dp.toPx()
-    drawArc(
-        color = Color(0xFF1F242D),
-        startAngle = 90f,
-        sweepAngle = 90f + cornerRadiusFrac.coerceIn(0f, 1f) * 180f,
-        useCenter = false,
-        topLeft = Offset(center.x - arcR, center.y - arcR),
-        size = androidx.compose.ui.geometry.Size(arcR * 2f, arcR * 2f),
-        style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-    )
-    drawCircle(
-        color = Color(0xFF1F242D),
-        radius = 1.8.dp.toPx(),
-        center = center
+    val r = if (isActive) 13.dp.toPx() else 11.dp.toPx()
+    withTransform({
+        translate(center.x, center.y)
+        rotate(rotationDeg, Offset.Zero)
+    }) {
+        drawCircle(color = Color.Black.copy(alpha = 0.30f), radius = r + 1.8.dp.toPx(), center = Offset.Zero)
+        drawCircle(color = Color.White, radius = r, center = Offset.Zero)
+        drawCircle(color = MaskGuideGreen, radius = r, center = Offset.Zero, style = Stroke(width = 1.6.dp.toPx()))
+        val d = 4.4.dp.toPx()
+        val p = Path().apply {
+            if (isHorizontal) {
+                moveTo(-d * 0.2f, -d * 0.75f); lineTo(-d * 0.85f, 0f); lineTo(-d * 0.2f, d * 0.75f)
+                moveTo(d * 0.2f, -d * 0.75f); lineTo(d * 0.85f, 0f); lineTo(d * 0.2f, d * 0.75f)
+            } else {
+                moveTo(-d * 0.75f, -d * 0.2f); lineTo(0f, -d * 0.85f); lineTo(d * 0.75f, -d * 0.2f)
+                moveTo(-d * 0.75f, d * 0.2f); lineTo(0f, d * 0.85f); lineTo(d * 0.75f, d * 0.2f)
+            }
+        }
+        drawPath(
+            path = p,
+            color = MaskIconInk,
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+private fun DrawScope.drawOvalCurvatureHandle(
+    center: Offset,
+    isLeftEnd: Boolean,
+    curvature: Float,
+    rotationDeg: Float,
+    isActive: Boolean
+) {
+    val r = if (isActive) 13.5.dp.toPx() else 11.5.dp.toPx()
+    val c = curvature.coerceIn(0f, 1f)
+    withTransform({
+        translate(center.x, center.y)
+        rotate(rotationDeg, Offset.Zero)
+    }) {
+        drawCircle(color = Color.Black.copy(alpha = 0.30f), radius = r + 1.8.dp.toPx(), center = Offset.Zero)
+        drawCircle(color = Color.White, radius = r, center = Offset.Zero)
+        drawCircle(color = MaskGuideGreen, radius = r, center = Offset.Zero, style = Stroke(width = 1.8.dp.toPx()))
+        // Dynamic curvature bracket showing flat (0) <-> rounded semicircle (1)
+        val halfH = 4.6.dp.toPx()
+        val bend = c * 3.8.dp.toPx() * (if (isLeftEnd) -1f else 1f)
+        val baseX = if (isLeftEnd) 1.5.dp.toPx() else -1.5.dp.toPx()
+        val p = Path().apply {
+            moveTo(baseX, -halfH)
+            quadraticTo(baseX + bend * 1.4f, 0f, baseX, halfH)
+        }
+        drawPath(
+            path = p,
+            color = MaskIconInk,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+private fun layerLocalToRoot(
+    point: Offset,
+    frameLeft: Float,
+    frameTop: Float,
+    canvasW: Float,
+    canvasH: Float,
+    tr: TransformState
+): Offset {
+    val zScale = (1f + tr.positionZ / 1000f).coerceIn(0.15f, 4.0f)
+    val sx = tr.scaleX * zScale * (if (tr.flipX) -1f else 1f)
+    val sy = tr.scaleY * zScale * (if (tr.flipY) -1f else 1f)
+    val pivotX = canvasW * 0.5f
+    val pivotY = canvasH * 0.5f
+
+    val lx = (point.x - pivotX) * sx
+    val ly = (point.y - pivotY) * sy
+    val rad = tr.rotationDeg * (PI / 180.0)
+    val cosR = cos(rad).toFloat()
+    val sinR = sin(rad).toFloat()
+    val rx = lx * cosR - ly * sinR
+    val ry = lx * sinR + ly * cosR
+
+    return Offset(
+        frameLeft + tr.positionX + pivotX + rx,
+        frameTop + tr.positionY + pivotY + ry
     )
 }
 

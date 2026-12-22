@@ -132,8 +132,7 @@ fun OptionPanelSection(
     onDrawingCutToNewLayer: () -> Unit = {},
     onSelectMaskShape: (LayerMaskShape) -> Unit = {},
     onToggleMaskInvert: () -> Unit = {},
-    onUpdateMaskBorderWidth: (Float) -> Unit = {},
-    onUpdateMaskBorderColor: (Long) -> Unit = {},
+    onUpdateMaskFade: (Float) -> Unit = {},
     onTriggerMaskAutoFit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -359,8 +358,7 @@ fun OptionPanelSection(
                         autoFitMessage = state.maskAutoFitMessage,
                         onSelectShape = onSelectMaskShape,
                         onToggleInvert = onToggleMaskInvert,
-                        onUpdateBorderWidth = onUpdateMaskBorderWidth,
-                        onUpdateBorderColor = onUpdateMaskBorderColor,
+                        onUpdateFade = onUpdateMaskFade,
                         onTriggerAutoFit = onTriggerMaskAutoFit,
                         onCancel = onCancel,
                         onApply = onApply
