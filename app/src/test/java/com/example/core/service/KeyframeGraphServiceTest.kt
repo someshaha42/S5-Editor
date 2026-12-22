@@ -297,9 +297,30 @@ class KeyframeGraphServiceTest {
             KeyframeGraphTab.ELASTIC_IN,
             KeyframeGraphTab.BOUNCE_IN
         )
-        assertEquals(originalTabs + videoTabs, KeyframeGraphTab.entries)
+        val extraVideoTabs = listOf(
+            KeyframeGraphTab.CUBIC,
+            KeyframeGraphTab.CUBIC_IN,
+            KeyframeGraphTab.CUBIC_OUT,
+            KeyframeGraphTab.QUART,
+            KeyframeGraphTab.QUART_IN,
+            KeyframeGraphTab.QUART_OUT,
+            KeyframeGraphTab.CIRC,
+            KeyframeGraphTab.CIRC_IN,
+            KeyframeGraphTab.CIRC_OUT,
+            KeyframeGraphTab.BACK_IN,
+            KeyframeGraphTab.STUTTER_1,
+            KeyframeGraphTab.STUTTER_2,
+            KeyframeGraphTab.STUTTER_3,
+            KeyframeGraphTab.DAMP_1,
+            KeyframeGraphTab.DAMP_2,
+            KeyframeGraphTab.DAMP_3,
+            KeyframeGraphTab.DAMP_4,
+            KeyframeGraphTab.DAMP_5,
+            KeyframeGraphTab.DAMP_6
+        )
+        assertEquals(originalTabs + videoTabs + extraVideoTabs, KeyframeGraphTab.entries)
         originalTabs.forEach { assertTrue("${it.name} must support slider/keypoints", it.supportsSliderAndKeypoints) }
-        videoTabs.forEach { assertTrue("${it.name} must disable slider/keypoints", !it.supportsSliderAndKeypoints) }
+        (videoTabs + extraVideoTabs).forEach { assertTrue("${it.name} must disable slider/keypoints", !it.supportsSliderAndKeypoints) }
 
         videoTabs.forEach { tab ->
             val h = KeyframeGraphService.defaultPresetHandle(tab)
@@ -431,5 +452,74 @@ class KeyframeGraphServiceTest {
         assertEquals(0.80f, bounceIn.handleX, 1e-6f)
         assertEquals(0.60f, bounceIn.handleY, 1e-6f)
         assertEquals(0.60, KeyframeGraphService.evaluatePresetStyleDouble(0.80, bounceIn), 0.02)
+    }
+
+    @Test
+    fun extraVideoStyles_singlePointAndEndpointsValid() {
+        val tabs = listOf(
+            KeyframeGraphTab.CUBIC,
+            KeyframeGraphTab.CUBIC_IN,
+            KeyframeGraphTab.CUBIC_OUT,
+            KeyframeGraphTab.QUART,
+            KeyframeGraphTab.QUART_IN,
+            KeyframeGraphTab.QUART_OUT,
+            KeyframeGraphTab.CIRC,
+            KeyframeGraphTab.CIRC_IN,
+            KeyframeGraphTab.CIRC_OUT,
+            KeyframeGraphTab.BACK_IN,
+            KeyframeGraphTab.STUTTER_1,
+            KeyframeGraphTab.STUTTER_2,
+            KeyframeGraphTab.STUTTER_3,
+            KeyframeGraphTab.DAMP_1,
+            KeyframeGraphTab.DAMP_2,
+            KeyframeGraphTab.DAMP_3,
+            KeyframeGraphTab.DAMP_4,
+            KeyframeGraphTab.DAMP_5,
+            KeyframeGraphTab.DAMP_6
+        )
+
+        for (tab in tabs) {
+            assertTrue("${tab.name} must use single adjustment point only", !tab.supportsSliderAndKeypoints)
+            val h = KeyframeGraphService.defaultPresetHandle(tab)
+            val data = PresetStyleCurveData(tab, h.x, h.y)
+            assertEquals("${tab.name} start", 0.0, KeyframeGraphService.evaluatePresetStyleDouble(0.0, data), 1e-6)
+            assertEquals("${tab.name} end", 1.0, KeyframeGraphService.evaluatePresetStyleDouble(1.0, data), 1e-6)
+            assertEquals(
+                "${tab.name} curve must pass directly through its adjustment dot",
+                h.y.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(h.x.toDouble(), data),
+                0.02
+            )
+            for (i in 0..100) {
+                val y = KeyframeGraphService.evaluatePresetStyleDouble(i / 100.0, data)
+                assertTrue("${tab.name} finite at $i", y.isFinite())
+            }
+        }
+
+        // BACK_IN dips below 0.0 (mirror of BACK_OUT)
+        val backInHandle = KeyframeGraphService.defaultPresetHandle(KeyframeGraphTab.BACK_IN)
+        val backInMin = (0..100).minOf {
+            KeyframeGraphService.evaluatePresetStyleDouble(
+                it / 100.0,
+                PresetStyleCurveData(KeyframeGraphTab.BACK_IN, backInHandle.x, backInHandle.y)
+            )
+        }
+        assertTrue("BACK_IN must dip below 0.0, got $backInMin", backInMin < -0.1)
+
+        // All DAMP_1..6 overshoot above 1.0
+        listOf(
+            KeyframeGraphTab.DAMP_1,
+            KeyframeGraphTab.DAMP_2,
+            KeyframeGraphTab.DAMP_3,
+            KeyframeGraphTab.DAMP_4,
+            KeyframeGraphTab.DAMP_5,
+            KeyframeGraphTab.DAMP_6
+        ).forEach { tab ->
+            val h = KeyframeGraphService.defaultPresetHandle(tab)
+            val maxY = (0..200).maxOf {
+                KeyframeGraphService.evaluatePresetStyleDouble(it / 200.0, PresetStyleCurveData(tab, h.x, h.y))
+            }
+            assertTrue("${tab.name} must overshoot above 1.0, got $maxY", maxY > 1.05)
+        }
     }
 }

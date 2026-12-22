@@ -63,10 +63,10 @@ import com.example.ui.theme.InterFont
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private const val OVERSHOOT_OUTSIDE_VISUAL_SCALE = 0.52
+private const val OVERSHOOT_OUTSIDE_VISUAL_SCALE = 0.38
 
 private fun presetBoxPadYDp(tab: KeyframeGraphTab): Float =
-    if (KeyframeGraphService.isOvershootPresetStyle(tab)) 30f else 18f
+    if (KeyframeGraphService.isOvershootPresetStyle(tab)) 36f else 18f
 
 private fun progressToBoxFracY(progressY: Double): Double = when {
     progressY > 1.0 -> 1.0 + (progressY - 1.0) * OVERSHOOT_OUTSIDE_VISUAL_SCALE
@@ -971,7 +971,7 @@ private fun GraphStyleTabButton(
                     }
 
                     val iconPath = Path()
-                    val steps = 36
+                    val steps = 72
                     for (i in 0..steps) {
                         val t = i.toDouble() / steps.toDouble()
                         val y = KeyframeGraphService.evaluatePresetStyleDouble(t, presetData)

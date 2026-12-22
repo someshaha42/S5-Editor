@@ -83,7 +83,26 @@ enum class KeyframeGraphTab(
     BACK_IN_OUT("Back In Out", supportsSliderAndKeypoints = false),
     ELASTIC_OUT("Elastic Out", supportsSliderAndKeypoints = false),
     ELASTIC_IN("Elastic In", supportsSliderAndKeypoints = false),
-    BOUNCE_IN("Bounce In", supportsSliderAndKeypoints = false)
+    BOUNCE_IN("Bounce In", supportsSliderAndKeypoints = false),
+    CUBIC("Cubic", supportsSliderAndKeypoints = false),
+    CUBIC_IN("Cubic In", supportsSliderAndKeypoints = false),
+    CUBIC_OUT("Cubic Out", supportsSliderAndKeypoints = false),
+    QUART("Quart", supportsSliderAndKeypoints = false),
+    QUART_IN("Quart In", supportsSliderAndKeypoints = false),
+    QUART_OUT("Quart Out", supportsSliderAndKeypoints = false),
+    CIRC("Circ", supportsSliderAndKeypoints = false),
+    CIRC_IN("Circ In", supportsSliderAndKeypoints = false),
+    CIRC_OUT("Circ Out", supportsSliderAndKeypoints = false),
+    BACK_IN("Back In", supportsSliderAndKeypoints = false),
+    STUTTER_1("Stutter 1", supportsSliderAndKeypoints = false),
+    STUTTER_2("Stutter 2", supportsSliderAndKeypoints = false),
+    STUTTER_3("Stutter 3", supportsSliderAndKeypoints = false),
+    DAMP_1("Damp 1", supportsSliderAndKeypoints = false),
+    DAMP_2("Damp 2", supportsSliderAndKeypoints = false),
+    DAMP_3("Damp 3", supportsSliderAndKeypoints = false),
+    DAMP_4("Damp 4", supportsSliderAndKeypoints = false),
+    DAMP_5("Damp 5", supportsSliderAndKeypoints = false),
+    DAMP_6("Damp 6", supportsSliderAndKeypoints = false)
 }
 
 @Serializable
@@ -948,6 +967,25 @@ data class GraphEditorState(
             KeyframeGraphTab.ELASTIC_OUT -> BezierControlPoint(0.24f, 1.38f)
             KeyframeGraphTab.ELASTIC_IN -> BezierControlPoint(0.76f, -0.38f)
             KeyframeGraphTab.BOUNCE_IN -> BezierControlPoint(0.74f, 0.44f)
+            KeyframeGraphTab.CUBIC -> BezierControlPoint(0.25f, 0.0625f)
+            KeyframeGraphTab.CUBIC_IN -> BezierControlPoint(0.50f, 0.125f)
+            KeyframeGraphTab.CUBIC_OUT -> BezierControlPoint(0.50f, 0.875f)
+            KeyframeGraphTab.QUART -> BezierControlPoint(0.25f, 0.031f)
+            KeyframeGraphTab.QUART_IN -> BezierControlPoint(0.50f, 0.0625f)
+            KeyframeGraphTab.QUART_OUT -> BezierControlPoint(0.50f, 0.9375f)
+            KeyframeGraphTab.CIRC -> BezierControlPoint(0.25f, 0.067f)
+            KeyframeGraphTab.CIRC_IN -> BezierControlPoint(0.50f, 0.134f)
+            KeyframeGraphTab.CIRC_OUT -> BezierControlPoint(0.50f, 0.866f)
+            KeyframeGraphTab.BACK_IN -> BezierControlPoint(0.51f, -0.27f)
+            KeyframeGraphTab.STUTTER_1 -> BezierControlPoint(0.25f, 0.59f)
+            KeyframeGraphTab.STUTTER_2 -> BezierControlPoint(0.25f, 0.81f)
+            KeyframeGraphTab.STUTTER_3 -> BezierControlPoint(0.17f, 0.57f)
+            KeyframeGraphTab.DAMP_1 -> BezierControlPoint(0.17f, 1.32f)
+            KeyframeGraphTab.DAMP_2 -> BezierControlPoint(0.14f, 1.34f)
+            KeyframeGraphTab.DAMP_3 -> BezierControlPoint(0.11f, 1.35f)
+            KeyframeGraphTab.DAMP_4 -> BezierControlPoint(0.09f, 1.36f)
+            KeyframeGraphTab.DAMP_5 -> BezierControlPoint(0.08f, 1.37f)
+            KeyframeGraphTab.DAMP_6 -> BezierControlPoint(0.07f, 1.38f)
             else -> BezierControlPoint(0.5f, 0.5f)
         }
 

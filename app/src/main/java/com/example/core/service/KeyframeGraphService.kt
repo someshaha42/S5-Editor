@@ -557,9 +557,18 @@ object KeyframeGraphService {
      */
     fun isOvershootPresetStyle(tab: KeyframeGraphTab): Boolean = when (tab) {
         KeyframeGraphTab.BACK_OUT,
+        KeyframeGraphTab.BACK_IN,
         KeyframeGraphTab.BACK_IN_OUT,
         KeyframeGraphTab.ELASTIC_OUT,
-        KeyframeGraphTab.ELASTIC_IN -> true
+        KeyframeGraphTab.ELASTIC_IN,
+        KeyframeGraphTab.STUTTER_2,
+        KeyframeGraphTab.STUTTER_3,
+        KeyframeGraphTab.DAMP_1,
+        KeyframeGraphTab.DAMP_2,
+        KeyframeGraphTab.DAMP_3,
+        KeyframeGraphTab.DAMP_4,
+        KeyframeGraphTab.DAMP_5,
+        KeyframeGraphTab.DAMP_6 -> true
         else -> false
     }
 
@@ -568,9 +577,17 @@ object KeyframeGraphService {
      */
     fun visualYRange(tab: KeyframeGraphTab): Pair<Double, Double> = when (tab) {
         KeyframeGraphTab.BACK_OUT,
-        KeyframeGraphTab.ELASTIC_OUT -> 0.0 to 1.48
+        KeyframeGraphTab.ELASTIC_OUT,
+        KeyframeGraphTab.DAMP_1,
+        KeyframeGraphTab.DAMP_2,
+        KeyframeGraphTab.DAMP_3,
+        KeyframeGraphTab.DAMP_4,
+        KeyframeGraphTab.DAMP_5,
+        KeyframeGraphTab.DAMP_6 -> 0.0 to 1.48
         KeyframeGraphTab.BACK_IN_OUT -> -0.45 to 1.45
+        KeyframeGraphTab.BACK_IN,
         KeyframeGraphTab.ELASTIC_IN -> -0.48 to 1.0
+        KeyframeGraphTab.STUTTER_3 -> -0.08 to 1.28
         else -> 0.0 to 1.0
     }
 
@@ -661,6 +678,44 @@ object KeyframeGraphService {
                 val hy = rawY.coerceIn(0.02f, 0.96f)
                 PresetStyleCurveData(style, hx, hy)
             }
+            // Power-based Cubic & Quart S/In/Out curves: single vertical point adjusts sharpness gently
+            KeyframeGraphTab.CUBIC,
+            KeyframeGraphTab.QUART,
+            KeyframeGraphTab.CIRC -> {
+                PresetStyleCurveData(style, 0.25f, rawY.coerceIn(0.004f, 0.25f))
+            }
+            KeyframeGraphTab.CUBIC_IN,
+            KeyframeGraphTab.QUART_IN,
+            KeyframeGraphTab.CIRC_IN -> {
+                PresetStyleCurveData(style, 0.50f, rawY.coerceIn(0.004f, 0.50f))
+            }
+            KeyframeGraphTab.CUBIC_OUT,
+            KeyframeGraphTab.QUART_OUT,
+            KeyframeGraphTab.CIRC_OUT -> {
+                PresetStyleCurveData(style, 0.50f, rawY.coerceIn(0.50f, 0.996f))
+            }
+            // Mirror of BACK_OUT: single point rides the anticipation dip trough below 0.0
+            KeyframeGraphTab.BACK_IN -> {
+                val s = solveBackOutOvershoot((1.0 - rawY).toDouble())
+                PresetStyleCurveData(style, (1.0 - backOutPeakX(s)).toFloat(), (1.0 - backOutPeakY(s)).toFloat())
+            }
+            // Stutter waves: single point sits on the first wave peak to gently adjust swing
+            KeyframeGraphTab.STUTTER_1,
+            KeyframeGraphTab.STUTTER_2 -> {
+                PresetStyleCurveData(style, 0.25f, rawY.coerceIn(0.28f, 1.05f))
+            }
+            KeyframeGraphTab.STUTTER_3 -> {
+                PresetStyleCurveData(style, 0.17f, rawY.coerceIn(0.25f, 1.02f))
+            }
+            // Damped spring waves (Damp1..Damp6): single point adjusts overshoot peak & decay subtly
+            KeyframeGraphTab.DAMP_1,
+            KeyframeGraphTab.DAMP_2,
+            KeyframeGraphTab.DAMP_3,
+            KeyframeGraphTab.DAMP_4,
+            KeyframeGraphTab.DAMP_5,
+            KeyframeGraphTab.DAMP_6 -> {
+                PresetStyleCurveData(style, rawX.coerceIn(0.05f, 0.35f), rawY.coerceIn(1.06f, 1.56f))
+            }
             else -> PresetStyleCurveData(KeyframeGraphTab.EASE_IN, def.x, def.y)
         }
     }
@@ -742,9 +797,102 @@ object KeyframeGraphService {
                 )
                 (1.0 - evaluateBounceDouble(1.0 - t, mirror)).coerceIn(0.0, 1.0)
             }
+            KeyframeGraphTab.CUBIC,
+            KeyframeGraphTab.QUART -> {
+                if (hy >= 0.249) t
+                else {
+                    val p = (ln((2.0 * hy).coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    if (t <= 0.5) 0.5 * (2.0 * t).pow(p) else 1.0 - 0.5 * (2.0 * (1.0 - t)).pow(p)
+                }
+            }
+            KeyframeGraphTab.CUBIC_IN,
+            KeyframeGraphTab.QUART_IN -> {
+                if (hy >= 0.499) t
+                else {
+                    val p = (ln(hy.coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    t.pow(p)
+                }
+            }
+            KeyframeGraphTab.CUBIC_OUT,
+            KeyframeGraphTab.QUART_OUT -> {
+                if (hy <= 0.501) t
+                else {
+                    val p = (ln((1.0 - hy).coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    1.0 - (1.0 - t).pow(p)
+                }
+            }
+            KeyframeGraphTab.CIRC -> {
+                val base = if (t < 0.5) {
+                    (1.0 - sqrt((1.0 - (2.0 * t) * (2.0 * t)).coerceAtLeast(0.0))) * 0.5
+                } else {
+                    (sqrt((1.0 - (-2.0 * t + 2.0) * (-2.0 * t + 2.0)).coerceAtLeast(0.0)) + 1.0) * 0.5
+                }
+                val baseQuarter = (1.0 - sqrt(0.75)) * 0.5 // ~0.067
+                val gamma = (ln((2.0 * hy).coerceAtLeast(1e-4)) / ln(2.0 * baseQuarter)).coerceIn(0.25, 4.0)
+                if (t <= 0.5) 0.5 * (2.0 * base).pow(gamma) else 1.0 - 0.5 * (2.0 * (1.0 - base)).pow(gamma)
+            }
+            KeyframeGraphTab.CIRC_IN -> {
+                val base = 1.0 - sqrt((1.0 - t * t).coerceAtLeast(0.0))
+                val baseHalf = 1.0 - sqrt(0.75) // ~0.134
+                val gamma = (ln(hy.coerceAtLeast(1e-4)) / ln(baseHalf)).coerceIn(0.25, 4.0)
+                base.pow(gamma)
+            }
+            KeyframeGraphTab.CIRC_OUT -> {
+                val u = t - 1.0
+                val base = sqrt((1.0 - u * u).coerceAtLeast(0.0))
+                val baseHalf = sqrt(0.75) // ~0.866
+                val gamma = (ln((1.0 - hy).coerceAtLeast(1e-4)) / ln(1.0 - baseHalf)).coerceIn(0.25, 4.0)
+                1.0 - (1.0 - base).pow(gamma)
+            }
+            KeyframeGraphTab.BACK_IN -> {
+                val s = solveBackOutOvershoot(1.0 - hy)
+                val u = 1.0 - t - 1.0
+                1.0 - (1.0 + (s + 1.0) * u * u * u + s * u * u)
+            }
+            KeyframeGraphTab.STUTTER_1,
+            KeyframeGraphTab.STUTTER_2 -> {
+                val amp = (hy - 0.25).coerceIn(0.03, 0.80)
+                t + amp * sin(2.0 * PI * t)
+            }
+            KeyframeGraphTab.STUTTER_3 -> {
+                val amp = (hy - 0.17).coerceIn(0.08, 0.85)
+                t + amp * sin(3.0 * PI * t)
+            }
+            KeyframeGraphTab.DAMP_1 -> evalDampDouble(t, cycles = 1.5, hx = hx, hy = hy)
+            KeyframeGraphTab.DAMP_2 -> evalDampDouble(t, cycles = 2.5, hx = hx, hy = hy)
+            KeyframeGraphTab.DAMP_3 -> evalDampDouble(t, cycles = 3.5, hx = hx, hy = hy)
+            KeyframeGraphTab.DAMP_4 -> evalDampDouble(t, cycles = 4.5, hx = hx, hy = hy)
+            KeyframeGraphTab.DAMP_5 -> evalDampDouble(t, cycles = 5.5, hx = hx, hy = hy)
+            KeyframeGraphTab.DAMP_6 -> evalDampDouble(t, cycles = 6.5, hx = hx, hy = hy)
             else -> t
         }
         return if (result.isFinite()) result else t
+    }
+
+    /**
+     * Exact peak-anchored damped spring oscillation:
+     *  - Starts strictly at `(0, 0)` and ends strictly at `(1, 1)`
+     *  - First overshoot peak hits `(hx, hy)` EXACTLY so the single red adjustment dot
+     *    always sits dead-center on the actual curve peak (zero floating dot!)
+     *  - Rings cleanly for [cycles] damped ripples across `[hx, 1]`
+     */
+    private fun evalDampDouble(t: Double, cycles: Double, hx: Double, hy: Double): Double {
+        if (t <= 0.0) return 0.0
+        if (t >= 1.0) return 1.0
+        val safeHx = hx.coerceIn(0.05, 0.35)
+        val amp = (hy - 1.0).coerceIn(0.05, 0.56)
+        return if (t <= safeHx) {
+            val u = (t / safeHx).coerceIn(0.0, 1.0)
+            val rise = sin(u * PI * 0.5)
+            val smoothU = u * u * (3.0 - 2.0 * u)
+            (rise + amp * smoothU * rise).let { if (it.isFinite()) it else t }
+        } else {
+            val tailU = ((t - safeHx) / (1.0 - safeHx).coerceAtLeast(1e-4)).coerceIn(0.0, 1.0)
+            val phase = (PI * 0.5) + tailU * (cycles * 2.0 * PI)
+            val decayRate = 1.65 + (cycles - 1.0) * 0.08
+            val env = exp(-decayRate * tailU) * (1.0 - tailU * tailU)
+            (1.0 + amp * env * sin(phase)).let { if (it.isFinite()) it else t }
+        }
     }
 
     private fun evalElasticOutDouble(t: Double, hx: Double, hy: Double): Double {
