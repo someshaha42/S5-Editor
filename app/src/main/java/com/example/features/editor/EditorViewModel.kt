@@ -1752,6 +1752,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, rotationDeg = 0f, feather = current.feather)
             shape == LayerMaskShape.MIRROR && current.shape != LayerMaskShape.MIRROR ->
                 current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, heightFrac = 0.42f, rotationDeg = 0f)
+            shape == LayerMaskShape.CIRCLE -> {
+                val diam = current.widthFrac.coerceIn(0.18f, 1.4f)
+                current.copy(
+                    shape = shape,
+                    widthFrac = diam,
+                    heightFrac = diam,
+                    circleSquashX = 1.0f,
+                    circleSquashY = 1.0f,
+                    rotationDeg = 0f
+                )
+            }
             else -> current.copy(shape = shape)
         }
         _uiState.update {

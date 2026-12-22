@@ -10,12 +10,13 @@ import org.junit.Test
 class MaskAutoFitServiceTest {
 
     @Test
-    fun maskShapes_includeOnlyTheSixDemonstratedTools() {
+    fun maskShapes_excludeOvalAndIncludeOnlyFiveTools() {
         val names = LayerMaskShape.entries.map { it.name }
         assertEquals(
-            listOf("NONE", "SPLIT", "MIRROR", "ROUND_SQUARE", "CIRCLE", "OVAL"),
+            listOf("NONE", "SPLIT", "MIRROR", "ROUND_SQUARE", "CIRCLE"),
             names
         )
+        assertFalse(names.contains("OVAL"))
         assertFalse(names.contains("HEART"))
         assertFalse(names.contains("DROP"))
         assertFalse(names.contains("TRIANGLE"))

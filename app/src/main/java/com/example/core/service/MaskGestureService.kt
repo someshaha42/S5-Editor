@@ -2,152 +2,246 @@ package com.example.core.service
 
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
+import com.example.core.model.TransformState
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin geometry and strictly separated per-tool gesture math for every Mask tool:
+ * Mask gesture math built DIRECTLY on top of [SelectionService] (the app's exact media/object
+ * selection-area gesture service) so masking Position, Zoom, and continuous 360°+ Rotation
+ * behave identically to photo, video, and text layers.
  *
- *  - SPLIT:
- *      1-Finger = Position ONLY (rotation frozen)
- *      2-Finger = Rotation ONLY (position frozen, zoom disabled)
- *  - MIRROR:
- *      1-Finger = Position ONLY (spacing & rotation frozen)
- *      2-Finger = Mirror Line Spacing (heightFrac) ONLY (no zoom/rotation/position)
- *  - ROUND_SQUARE (Rectangle):
- *      1-Finger = Position ONLY
- *      2-Finger = Overall Size (proportional widthFrac & heightFrac) ONLY
- *      Horizontal Red Handle = Width ONLY
- *      Vertical Red Handle = Height ONLY
- *  - CIRCLE:
- *      1-Finger = Position ONLY
- *      2-Finger = Overall Size (proportional widthFrac & heightFrac) ONLY
- *      Horizontal Shape Handle = Area-preserving Horizontal Proportion ONLY
- *      Vertical Shape Handle = Area-preserving Vertical Proportion ONLY
- *  - OVAL (Stadium — 2 straight parallel sides + 2 independently curved ends):
- *      1-Finger = Position ONLY
- *      2-Finger = Straight-Side Spacing (heightFrac) ONLY (widthFrac & curvature frozen)
- *      Left Curvature Handle = leftEndCurvature ONLY
- *      Right Curvature Handle = rightEndCurvature ONLY
+ * Zoom rule:
+ *  - CIRCLE & ROUND_SQUARE: 2-finger Zoom + Rotation enabled via [SelectionService].
+ *  - SPLIT & MIRROR:        2-finger Rotation enabled via [SelectionService]; Zoom DISABLED.
+ *  - All 4 tools:           1-finger Position enabled via [SelectionService].
+ *
+ * Circle handle rule:
+ *  - Horizontal (`>`) & Vertical (`^`) handles strictly SQUISH the circle inward
+ *    (`circleSquashX/Y` in `0.04f..1.0f`) and restore back to full circle (`1.0f`).
+ *  - NEVER stretches beyond the original circle size (`1.0f` hard ceiling).
  */
 object MaskGestureService {
 
+    const val MIN_CIRCLE_SQUASH = 0.04f
+    const val MAX_CIRCLE_SQUASH = 1.0f
+
     data class PointF(val x: Float, val y: Float)
 
-    data class TwoFingerSnapshot(
-        val mask: LayerMaskData,
-        val midX: Float,
-        val midY: Float,
-        val distance: Float,
-        val angleDeg: Float
+    data class MaskSingleFingerSession(
+        val startMask: LayerMaskData,
+        val selectionBaseline: SelectionService.SingleFingerBaseline
     )
 
-    fun captureTwoFingerSnapshot(
+    data class MaskTwoFingerSession(
+        val startMask: LayerMaskData,
+        val selectionBaseline: SelectionService.TwoFingerBaseline
+    )
+
+    /**
+     * Whether 2-finger zoom/pinch scaling is allowed for this mask shape.
+     * Explicitly enabled ONLY for CIRCLE and ROUND_SQUARE; disabled for SPLIT and MIRROR.
+     */
+    fun supportsTwoFingerZoom(shape: LayerMaskShape): Boolean =
+        shape == LayerMaskShape.CIRCLE || shape == LayerMaskShape.ROUND_SQUARE
+
+    /**
+     * Starts a 1-finger Position session reusing [SelectionService.SingleFingerBaseline].
+     */
+    fun beginSingleFingerSession(
         mask: LayerMaskData,
-        p1: PointF,
-        p2: PointF
-    ): TwoFingerSnapshot {
-        val midX = (p1.x + p2.x) * 0.5f
-        val midY = (p1.y + p2.y) * 0.5f
-        val dx = p2.x - p1.x
-        val dy = p2.y - p1.y
-        val dist = hypot(dx, dy).coerceAtLeast(12f)
-        val angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-        return TwoFingerSnapshot(
-            mask = mask,
-            midX = midX,
-            midY = midY,
-            distance = dist,
-            angleDeg = angle
+        pointerId: Long,
+        startFingerX: Float,
+        startFingerY: Float,
+        layerWidth: Float,
+        layerHeight: Float
+    ): MaskSingleFingerSession {
+        val baseTransform = TransformState(
+            positionX = (mask.centerX - 0.5f) * layerWidth,
+            positionY = (mask.centerY - 0.5f) * layerHeight,
+            scaleX = 1f,
+            scaleY = 1f,
+            rotationDeg = mask.rotationDeg
+        )
+        return MaskSingleFingerSession(
+            startMask = mask,
+            selectionBaseline = SelectionService.SingleFingerBaseline(
+                objectId = "mask_${mask.shape.name}",
+                pointerId = pointerId,
+                baselineTransform = baseTransform,
+                startFingerX = startFingerX,
+                startFingerY = startFingerY
+            )
         )
     }
 
     /**
-     * Applies the STRICT single two-finger operation designated for each mask shape.
-     * Never mixes Position, Rotation, Overall Size, Spacing, or Shape.
+     * Applies 1-finger Position translation directly via [SelectionService.computeSingleFingerTransform].
+     * Never alters zoom, rotation, squash, or fade.
      */
-    fun applyTwoFingerGesture(
-        start: TwoFingerSnapshot,
-        p1: PointF,
-        p2: PointF
+    fun applySingleFingerSession(
+        session: MaskSingleFingerSession,
+        currFingerX: Float,
+        currFingerY: Float,
+        layerWidth: Float,
+        layerHeight: Float
     ): LayerMaskData {
-        val base = start.mask
-        val dx = p2.x - p1.x
-        val dy = p2.y - p1.y
-        val curDist = hypot(dx, dy).coerceAtLeast(12f)
-        val scaleRatio = (curDist / start.distance.coerceAtLeast(12f)).coerceIn(0.15f, 8.0f)
+        val w = layerWidth.coerceAtLeast(1f)
+        val h = layerHeight.coerceAtLeast(1f)
+        val nextT = SelectionService.computeSingleFingerTransform(
+            baseline = session.selectionBaseline,
+            currentFingerX = currFingerX,
+            currentFingerY = currFingerY,
+            canvasSize = SelectionService.Size2D(w, h),
+            baseSize = SelectionService.Size2D(w, h)
+        )
+        return session.startMask.copy(
+            centerX = (0.5f + nextT.positionX / w).coerceIn(-0.45f, 1.45f),
+            centerY = (0.5f + nextT.positionY / h).coerceIn(-0.45f, 1.45f)
+        )
+    }
 
-        return when (base.shape) {
-            LayerMaskShape.NONE -> base
+    /**
+     * Starts a 2-finger Zoom/Rotate session reusing [SelectionService.TwoFingerBaseline].
+     * Uses relative scale `(1f, 1f)` so [SelectionService] computes exact zoom factor without
+     * distorting thin rectangles or clamping small shapes.
+     */
+    fun beginTwoFingerSession(
+        mask: LayerMaskData,
+        pointerId1: Long,
+        pointerId2: Long,
+        p1X: Float,
+        p1Y: Float,
+        p2X: Float,
+        p2Y: Float,
+        layerWidth: Float,
+        layerHeight: Float
+    ): MaskTwoFingerSession {
+        val metrics = SelectionService.computeTwoFingerMetrics(p1X, p1Y, p2X, p2Y)
+        val baseTransform = TransformState(
+            positionX = (mask.centerX - 0.5f) * layerWidth,
+            positionY = (mask.centerY - 0.5f) * layerHeight,
+            scaleX = 1f,
+            scaleY = 1f,
+            rotationDeg = mask.rotationDeg
+        )
+        return MaskTwoFingerSession(
+            startMask = mask,
+            selectionBaseline = SelectionService.TwoFingerBaseline(
+                objectId = "mask_${mask.shape.name}",
+                pointerId1 = pointerId1,
+                pointerId2 = pointerId2,
+                baselineTransform = baseTransform,
+                metrics = metrics,
+                baselineP1X = p1X,
+                baselineP1Y = p1Y,
+                baselineP2X = p2X,
+                baselineP2Y = p2Y,
+                prevAngleDeg = metrics.angleDeg,
+                accumulatedRotationDeltaDeg = 0f
+            )
+        )
+    }
 
-            // SPLIT: Two-Finger = Rotation ONLY (Position frozen, Zoom disabled)
-            LayerMaskShape.SPLIT -> {
-                val curAngle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                val delta = shortestAngleDeltaDeg(start.angleDeg, curAngle)
-                base.copy(rotationDeg = normalizeDegrees(base.rotationDeg + delta))
+    /**
+     * Applies 2-finger Zoom + continuous 360°+ Rotation directly via
+     * [SelectionService.computeTwoFingerAnchoredTransform] and [SelectionService.advanceTwoFingerBaseline].
+     *
+     *  - Position stays strictly locked (exact [SelectionService] rule).
+     *  - Zoom applies ONLY for [LayerMaskShape.CIRCLE] and [LayerMaskShape.ROUND_SQUARE].
+     *  - [LayerMaskShape.SPLIT] and [LayerMaskShape.MIRROR] receive continuous Rotation ONLY (Zoom disabled).
+     */
+    fun applyTwoFingerSession(
+        session: MaskTwoFingerSession,
+        currP1X: Float,
+        currP1Y: Float,
+        currP2X: Float,
+        currP2Y: Float,
+        layerWidth: Float,
+        layerHeight: Float
+    ): Pair<MaskTwoFingerSession, LayerMaskData> {
+        val w = layerWidth.coerceAtLeast(1f)
+        val h = layerHeight.coerceAtLeast(1f)
+        val canvasSize = SelectionService.Size2D(w, h)
+
+        val nextT = SelectionService.computeTwoFingerAnchoredTransform(
+            baseline = session.selectionBaseline,
+            currP1X = currP1X,
+            currP1Y = currP1Y,
+            currP2X = currP2X,
+            currP2Y = currP2Y,
+            canvasSize = canvasSize,
+            baseSize = canvasSize
+        )
+        val nextBaseline = SelectionService.advanceTwoFingerBaseline(
+            baseline = session.selectionBaseline,
+            currP1X = currP1X,
+            currP1Y = currP1Y,
+            currP2X = currP2X,
+            currP2Y = currP2Y
+        )
+
+        val base = session.startMask
+        val nextMask = if (supportsTwoFingerZoom(base.shape)) {
+            val zoomFactor = nextT.scaleX
+            when (base.shape) {
+                LayerMaskShape.CIRCLE -> {
+                    val nextDiam = (base.widthFrac * zoomFactor).coerceIn(0.06f, 2.4f)
+                    base.copy(
+                        widthFrac = nextDiam,
+                        heightFrac = nextDiam,
+                        rotationDeg = nextT.rotationDeg
+                    )
+                }
+                LayerMaskShape.ROUND_SQUARE -> {
+                    base.copy(
+                        widthFrac = (base.widthFrac * zoomFactor).coerceIn(0.06f, 2.4f),
+                        heightFrac = (base.heightFrac * zoomFactor).coerceIn(0.06f, 2.4f),
+                        rotationDeg = nextT.rotationDeg
+                    )
+                }
+                else -> base.copy(rotationDeg = nextT.rotationDeg)
             }
+        } else {
+            // SPLIT & MIRROR: Rotation ONLY — Zoom strictly disabled!
+            base.copy(rotationDeg = nextT.rotationDeg)
+        }
 
-            // MIRROR: Two-Finger = Parallel Mirror Line Spacing ONLY (Position & Rotation frozen)
-            LayerMaskShape.MIRROR -> {
-                base.copy(heightFrac = (base.heightFrac * scaleRatio).coerceIn(0.04f, 1.8f))
-            }
+        return session.copy(selectionBaseline = nextBaseline) to nextMask
+    }
 
-            // ROUND_SQUARE: Two-Finger = Overall Size ONLY (proportional width & height, Position & Rotation frozen)
-            LayerMaskShape.ROUND_SQUARE -> {
-                val nextW = (base.widthFrac * scaleRatio).coerceIn(0.06f, 2.4f)
-                val nextH = (base.heightFrac * scaleRatio).coerceIn(0.06f, 2.4f)
-                val actualScale = if (base.widthFrac > 1e-4f && base.heightFrac > 1e-4f) {
-                    min(nextW / base.widthFrac, nextH / base.heightFrac)
-                } else scaleRatio
-                base.copy(
-                    widthFrac = (base.widthFrac * actualScale).coerceIn(0.06f, 2.4f),
-                    heightFrac = (base.heightFrac * actualScale).coerceIn(0.06f, 2.4f)
-                )
-            }
-
-            // CIRCLE: Two-Finger = Overall Size ONLY (preserves exact width/height shape aspect ratio!)
-            LayerMaskShape.CIRCLE -> {
-                val nextW = (base.widthFrac * scaleRatio).coerceIn(0.06f, 2.4f)
-                val nextH = (base.heightFrac * scaleRatio).coerceIn(0.06f, 2.4f)
-                val actualScale = if (base.widthFrac > 1e-4f && base.heightFrac > 1e-4f) {
-                    min(nextW / base.widthFrac, nextH / base.heightFrac)
-                } else scaleRatio
-                base.copy(
-                    widthFrac = (base.widthFrac * actualScale).coerceIn(0.06f, 2.4f),
-                    heightFrac = (base.heightFrac * actualScale).coerceIn(0.06f, 2.4f)
-                )
-            }
-
-            // OVAL (Stadium): Two-Finger = Straight-Side Spacing ONLY (widthFrac, position, curvature, rotation frozen!)
-            LayerMaskShape.OVAL -> {
-                base.copy(heightFrac = (base.heightFrac * scaleRatio).coerceIn(0.06f, 2.0f))
-            }
+    /**
+     * Circle Horizontal (`>`) and Vertical (`^`) Squish Handles:
+     *  - Locks the original circle size (`widthFrac` & `heightFrac` NEVER change!).
+     *  - Dragging inward compresses `circleSquashX` or `circleSquashY` toward [MIN_CIRCLE_SQUASH].
+     *  - Dragging outward restores back toward [MAX_CIRCLE_SQUASH] (`1.0f` = full perfect circle)
+     *    and HARD-STOPS at `1.0f` so it can NEVER stretch bigger than the original circle size!
+     */
+    fun applyCircleSquashHandle(
+        startMask: LayerMaskData,
+        maskLocalX: Float,
+        maskLocalY: Float,
+        layerWidth: Float,
+        layerHeight: Float,
+        isHorizontal: Boolean
+    ): LayerMaskData {
+        val minDim = min(layerWidth, layerHeight).coerceAtLeast(1f)
+        val baseRadius = (minDim * startMask.widthFrac.coerceIn(0.06f, 2.4f) * 0.5f).coerceAtLeast(12f)
+        return if (isHorizontal) {
+            val nextSquashX = (abs(maskLocalX) / baseRadius).coerceIn(MIN_CIRCLE_SQUASH, MAX_CIRCLE_SQUASH)
+            startMask.copy(circleSquashX = nextSquashX)
+        } else {
+            val nextSquashY = (abs(maskLocalY) / baseRadius).coerceIn(MIN_CIRCLE_SQUASH, MAX_CIRCLE_SQUASH)
+            startMask.copy(circleSquashY = nextSquashY)
         }
     }
 
     /**
-     * One-Finger = Position ONLY for ALL 5 mask shapes. Never alters size, spacing, rotation, or shape.
-     */
-    fun applySingleFingerPosition(
-        startMask: LayerMaskData,
-        dxLocal: Float,
-        dyLocal: Float,
-        layerWidth: Float,
-        layerHeight: Float
-    ): LayerMaskData = startMask.copy(
-        centerX = (startMask.centerX + dxLocal / layerWidth.coerceAtLeast(1f)).coerceIn(-0.45f, 1.45f),
-        centerY = (startMask.centerY + dyLocal / layerHeight.coerceAtLeast(1f)).coerceIn(-0.45f, 1.45f)
-    )
-
-    /**
      * Rectangular Mask Red Dimension Handles:
-     *  - Horizontal Handle = Width ONLY (Height, Position, Rotation frozen)
-     *  - Vertical Handle = Height ONLY (Width, Position, Rotation frozen)
+     *  - Horizontal Handle = Width ONLY (Height, Position, Rotation, Fade frozen)
+     *  - Vertical Handle = Height ONLY (Width, Position, Rotation, Fade frozen)
      */
     fun applyRectangleDimensionHandle(
         startMask: LayerMaskData,
@@ -167,76 +261,20 @@ object MaskGestureService {
     }
 
     /**
-     * Circular Mask Dedicated Shape Handles:
-     *  - Adjusts Horizontal or Vertical Shape (width-to-height proportion) ONLY while preserving
-     *    overall size/area (`area = widthFrac * heightFrac`) and keeping center & rotation frozen!
+     * Attached Bottom Fade Handle:
+     *  - Icon itself stays docked flush against the bottom green boundary of the mask.
+     *  - Swiping outward (+outwardDeltaPx) increases Fade/Feather (0 -> 1).
+     *  - Swiping inward (-outwardDeltaPx) decreases Fade/Feather (1 -> 0).
      */
-    fun applyCircleShapeHandle(
+    fun applyAttachedFadeSwipe(
         startMask: LayerMaskData,
-        maskLocalX: Float,
-        maskLocalY: Float,
-        layerWidth: Float,
-        layerHeight: Float,
-        isHorizontalShape: Boolean
+        outwardDeltaPx: Float,
+        fullRangePx: Float
     ): LayerMaskData {
-        val minDim = min(layerWidth, layerHeight).coerceAtLeast(1f)
-        val area = (startMask.widthFrac * startMask.heightFrac).coerceAtLeast(0.01f)
-        val minAxis = 0.14f
-        val maxAxis = 2.4f
-
-        return if (isHorizontalShape) {
-            val desiredW = (abs(maskLocalX) * 2f / minDim).coerceIn(minAxis, maxAxis)
-            val maxSafeW = (area / minAxis).coerceAtMost(maxAxis)
-            val minSafeW = (area / maxAxis).coerceAtLeast(minAxis)
-            val nextW = desiredW.coerceIn(minSafeW, maxSafeW)
-            val nextH = (area / nextW).coerceIn(minAxis, maxAxis)
-            startMask.copy(widthFrac = nextW, heightFrac = nextH)
-        } else {
-            val desiredH = (abs(maskLocalY) * 2f / minDim).coerceIn(minAxis, maxAxis)
-            val maxSafeH = (area / minAxis).coerceAtMost(maxAxis)
-            val minSafeH = (area / maxAxis).coerceAtLeast(minAxis)
-            val nextH = desiredH.coerceIn(minSafeH, maxSafeH)
-            val nextW = (area / nextH).coerceIn(minAxis, maxAxis)
-            startMask.copy(widthFrac = nextW, heightFrac = nextH)
-        }
+        val safeRange = fullRangePx.coerceAtLeast(24f)
+        val nextFeather = (startMask.feather + outwardDeltaPx / safeRange).coerceIn(0f, 1f)
+        return startMask.copy(feather = nextFeather)
     }
-
-    /**
-     * Oval (Stadium) Mask Dedicated End-Curvature Handles:
-     *  - First (Left) handle modifies `leftEndCurvature` ONLY.
-     *  - Second (Right) handle modifies `rightEndCurvature` ONLY.
-     *  - Dragging inward toward mask center increases roundness (0 -> 1);
-     *    dragging outward makes the end flatter/straighter (1 -> 0).
-     */
-    fun applyOvalEndCurvatureHandle(
-        startMask: LayerMaskData,
-        startLocalMaskX: Float,
-        currentLocalMaskX: Float,
-        layerWidth: Float,
-        layerHeight: Float,
-        isLeftEnd: Boolean
-    ): LayerMaskData {
-        val rx = layerWidth.coerceAtLeast(1f) * startMask.widthFrac * 0.5f
-        val ry = layerHeight.coerceAtLeast(1f) * startMask.heightFrac * 0.5f
-        val travelRange = min(rx, ry).coerceAtLeast(24f)
-        val dx = currentLocalMaskX - startLocalMaskX
-
-        // Left end: moving right (+dx, inward) rounds corner (+); moving left (-dx, outward) flattens (-)
-        // Right end: moving left (-dx, inward) rounds corner (+); moving right (+dx, outward) flattens (-)
-        val signedDelta = if (isLeftEnd) dx / travelRange else -dx / travelRange
-
-        return if (isLeftEnd) {
-            startMask.copy(leftEndCurvature = (startMask.leftEndCurvature + signedDelta).coerceIn(0f, 1f))
-        } else {
-            startMask.copy(rightEndCurvature = (startMask.rightEndCurvature + signedDelta).coerceIn(0f, 1f))
-        }
-    }
-
-    /**
-     * Effective overall radius indicator (`sqrt(widthFrac * heightFrac)`) for verifying
-     * area-preserving Circular Mask shape changes.
-     */
-    fun computeEffectiveSize(mask: LayerMaskData): Float = sqrt(mask.widthFrac * mask.heightFrac)
 
     fun toMaskLocal(
         pointX: Float,
@@ -254,16 +292,5 @@ object MaskGestureService {
             x = dx * cosR + dy * sinR,
             y = -dx * sinR + dy * cosR
         )
-    }
-
-    fun shortestAngleDeltaDeg(fromDeg: Float, toDeg: Float): Float {
-        return normalizeDegrees(toDeg - fromDeg)
-    }
-
-    fun normalizeDegrees(deg: Float): Float {
-        var d = deg % 360f
-        if (d > 180f) d -= 360f
-        if (d < -180f) d += 360f
-        return d
     }
 }

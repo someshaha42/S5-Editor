@@ -446,14 +446,13 @@ enum class LayerMaskShape(val label: String) {
     SPLIT("Split"),
     MIRROR("Mirror"),
     ROUND_SQUARE("Rectangle"),
-    CIRCLE("Circle"),
-    OVAL("Oval");
+    CIRCLE("Circle");
 
     val supportsBorder: Boolean
-        get() = this == ROUND_SQUARE || this == CIRCLE || this == OVAL
+        get() = this == ROUND_SQUARE || this == CIRCLE
 
     val supportsAutoFit: Boolean
-        get() = this == ROUND_SQUARE || this == CIRCLE || this == OVAL
+        get() = this == ROUND_SQUARE || this == CIRCLE
 }
 
 @Serializable
@@ -465,8 +464,8 @@ data class LayerMaskData(
     val heightFrac: Float = 0.56f,
     val rotationDeg: Float = 0f,
     val cornerRadiusFrac: Float = 0.14f,
-    val leftEndCurvature: Float = 1.0f,
-    val rightEndCurvature: Float = 1.0f,
+    val circleSquashX: Float = 1.0f,
+    val circleSquashY: Float = 1.0f,
     val feather: Float = 0f,
     val inverted: Boolean = false,
     val borderWidth: Float = 0f,

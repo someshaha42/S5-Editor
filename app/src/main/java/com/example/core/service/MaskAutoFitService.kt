@@ -292,21 +292,9 @@ object MaskAutoFitService {
                     centerY = bounds.centerY,
                     widthFrac = normDiam,
                     heightFrac = normDiam,
+                    circleSquashX = 1.0f,
+                    circleSquashY = 1.0f,
                     rotationDeg = 0f
-                )
-            }
-            LayerMaskShape.OVAL -> {
-                val baseH = bounds.heightFrac.coerceIn(0.20f, 0.72f)
-                val baseW = max(bounds.widthFrac, baseH * 1.35f).coerceIn(0.36f, 0.94f)
-                current.copy(
-                    shape = shape,
-                    centerX = bounds.centerX,
-                    centerY = bounds.centerY,
-                    widthFrac = baseW,
-                    heightFrac = baseH,
-                    rotationDeg = 0f,
-                    leftEndCurvature = 1.0f,
-                    rightEndCurvature = 1.0f
                 )
             }
             else -> current.copy(shape = shape)
