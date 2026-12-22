@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,14 +118,6 @@ fun CurveGraphPanelBody(
                 .heightIn(min = 136.dp, max = 212.dp)
                 .systemGestureExclusion()
                 .pointerInput(state.activeTab) {
-                    detectTapGestures { tapOffset ->
-                        val padX = 20.dp.toPx()
-                        val w = (size.width - padX * 2f).coerceAtLeast(1f)
-                        val nx = ((tapOffset.x - padX) / w).coerceIn(0f, 1f)
-                        latestUpdatePlayhead(nx)
-                    }
-                }
-                .pointerInput(state.activeTab) {
                     detectDragGestures(
                         onDragStart = { startOffset ->
                             val padX = 20.dp.toPx()
@@ -135,12 +126,15 @@ fun CurveGraphPanelBody(
                             val h = (size.height - padY * 2f).coerceAtLeast(1f)
                             val st = latestState
                             val customHitPx = 26.dp.toPx()
-                            val sliderHitPx = 16.dp.toPx()
-                            val handleGuardPx = 26.dp.toPx()
+                            val sliderThumbHitPx = 26.dp.toPx()
                             val lineHandleHitPx = 34.dp.toPx()
                             val tabPoints = st.activePoints
                             val sliderPx = padX + st.activePlayheadX.coerceIn(0f, 1f) * w
-                            val nearSlider = kotlin.math.abs(startOffset.x - sliderPx) <= sliderHitPx
+                            val sliderThumbCenter = Offset(sliderPx, padY + h)
+                            val dSlider = hypot(
+                                startOffset.x - sliderThumbCenter.x,
+                                startOffset.y - sliderThumbCenter.y
+                            )
 
                             // Priority 1: Hit-test any custom control point belonging strictly to THIS tab
                             val hitCustom = tabPoints
@@ -161,6 +155,8 @@ fun CurveGraphPanelBody(
 
                             activeCustomPointId = null
 
+                            // Slider ONLY responds to its bottom circular white thumb point on the bottom border.
+                            // Never responds to taps/drags on the vertical bar itself or inside the graph body.
                             when (st.activeTab) {
                                 KeyframeGraphTab.LINE -> {
                                     val cornerPx = 12.dp.toPx()
@@ -178,18 +174,13 @@ fun CurveGraphPanelBody(
                                     val d1 = hypot(startOffset.x - p1.x, startOffset.y - p1.y)
                                     val d2 = hypot(startOffset.x - p2.x, startOffset.y - p2.y)
                                     activeHandle = when {
+                                        dSlider <= sliderThumbHitPx && dSlider <= d1 && dSlider <= d2 -> 3
                                         d1 <= d2 && d1 <= lineHandleHitPx -> 1
                                         d2 < d1 && d2 <= lineHandleHitPx -> 2
-                                        else -> {
-                                            val nx = ((startOffset.x - padX) / w).coerceIn(0f, 1f)
-                                            latestUpdatePlayhead(nx)
-                                            3
-                                        }
+                                        else -> 0
                                     }
                                 }
                                 KeyframeGraphTab.BEZIER -> {
-                                    // RESTORED ORIGINAL: always grab closest Bezier handle anywhere in the graph,
-                                    // unless directly dragging the vertical white slider bar away from handles.
                                     val p1 = Offset(
                                         padX + st.draftCurve.controlPoint1.x * w,
                                         padY + (1f - st.draftCurve.controlPoint1.y) * h
@@ -200,22 +191,20 @@ fun CurveGraphPanelBody(
                                     )
                                     val d1 = hypot(startOffset.x - p1.x, startOffset.y - p1.y)
                                     val d2 = hypot(startOffset.x - p2.x, startOffset.y - p2.y)
-                                    activeHandle = if (nearSlider && d1 > handleGuardPx && d2 > handleGuardPx) {
+                                    activeHandle = if (dSlider <= sliderThumbHitPx && dSlider <= d1 && dSlider <= d2) {
                                         3
                                     } else {
                                         if (d1 <= d2) 1 else 2
                                     }
                                 }
                                 KeyframeGraphTab.BOUNCE -> {
-                                    // RESTORED ORIGINAL: dragging anywhere immediately controls bounce,
-                                    // unless directly dragging the vertical white slider bar away from the handle.
                                     val safeBounce = KeyframeGraphService.sanitizeBounce(st.draftBounce)
                                     val hPos = Offset(
                                         padX + safeBounce.handleX * w,
                                         padY + (1f - safeBounce.handleY) * h
                                     )
                                     val d = hypot(startOffset.x - hPos.x, startOffset.y - hPos.y)
-                                    if (nearSlider && d > handleGuardPx) {
+                                    if (dSlider <= sliderThumbHitPx && dSlider <= d) {
                                         activeHandle = 3
                                     } else {
                                         activeHandle = 1
@@ -226,8 +215,6 @@ fun CurveGraphPanelBody(
                                     }
                                 }
                                 KeyframeGraphTab.STEP -> {
-                                    // RESTORED ORIGINAL: always grab closest Step handle anywhere in the graph,
-                                    // unless directly dragging the vertical white slider bar away from handles.
                                     val safeStep = KeyframeGraphService.sanitizeStep(st.draftStep)
                                     val stepX = (1f / safeStep.stepCount.toFloat()).coerceIn(0.05f, 1f)
                                     val h1Pos = Offset(padX + stepX * w, padY + h)
@@ -238,7 +225,7 @@ fun CurveGraphPanelBody(
                                     )
                                     val d1 = hypot(startOffset.x - h1Pos.x, startOffset.y - h1Pos.y)
                                     val d2 = hypot(startOffset.x - h2Pos.x, startOffset.y - h2Pos.y)
-                                    activeHandle = if (nearSlider && d1 > handleGuardPx && d2 > handleGuardPx) {
+                                    activeHandle = if (dSlider <= sliderThumbHitPx && dSlider <= d1 && dSlider <= d2) {
                                         3
                                     } else {
                                         if (d1 <= d2) 1 else 2
@@ -391,14 +378,14 @@ fun CurveGraphPanelBody(
                     style = Stroke(width = 2.6.dp.toPx())
                 )
 
-                // Bold vertical white slider bar (independent per tab!)
+                // Bold vertical white slider bar (non-interactive; controlled strictly via its bottom circular white point)
                 val tabPlayheadX = state.activePlayheadX.coerceIn(0f, 1f)
                 val tabPoints = state.activePoints
                 val sliderPx = padX + tabPlayheadX * w
                 drawLine(
                     color = Color.White,
                     start = Offset(sliderPx, padY + 3.dp.toPx()),
-                    end = Offset(sliderPx, padY + h - 3.dp.toPx()),
+                    end = Offset(sliderPx, padY + h),
                     strokeWidth = 3.8.dp.toPx(),
                     cap = StrokeCap.Butt
                 )
@@ -594,6 +581,28 @@ fun CurveGraphPanelBody(
                         style = Stroke(width = if (isSelected) 2.2.dp.toPx() else 1.6.dp.toPx())
                     )
                 }
+
+                // Bottom white circular thumb point along the flat bottom border — the ONLY drag handle for the white slider
+                val sliderThumbCenter = Offset(sliderPx, padY + h)
+                val isSliderActive = activeHandle == 3
+                val thumbRadius = if (isSliderActive) 10.dp.toPx() else 8.6.dp.toPx()
+                if (isSliderActive) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.26f),
+                        radius = 18.dp.toPx(),
+                        center = sliderThumbCenter
+                    )
+                }
+                drawCircle(
+                    color = Color(0xBB0D1017),
+                    radius = thumbRadius + 1.8.dp.toPx(),
+                    center = sliderThumbCenter
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbRadius,
+                    center = sliderThumbCenter
+                )
             }
 
             // Bold white "Value Graph" label positioned inside top-left of the grid box
