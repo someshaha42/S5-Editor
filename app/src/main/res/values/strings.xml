@@ -15,6 +15,7 @@
     <string name="tool_media">Media</string>
     <string name="tool_transform">Transform</string>
     <string name="tool_text">Text</string>
+    <string name="tool_mask">Mask</string>
     <string name="tool_drawing">Drawing</string>
     <string name="tool_shadow">Shadow</string>
     <string name="tool_filter">Filter</string>

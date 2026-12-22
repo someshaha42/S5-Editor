@@ -57,6 +57,8 @@ import com.example.core.model.FilterSettings
 import com.example.core.model.KeyframeGraphTab
 import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
+import com.example.core.model.LayerMaskData
+import com.example.core.model.LayerMaskShape
 import com.example.core.model.LineCurveData
 import com.example.core.model.OptionPanelType
 import com.example.core.model.ShadowToolTab
@@ -71,6 +73,7 @@ import com.example.features.editor.S5UiState
 import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.DrawingPanelBody
 import com.example.features.panels.tools.FilterPanelBody
+import com.example.features.panels.tools.MaskPanelBody
 import com.example.features.panels.tools.MediaPanelBody
 import com.example.features.panels.tools.ShadowPanelBody
 import com.example.features.panels.tools.SpeedPanelBody
@@ -127,6 +130,11 @@ fun OptionPanelSection(
     onDrawingRedo: () -> Unit = {},
     onDrawingClear: () -> Unit = {},
     onDrawingCutToNewLayer: () -> Unit = {},
+    onSelectMaskShape: (LayerMaskShape) -> Unit = {},
+    onToggleMaskInvert: () -> Unit = {},
+    onUpdateMaskBorderWidth: (Float) -> Unit = {},
+    onUpdateMaskBorderColor: (Long) -> Unit = {},
+    onTriggerMaskAutoFit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -136,7 +144,8 @@ fun OptionPanelSection(
             .fillMaxWidth()
             .background(palette.backgroundBrush)
     ) {
-        // Strict Header Row: [ X ]  Tool Name  [ (Reset for Drawing)  ✓ ]
+        // Strict Header Row (Mask panel owns its own video-matched border slider + header row)
+        if (panel != OptionPanelType.MASK) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -276,6 +285,7 @@ fun OptionPanelSection(
                 }
             }
         }
+        }
 
         // Body dispatched to each tool's dedicated file — all Option Panels stay compact,
         // centered, and gesture-safe inside generous outer margins so edge swipes never exit the app.
@@ -283,7 +293,8 @@ fun OptionPanelSection(
             panel == OptionPanelType.TRANSFORM ||
             panel == OptionPanelType.SHADOW ||
             panel == OptionPanelType.DRAWING ||
-            panel == OptionPanelType.SPEED
+            panel == OptionPanelType.SPEED ||
+            panel == OptionPanelType.MASK
 
         if (isDedicatedCompactCard) {
             Box(
@@ -341,6 +352,18 @@ fun OptionPanelSection(
                         onUpdate = onUpdateSpeed,
                         onSelectMode = onSelectSpeedMode,
                         onUpdateSpeedCurve = onUpdateSpeedCurve
+                    )
+                    OptionPanelType.MASK -> MaskPanelBody(
+                        mask = state.draftMask,
+                        isAutoFitting = state.isMaskAutoFitting,
+                        autoFitMessage = state.maskAutoFitMessage,
+                        onSelectShape = onSelectMaskShape,
+                        onToggleInvert = onToggleMaskInvert,
+                        onUpdateBorderWidth = onUpdateMaskBorderWidth,
+                        onUpdateBorderColor = onUpdateMaskBorderColor,
+                        onTriggerAutoFit = onTriggerMaskAutoFit,
+                        onCancel = onCancel,
+                        onApply = onApply
                     )
                     else -> Unit
                 }

@@ -25,6 +25,8 @@ import com.example.core.model.EditorMode
 import com.example.core.model.EditorProject
 import com.example.core.model.EditorSettings
 import com.example.core.model.EraserMaskData
+import com.example.core.model.LayerMaskData
+import com.example.core.model.LayerMaskShape
 import com.example.core.model.ExportHistoryEntry
 import com.example.core.model.ExportResolution
 import com.example.core.model.FilterSettings
@@ -67,6 +69,7 @@ import com.example.core.service.KeyframeHistoryService
 import com.example.core.service.KeyframeInterpolationService
 import com.example.core.service.KeyframeSelectionService
 import com.example.core.service.KeyframeTimelineService
+import com.example.core.service.MaskAutoFitService
 import com.example.core.service.OneFingerPositionService
 import com.example.core.service.PlaybackClockService
 import com.example.core.service.SelectionService
@@ -144,6 +147,10 @@ data class S5UiState(
     val graphEditor: GraphEditorState = GraphEditorState(),
     val speedGraphEditor: SpeedGraphEditorState = SpeedGraphEditorState(),
     val draftEraserMask: EraserMaskData = EraserMaskData(),
+    // Mask Option Panel state
+    val draftMask: LayerMaskData = LayerMaskData(),
+    val isMaskAutoFitting: Boolean = false,
+    val maskAutoFitMessage: String? = null,
     // Transform Option Panel state
     val draftTransform: TransformState = TransformState(),
     val transformTab: TransformToolTab = TransformToolTab.MOVE,
@@ -1344,6 +1351,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftAppliedSpeedMode = layer?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
                 draftSpeedCurve = layer?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
                 draftSpeedBaseDurationUs = layer?.durationUs ?: 2_060_000L,
+                draftMask = (layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData(),
+                isMaskAutoFitting = false,
+                maskAutoFitMessage = null,
                 draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = targetBgLayer?.id,
@@ -1716,6 +1726,104 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(draftSpeedCurve = ClipSpeedCurveService.normalize(curve)) }
     }
 
+    // ---- Mask Option Panel ----
+
+    fun updateDraftMask(mask: LayerMaskData) {
+        _uiState.update { it.copy(draftMask = mask) }
+    }
+
+    fun selectMaskShape(shape: LayerMaskShape) {
+        val state = _uiState.value
+        val current = state.draftMask
+        if (shape == LayerMaskShape.NONE) {
+            _uiState.update {
+                it.copy(
+                    draftMask = current.copy(shape = LayerMaskShape.NONE),
+                    isMaskAutoFitting = false,
+                    maskAutoFitMessage = null
+                )
+            }
+            return
+        }
+
+        val shouldAutoFit = shape.supportsAutoFit && shape !in current.autoFittedShapes
+        val nextBase = when {
+            shape == LayerMaskShape.SPLIT && current.shape != LayerMaskShape.SPLIT ->
+                current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, rotationDeg = 0f, feather = current.feather)
+            shape == LayerMaskShape.MIRROR && current.shape != LayerMaskShape.MIRROR ->
+                current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, heightFrac = 0.42f, rotationDeg = 0f)
+            else -> current.copy(shape = shape)
+        }
+        _uiState.update {
+            it.copy(
+                draftMask = nextBase,
+                maskAutoFitMessage = null
+            )
+        }
+
+        if (shouldAutoFit) {
+            runMaskAutoFit(shape)
+        }
+    }
+
+    fun triggerMaskAutoFit() {
+        val shape = _uiState.value.draftMask.shape
+        if (shape.supportsAutoFit) {
+            runMaskAutoFit(shape)
+        }
+    }
+
+    private fun runMaskAutoFit(targetShape: LayerMaskShape) {
+        val state = _uiState.value
+        val targetLayer = state.selectedLayer
+            ?: state.activeProject?.layers?.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
+            ?: return
+        val projectRatio = state.activeProject?.aspectRatio?.ratio ?: 1f
+        val timeUs = state.playback.currentTimeUs
+
+        _uiState.update { it.copy(isMaskAutoFitting = true, maskAutoFitMessage = null) }
+        viewModelScope.launch {
+            val bounds = MaskAutoFitService.detectBoundsForLayer(
+                context = getApplication(),
+                layer = targetLayer,
+                currentTimeUs = timeUs
+            )
+            _uiState.update { latest ->
+                if (latest.activeOptionPanel != OptionPanelType.MASK || latest.draftMask.shape != targetShape) {
+                    latest.copy(isMaskAutoFitting = false)
+                } else {
+                    val fitted = MaskAutoFitService.applyBoundsToMask(
+                        current = latest.draftMask,
+                        shape = targetShape,
+                        bounds = bounds,
+                        aspectRatio = projectRatio
+                    )
+                    latest.copy(
+                        draftMask = fitted,
+                        isMaskAutoFitting = false,
+                        maskAutoFitMessage = if (bounds.confidence > 0.1f) {
+                            "Auto-fitted to object"
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleDraftMaskInvert() {
+        _uiState.update { it.copy(draftMask = it.draftMask.copy(inverted = !it.draftMask.inverted)) }
+    }
+
+    fun updateDraftMaskBorderWidth(width: Float) {
+        _uiState.update { it.copy(draftMask = it.draftMask.copy(borderWidth = width.coerceIn(0f, 100f))) }
+    }
+
+    fun updateDraftMaskBorderColor(colorArgb: Long) {
+        _uiState.update { it.copy(draftMask = it.draftMask.copy(borderColorArgb = colorArgb)) }
+    }
+
     fun setCanvasBackgroundTarget(target: CanvasBackgroundTarget) {
         _uiState.update { state ->
             val project = state.activeProject
@@ -1861,6 +1969,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     } else if (trimmed.isNotEmpty()) {
                         addTextLayer(state.draftText)
+                    }
+                }
+                OptionPanelType.MASK -> {
+                    val target = layer ?: state.activeProject?.layers?.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
+                    if (target != null) {
+                        updateActiveProject(pushUndo = true) { p ->
+                            p.copy(layers = p.layers.map {
+                                if (it.id == target.id) it.copy(mask = state.draftMask) else it
+                            })
+                        }
+                        showToast(if (state.draftMask.shape == LayerMaskShape.NONE) "Mask removed" else "Mask applied")
+                    } else {
+                        showToast("Select a layer to apply mask")
                     }
                 }
                 OptionPanelType.VOLUME -> if (layer != null) {

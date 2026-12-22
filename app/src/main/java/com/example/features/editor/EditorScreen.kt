@@ -30,8 +30,8 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Vignette
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -127,6 +127,7 @@ fun EditorScreen(
     val canvasGesturesEnabled = !state.isEyedropperActive &&
         !isPickerEyedropperActive &&
         state.activeOptionPanel != OptionPanelType.DRAWING &&
+        state.activeOptionPanel != OptionPanelType.MASK &&
         !state.isFullscreenPreview &&
         state.activeOverlay == OverlayScreen.NONE &&
         !state.showExportSheet
@@ -397,6 +398,8 @@ fun EditorScreen(
                     activeExportFormat = state.activeExportFormat,
                     isPlaying = state.playback.isPlaying,
                     draftText = if (state.activeOptionPanel == OptionPanelType.TEXT) state.draftText else null,
+                    draftMask = if (state.activeOptionPanel == OptionPanelType.MASK) state.draftMask else null,
+                    onUpdateDraftMask = { viewModel.updateDraftMask(it) },
                     draftShadowEffects = if (state.activeOptionPanel == OptionPanelType.SHADOW) state.draftShadow else null,
                     drawingState = if (state.activeOptionPanel == OptionPanelType.DRAWING) state.drawingEditor else null,
                     onDrawingCommitStroke = { viewModel.commitDrawingStroke(it) },
@@ -552,6 +555,11 @@ fun EditorScreen(
                                 onDrawingRedo = { viewModel.redoDrawingStroke() },
                                 onDrawingClear = { viewModel.clearDrawingCanvas() },
                                 onDrawingCutToNewLayer = { viewModel.cutDrawingMaskToNewLayer() },
+                                onSelectMaskShape = { viewModel.selectMaskShape(it) },
+                                onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
+                                onUpdateMaskBorderWidth = { viewModel.updateDraftMaskBorderWidth(it) },
+                                onUpdateMaskBorderColor = { viewModel.updateDraftMaskBorderColor(it) },
+                                onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -639,8 +647,8 @@ fun EditorScreen(
                     BottomToolItem(Icons.Rounded.OpenWith, stringResource(R.string.tool_transform), "tool_transform") {
                         viewModel.openOptionPanel(OptionPanelType.TRANSFORM)
                     }
-                    BottomToolItem(Icons.Rounded.TextFields, stringResource(R.string.tool_text), "tool_text") {
-                        viewModel.openOptionPanel(OptionPanelType.TEXT)
+                    BottomToolItem(Icons.Rounded.Vignette, stringResource(R.string.tool_mask), "tool_mask") {
+                        viewModel.openOptionPanel(OptionPanelType.MASK)
                     }
                     BottomToolItem(Icons.Rounded.Brush, stringResource(R.string.tool_drawing), "tool_drawing") {
                         viewModel.openOptionPanel(OptionPanelType.DRAWING)

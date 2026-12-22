@@ -441,6 +441,38 @@ data class EraserMaskData(
 )
 
 @Serializable
+enum class LayerMaskShape(val label: String) {
+    NONE("None"),
+    SPLIT("Split"),
+    MIRROR("Mirror"),
+    ROUND_SQUARE("Rectangle"),
+    CIRCLE("Circle"),
+    OVAL("Oval");
+
+    val supportsBorder: Boolean
+        get() = this == ROUND_SQUARE || this == CIRCLE || this == OVAL
+
+    val supportsAutoFit: Boolean
+        get() = this == ROUND_SQUARE || this == CIRCLE || this == OVAL
+}
+
+@Serializable
+data class LayerMaskData(
+    val shape: LayerMaskShape = LayerMaskShape.NONE,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val widthFrac: Float = 0.56f,
+    val heightFrac: Float = 0.56f,
+    val rotationDeg: Float = 0f,
+    val cornerRadiusFrac: Float = 0.14f,
+    val feather: Float = 0f,
+    val inverted: Boolean = false,
+    val borderWidth: Float = 0f,
+    val borderColorArgb: Long = 0xFFFFFFFFL,
+    val autoFittedShapes: Set<LayerMaskShape> = emptySet()
+)
+
+@Serializable
 enum class ShadowToolTab(val label: String) {
     STROKE("Stroke"),
     BORDER("Border"),
@@ -653,6 +685,7 @@ data class EditorLayer(
     val textStyle: TextStyleSettings? = null,
     val audio: AudioSettings = AudioSettings(),
     val eraserMask: EraserMaskData = EraserMaskData(),
+    val mask: LayerMaskData = LayerMaskData(),
     val background: CanvasBackgroundSettings? = null,
     val shadowEffects: LayerShadowBundle = LayerShadowBundle(),
     val drawingData: DrawingLayerData? = null,
@@ -900,6 +933,7 @@ enum class OptionPanelType(val title: String) {
     MEDIA("Media"),
     TRANSFORM("Transform"),
     TEXT("Text"),
+    MASK("Mask"),
     DRAWING("Drawing"),
     SHADOW("Shadow"),
     FILTER("Filter"),

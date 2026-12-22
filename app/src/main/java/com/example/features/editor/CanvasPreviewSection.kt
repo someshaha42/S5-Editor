@@ -90,6 +90,8 @@ import com.example.core.model.EditorLayer
 import com.example.core.model.EditorProject
 import com.example.core.model.EffectPlacement
 import com.example.core.model.FilterSettings
+import com.example.core.model.LayerMaskData
+import com.example.core.model.LayerMaskShape
 import com.example.core.model.LayerShadowBundle
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
@@ -149,6 +151,8 @@ fun CanvasPreviewSection(
     activeExportFormat: String? = null,
     isPlaying: Boolean = false,
     draftText: TextStyleSettings? = null,
+    draftMask: LayerMaskData? = null,
+    onUpdateDraftMask: (LayerMaskData) -> Unit = {},
     draftShadowEffects: LayerShadowBundle? = null,
     drawingState: DrawingEditorState? = null,
     onDrawingCommitStroke: (DrawingStroke) -> Unit = {},
@@ -384,6 +388,17 @@ fun CanvasPreviewSection(
                                 layer.shadowEffects
                             }
 
+                            val effectiveMask = if (
+                                (isSelected || selectedLayerId == null) &&
+                                activeOptionPanel == OptionPanelType.MASK &&
+                                draftMask != null &&
+                                (isSelected || visibleLayers.firstOrNull()?.id == layer.id)
+                            ) {
+                                draftMask
+                            } else {
+                                layer.mask
+                            }
+
                             val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
                                 drawingState?.activeDrawingLayerId == layer.id
 
@@ -393,6 +408,7 @@ fun CanvasPreviewSection(
                                     liveTransformsState = liveTransformsState,
                                     filter = effectiveFilter,
                                     shadowEffects = effectiveShadow,
+                                    mask = effectiveMask,
                                     currentTimeUs = currentTimeUs,
                                     isPlaying = isPlaying,
                                     isCropMode = false,
@@ -487,10 +503,11 @@ fun CanvasPreviewSection(
                 // This ensures gestures starting inside this frame keep tracking smoothly outside canvas bounds.
             }
 
-            // 3. BASIC MINIMAL SELECTION BOUNDARY (hidden during Drawing or eyedropper picking)
+            // 3. BASIC MINIMAL SELECTION BOUNDARY (hidden during Drawing, Mask, or eyedropper picking)
             val canvasSize = SelectionService.Size2D(canvasWidthPx, canvasHeightPx)
             val selectedLayer = visibleLayers.firstOrNull { it.id == selectedLayerId }
-            if (selectedLayer != null && activeOptionPanel != OptionPanelType.DRAWING && !isEyedropperActive && canvasSize.isValid) {
+            val maskTargetLayer = selectedLayer ?: visibleLayers.firstOrNull()
+            if (selectedLayer != null && activeOptionPanel != OptionPanelType.DRAWING && activeOptionPanel != OptionPanelType.MASK && !isEyedropperActive && canvasSize.isValid) {
                 val selectedBaseSize = resolveBaseSize(selectedLayer, canvasSize)
                 Box(modifier = canvasModifier) {
                     SelectionOverlay(
@@ -499,6 +516,19 @@ fun CanvasPreviewSection(
                         baseSize = selectedBaseSize,
                         liveTransformsState = liveTransformsState,
                         fallbackTransform = selectedLayer.baseTransform
+                    )
+                }
+            }
+
+            // 3a. LIVE INTERACTIVE MASK OVERLAY
+            if (activeOptionPanel == OptionPanelType.MASK && maskTargetLayer != null && draftMask != null && draftMask.shape != LayerMaskShape.NONE) {
+                val activeTransform = liveTransformsState.value[maskTargetLayer.id] ?: maskTargetLayer.baseTransform
+                Box(modifier = canvasModifier) {
+                    MaskCanvasOverlay(
+                        mask = draftMask,
+                        layerTransform = activeTransform,
+                        onUpdateMask = onUpdateDraftMask,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -671,6 +701,7 @@ private fun LayerObjectNode(
     liveTransformsState: State<Map<String, TransformState>>,
     filter: FilterSettings,
     shadowEffects: LayerShadowBundle,
+    mask: LayerMaskData = LayerMaskData(),
     currentTimeUs: Long,
     isPlaying: Boolean,
     isCropMode: Boolean,
@@ -738,8 +769,21 @@ private fun LayerObjectNode(
                     }
                 }
 
-                // 2. Main layer content
-                drawContent()
+                // 2. Main layer content (masked if a LayerMask is active)
+                if (mask.shape != LayerMaskShape.NONE) {
+                    drawIntoCanvas { canvas ->
+                        LayerMaskRenderer.drawMaskedContent(
+                            canvas = canvas.nativeCanvas,
+                            width = size.width,
+                            height = size.height,
+                            mask = mask,
+                            density = density,
+                            drawLayerContent = { drawContent() }
+                        )
+                    }
+                } else {
+                    drawContent()
+                }
 
                 // 3. Inside Shadow drawn clipped inside layer bounds
                 if (sh.enabled && sh.alpha > 0.005f && sh.placement == EffectPlacement.INSIDE) {
