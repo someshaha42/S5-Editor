@@ -552,16 +552,62 @@ object KeyframeGraphService {
         GraphEditorState.defaultPresetHandleForTab(tab)
 
     /**
-     * Progress Y range `(minY, maxY)` displayed inside the Value Graph box for each curve tab.
-     * Overshoot / anticipation styles reserve vertical headroom/footroom strictly inside the
-     * rounded white border so red curves never clip out of the canvas.
+     * Whether a preset style naturally overshoots outside `[0, 1]` beyond the white graph border
+     * (matching the reference video where overshoot curves extend outside the rounded border).
+     */
+    fun isOvershootPresetStyle(tab: KeyframeGraphTab): Boolean = when (tab) {
+        KeyframeGraphTab.BACK_OUT,
+        KeyframeGraphTab.BACK_IN_OUT,
+        KeyframeGraphTab.ELASTIC_OUT,
+        KeyframeGraphTab.ELASTIC_IN -> true
+        else -> false
+    }
+
+    /**
+     * Icon preview Y range so miniature rounded-square tab buttons always stay neatly framed.
      */
     fun visualYRange(tab: KeyframeGraphTab): Pair<Double, Double> = when (tab) {
         KeyframeGraphTab.BACK_OUT,
-        KeyframeGraphTab.ELASTIC_OUT -> 0.0 to 1.42
-        KeyframeGraphTab.BACK_IN_OUT -> -0.38 to 1.38
-        KeyframeGraphTab.ELASTIC_IN -> -0.42 to 1.02
+        KeyframeGraphTab.ELASTIC_OUT -> 0.0 to 1.48
+        KeyframeGraphTab.BACK_IN_OUT -> -0.45 to 1.45
+        KeyframeGraphTab.ELASTIC_IN -> -0.48 to 1.0
         else -> 0.0 to 1.0
+    }
+
+    // ---- Robert Penner Back helpers (exact peak tracking matching video 00:36-01:05) ----
+
+    private fun backOutPeakY(s: Double): Double =
+        1.0 + (4.0 * s * s * s) / (27.0 * (s + 1.0) * (s + 1.0))
+
+    private fun backOutPeakX(s: Double): Double =
+        (1.0 - (2.0 * s) / (3.0 * (s + 1.0))).coerceIn(0.38, 0.86)
+
+    private fun solveBackOutOvershoot(targetPeakY: Double): Double {
+        val target = targetPeakY.coerceIn(1.004, 1.62)
+        var lo = 0.40
+        var hi = 5.80
+        repeat(28) {
+            val mid = (lo + hi) * 0.5
+            if (backOutPeakY(mid) < target) lo = mid else hi = mid
+        }
+        return (lo + hi) * 0.5
+    }
+
+    private fun backInOutPeakY(k: Double): Double =
+        0.5 + 0.5 * backOutPeakY(k)
+
+    private fun backInOutPeakX(k: Double): Double =
+        (0.5 + 0.5 * backOutPeakX(k)).coerceIn(0.69, 0.90)
+
+    private fun solveBackInOutOvershoot(targetPeakY: Double): Double {
+        val target = targetPeakY.coerceIn(1.005, 1.56)
+        var lo = 0.48
+        var hi = 8.40
+        repeat(28) {
+            val mid = (lo + hi) * 0.5
+            if (backInOutPeakY(mid) < target) lo = mid else hi = mid
+        }
+        return (lo + hi) * 0.5
     }
 
     fun sanitizePresetStyleCurve(data: PresetStyleCurveData): PresetStyleCurveData {
@@ -570,15 +616,53 @@ object KeyframeGraphService {
         val rawX = if (data.handleX.isFinite()) data.handleX else def.x
         val rawY = if (data.handleY.isFinite()) data.handleY else def.y
 
-        val hx = rawX.coerceIn(0.08f, 0.92f)
-        val hy = when (style) {
-            KeyframeGraphTab.BACK_OUT -> rawY.coerceIn(0.06f, 1.34f)
-            KeyframeGraphTab.BACK_IN_OUT -> rawY.coerceIn(0.06f, 1.32f)
-            KeyframeGraphTab.ELASTIC_OUT -> rawY.coerceIn(0.04f, 1.34f)
-            KeyframeGraphTab.ELASTIC_IN -> rawY.coerceIn(-0.34f, 0.94f)
-            else -> rawY.coerceIn(0.06f, 0.94f)
+        return when (style) {
+            // Video 00:00-00:08: Red dot stays at x = 0.50, moves vertically from 0.0 (sharp) to 0.50 (linear)
+            KeyframeGraphTab.EASE_IN -> {
+                PresetStyleCurveData(style, 0.50f, rawY.coerceIn(0.004f, 0.50f))
+            }
+            // Video 00:09-00:17: Red dot stays at x = 0.50, moves vertically from 0.50 (linear) to 1.0 (sharp)
+            KeyframeGraphTab.EASE_OUT -> {
+                PresetStyleCurveData(style, 0.50f, rawY.coerceIn(0.50f, 0.996f))
+            }
+            // Video 00:18-00:26: Red dot stays at x = 0.25, moves vertically from 0.0 (sharp S) to 0.25 (linear)
+            KeyframeGraphTab.EASE_IN_OUT -> {
+                PresetStyleCurveData(style, 0.25f, rawY.coerceIn(0.003f, 0.25f))
+            }
+            // Video 00:27-00:31: Red dot stays at x = 0.25, moves vertically from 0.25 (linear) to 0.50 (flat mid)
+            KeyframeGraphTab.EASE_OUT_IN -> {
+                PresetStyleCurveData(style, 0.25f, rawY.coerceIn(0.25f, 0.497f))
+            }
+            // Video 00:36-01:00: Red dot rides the exact peak of EaseOutBack (extends outside top border)
+            KeyframeGraphTab.BACK_OUT -> {
+                val s = solveBackOutOvershoot(rawY.toDouble())
+                PresetStyleCurveData(style, backOutPeakX(s).toFloat(), backOutPeakY(s).toFloat())
+            }
+            // Video 01:01-01:05: Red dot rides the exact upper peak of EaseInOutBack (extends outside top & bottom borders)
+            KeyframeGraphTab.BACK_IN_OUT -> {
+                val k = solveBackInOutOvershoot(rawY.toDouble())
+                PresetStyleCurveData(style, backInOutPeakX(k).toFloat(), backInOutPeakY(k).toFloat())
+            }
+            // Video 01:06-01:18: Full 2D control — X = wave period/frequency, Y = overshoot height above 1.0
+            KeyframeGraphTab.ELASTIC_OUT -> {
+                val hx = rawX.coerceIn(0.08f, 0.52f)
+                val hy = rawY.coerceIn(1.03f, 1.62f)
+                PresetStyleCurveData(style, hx, hy)
+            }
+            // Video 01:19-01:29: Exact mirror of ELASTIC_OUT — X = wave period/frequency, Y = dip below 0.0
+            KeyframeGraphTab.ELASTIC_IN -> {
+                val hx = rawX.coerceIn(0.48f, 0.92f)
+                val hy = rawY.coerceIn(-0.62f, -0.03f)
+                PresetStyleCurveData(style, hx, hy)
+            }
+            // Video 02:03-02:20: Exact mirror of BOUNCE_OUT — full 2D control inside [0, 1]
+            KeyframeGraphTab.BOUNCE_IN -> {
+                val hx = rawX.coerceIn(0.08f, 0.94f)
+                val hy = rawY.coerceIn(0.02f, 0.96f)
+                PresetStyleCurveData(style, hx, hy)
+            }
+            else -> PresetStyleCurveData(KeyframeGraphTab.EASE_IN, def.x, def.y)
         }
-        return PresetStyleCurveData(style, hx, hy)
     }
 
     fun evaluatePresetStyleDouble(normalizedTime: Double, rawData: PresetStyleCurveData): Double {
@@ -586,129 +670,92 @@ object KeyframeGraphService {
         if (normalizedTime >= 1.0) return 1.0
         val t = normalizedTime.coerceIn(0.0, 1.0)
         val data = sanitizePresetStyleCurve(rawData)
-        val def = defaultPresetHandle(data.style)
-        val x0 = def.x.toDouble().coerceIn(0.08, 0.92)
-        val y0 = def.y.toDouble()
-        val hx = data.handleX.toDouble().coerceIn(0.08, 0.92)
+        val hx = data.handleX.toDouble()
         val hy = data.handleY.toDouble()
-
-        // Global horizontal X-axis distribution transform:
-        // Drag Right (hx > x0) stretches entire curve rightwards; Drag Left (hx < x0) compresses leftwards.
-        val gammaX = if (abs(hx - x0) < 1e-6) 1.0 else (ln(x0) / ln(hx)).coerceIn(0.04, 24.0)
-        val u = if (gammaX == 1.0) t else t.pow(gammaX).coerceIn(0.0, 1.0)
 
         val result = when (data.style) {
             KeyframeGraphTab.EASE_IN -> {
-                val p0 = ln(y0) / ln(x0)
-                val baseVal = u.pow(p0).coerceIn(0.0, 1.0)
-                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
-                baseVal.pow(gammaY)
+                if (hy >= 0.499) {
+                    t
+                } else {
+                    val p = (ln(hy.coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    t.pow(p)
+                }
             }
             KeyframeGraphTab.EASE_OUT -> {
-                val p0 = ln(1.0 - y0) / ln(1.0 - x0)
-                val baseVal = (1.0 - (1.0 - u).pow(p0)).coerceIn(0.0, 1.0)
-                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
-                baseVal.pow(gammaY)
+                if (hy <= 0.501) {
+                    t
+                } else {
+                    val p = (ln((1.0 - hy).coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    1.0 - (1.0 - t).pow(p)
+                }
             }
             KeyframeGraphTab.EASE_IN_OUT -> {
-                val p0 = ln(2.0 * y0) / ln(2.0 * x0)
-                val baseVal = if (u <= 0.5) {
-                    0.5 * (2.0 * u).pow(p0)
+                if (hy >= 0.249) {
+                    t
                 } else {
-                    1.0 - 0.5 * (2.0 * (1.0 - u)).pow(p0)
-                }.coerceIn(0.0, 1.0)
-                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
-                baseVal.pow(gammaY)
+                    val p = (ln((2.0 * hy).coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    if (t <= 0.5) {
+                        0.5 * (2.0 * t).pow(p)
+                    } else {
+                        1.0 - 0.5 * (2.0 * (1.0 - t)).pow(p)
+                    }
+                }
             }
             KeyframeGraphTab.EASE_OUT_IN -> {
-                val p0 = ln(1.0 - 2.0 * y0) / ln(1.0 - 2.0 * x0)
-                val baseVal = if (u <= 0.5) {
-                    0.5 * (1.0 - (1.0 - 2.0 * u).pow(p0))
+                if (hy <= 0.251) {
+                    t
                 } else {
-                    0.5 + 0.5 * (2.0 * u - 1.0).pow(p0)
-                }.coerceIn(0.0, 1.0)
-                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.02, 48.0)
-                baseVal.pow(gammaY)
+                    val p = (ln((1.0 - 2.0 * hy).coerceAtLeast(1e-4)) / ln(0.5)).coerceIn(1.0, 16.0)
+                    if (t <= 0.5) {
+                        0.5 * (1.0 - (1.0 - 2.0 * t).pow(p))
+                    } else {
+                        0.5 + 0.5 * (2.0 * t - 1.0).pow(p)
+                    }
+                }
             }
             KeyframeGraphTab.BACK_OUT -> {
-                val baseAtU = evalBackOutBase(u, x0, y0)
-                val anchorU = u * u * u
-                val anchorAtX0 = x0 * x0 * x0
-                if (hy >= anchorAtX0) {
-                    val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.6)
-                    (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.05, 1.42)
-                } else {
-                    val gammaY = (ln(hy.coerceAtLeast(1e-4)) / ln(anchorAtX0)).coerceIn(0.1, 24.0)
-                    anchorU.pow(gammaY)
-                }
+                val s = solveBackOutOvershoot(hy)
+                val u = t - 1.0
+                1.0 + (s + 1.0) * u * u * u + s * u * u
             }
             KeyframeGraphTab.BACK_IN_OUT -> {
-                val baseAtU = evalBackInOutBase(u, x0, y0)
-                val anchorU = u * u * (3.0 - 2.0 * u)
-                val anchorAtX0 = x0 * x0 * (3.0 - 2.0 * x0)
-                if (hy >= anchorAtX0) {
-                    val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 2.0)
-                    (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.42, 1.42)
+                val k = solveBackInOutOvershoot(hy)
+                if (t < 0.5) {
+                    val u = 2.0 * t
+                    0.5 * (u * u * ((k + 1.0) * u - k))
                 } else {
-                    val gammaY = (ln(hy.coerceAtLeast(1e-4)) / ln(anchorAtX0)).coerceIn(0.1, 24.0)
-                    anchorU.pow(gammaY)
+                    val u = 2.0 * t - 2.0
+                    0.5 * (u * u * ((k + 1.0) * u + k) + 2.0)
                 }
             }
-            KeyframeGraphTab.ELASTIC_OUT -> {
-                val baseAtU = evalElasticOutDouble(u, x0, y0)
-                val anchorU = u * u * u
-                val anchorAtX0 = x0 * x0 * x0
-                val scaleY = ((hy - anchorAtX0) / (y0 - anchorAtX0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.5)
-                (anchorU + scaleY * (baseAtU - anchorU)).coerceIn(-0.10, 1.42)
-            }
+            KeyframeGraphTab.ELASTIC_OUT -> evalElasticOutDouble(t, hx, hy)
             KeyframeGraphTab.ELASTIC_IN -> {
-                val baseAtU = (1.0 - evalElasticOutDouble(1.0 - u, 1.0 - x0, 1.0 - y0))
-                val invU = 1.0 - u
-                val anchorU = 1.0 - invU * invU * invU
-                val invX0 = 1.0 - x0
-                val anchorAtX0 = 1.0 - invX0 * invX0 * invX0
-                val scaleY = ((anchorAtX0 - hy) / (anchorAtX0 - y0).coerceAtLeast(1e-6)).coerceIn(0.0, 1.5)
-                (anchorU - scaleY * (anchorU - baseAtU)).coerceIn(-0.42, 1.10)
+                val mirrorHx = (1.0 - hx).coerceIn(0.08, 0.52)
+                val mirrorHy = (1.0 - hy).coerceIn(1.03, 1.62)
+                1.0 - evalElasticOutDouble(1.0 - t, mirrorHx, mirrorHy)
             }
             KeyframeGraphTab.BOUNCE_IN -> {
                 val mirror = BounceCurveData(
-                    handleX = (1.0 - x0).toFloat().coerceIn(MIN_BOUNCE_X, MAX_BOUNCE_X),
-                    handleY = (1.0 - y0).toFloat().coerceIn(0f, 1f)
+                    handleX = (1.0 - hx).toFloat().coerceIn(MIN_BOUNCE_X, MAX_BOUNCE_X),
+                    handleY = (1.0 - hy).toFloat().coerceIn(0f, 1f)
                 )
-                val baseVal = (1.0 - evaluateBounceDouble(1.0 - u, mirror)).coerceIn(0.0, 1.0)
-                val gammaY = if (abs(hy - y0) < 1e-6) 1.0 else (ln(hy) / ln(y0)).coerceIn(0.04, 24.0)
-                baseVal.pow(gammaY)
+                (1.0 - evaluateBounceDouble(1.0 - t, mirror)).coerceIn(0.0, 1.0)
             }
             else -> t
         }
         return if (result.isFinite()) result else t
     }
 
-    private fun evalBackOutBase(u: Double, x0: Double, y0: Double): Double {
-        val base = 1.0 - (1.0 - u).pow(2.2)
-        val baseAtP = 1.0 - (1.0 - x0).pow(2.2)
-        val bump = (u / x0).pow(x0 * 3.2) * ((1.0 - u) / (1.0 - x0)).pow((1.0 - x0) * 3.2)
-        return (base + (y0 - baseAtP) * bump).coerceIn(-0.05, 1.42)
-    }
-
-    private fun evalBackInOutBase(u: Double, x0: Double, y0: Double): Double {
-        fun asymShape(v: Double): Double =
-            -sin(2.0 * PI * v) * (4.0 * v * (1.0 - v)).coerceIn(0.0, 1.0).pow(0.75)
-        val base = u * u * (3.0 - 2.0 * u)
-        val baseAtP = x0 * x0 * (3.0 - 2.0 * x0)
-        val shapeAtP = asymShape(x0).coerceAtLeast(1e-4)
-        val gain = (y0 - baseAtP) / shapeAtP
-        return (base + gain * asymShape(u)).coerceIn(-0.42, 1.42)
-    }
-
     private fun evalElasticOutDouble(t: Double, hx: Double, hy: Double): Double {
         if (t <= 0.0) return 0.0
         if (t >= 1.0) return 1.0
-        val amp = (hy - 1.0).coerceIn(0.02, 0.35)
-        val ratio = (amp / (1.0 - hx).coerceAtLeast(0.05)).coerceIn(0.02, 0.99)
-        val decay = (-ln(ratio) / hx).coerceIn(0.2, 25.0)
-        val value = 1.0 - (1.0 - t) * exp(-decay * t) * cos(PI * t / hx)
-        return if (value.isFinite()) value.coerceIn(-0.10, 1.42) else t
+        val amp = (hy - 1.0).coerceIn(0.02, 0.70)
+        val envAtPeak = (1.0 - hx * hx).coerceAtLeast(0.05)
+        val ratio = (amp / envAtPeak).coerceIn(0.01, 0.999)
+        val decay = (-ln(ratio) / hx).coerceIn(0.01, 32.0)
+        val value = 1.0 - (1.0 - t * t) * exp(-decay * t) * cos(PI * t / hx)
+        return if (value.isFinite()) value else t
     }
 
     fun evaluatePresetStyle(normalizedTime: Float, rawData: PresetStyleCurveData): Float =

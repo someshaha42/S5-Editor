@@ -37,7 +37,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -63,6 +62,23 @@ import com.example.core.service.KeyframeGraphService
 import com.example.ui.theme.InterFont
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private const val OVERSHOOT_OUTSIDE_VISUAL_SCALE = 0.52
+
+private fun presetBoxPadYDp(tab: KeyframeGraphTab): Float =
+    if (KeyframeGraphService.isOvershootPresetStyle(tab)) 30f else 18f
+
+private fun progressToBoxFracY(progressY: Double): Double = when {
+    progressY > 1.0 -> 1.0 + (progressY - 1.0) * OVERSHOOT_OUTSIDE_VISUAL_SCALE
+    progressY < 0.0 -> progressY * OVERSHOOT_OUTSIDE_VISUAL_SCALE
+    else -> progressY
+}
+
+private fun boxFracYToProgress(fracY: Double): Double = when {
+    fracY > 1.0 -> 1.0 + (fracY - 1.0) / OVERSHOOT_OUTSIDE_VISUAL_SCALE
+    fracY < 0.0 -> fracY / OVERSHOOT_OUTSIDE_VISUAL_SCALE
+    else -> fracY
+}
 
 private val ValueGraphOuterBg = Color(0xFF141820)
 private val ValueGraphCardBg = Color(0xFF1A1E26)
@@ -127,11 +143,11 @@ fun CurveGraphPanelBody(
                 .pointerInput(state.activeTab) {
                     detectDragGestures(
                         onDragStart = { startOffset ->
+                            val st = latestState
                             val padX = 20.dp.toPx()
-                            val padY = 18.dp.toPx()
+                            val padY = presetBoxPadYDp(st.activeTab).dp.toPx()
                             val w = (size.width - padX * 2f).coerceAtLeast(1f)
                             val h = (size.height - padY * 2f).coerceAtLeast(1f)
-                            val st = latestState
                             val customHitPx = 26.dp.toPx()
                             val sliderThumbHitPx = 26.dp.toPx()
                             val handleHitPx = 30.dp.toPx()
@@ -247,11 +263,7 @@ fun CurveGraphPanelBody(
                                     val safePreset = KeyframeGraphService.sanitizePresetStyleCurve(
                                         PresetStyleCurveData(st.activeTab, rawHandle.x, rawHandle.y)
                                     )
-                                    val (minY, maxY) = KeyframeGraphService.visualYRange(st.activeTab)
-                                    val spanY = (maxY - minY).coerceAtLeast(1e-6)
-                                    val fracY = ((safePreset.handleY.toDouble() - minY) / spanY)
-                                        .toFloat()
-                                        .coerceIn(0f, 1f)
+                                    val fracY = progressToBoxFracY(safePreset.handleY.toDouble()).toFloat()
                                     val hPos = Offset(padX + safePreset.handleX * w, padY + (1f - fracY) * h)
                                     val d = hypot(startOffset.x - hPos.x, startOffset.y - hPos.y)
                                     if (d <= handleHitPx) {
@@ -276,15 +288,15 @@ fun CurveGraphPanelBody(
                         change.consume()
                         if (activeHandle == 0) return@detectDragGestures
 
+                        val st = latestState
                         val padX = 20.dp.toPx()
-                        val padY = 18.dp.toPx()
+                        val padY = presetBoxPadYDp(st.activeTab).dp.toPx()
                         val w = (size.width - padX * 2f).coerceAtLeast(1f)
                         val h = (size.height - padY * 2f).coerceAtLeast(1f)
                         val rawNx = (change.position.x - padX) / w
                         val rawNy = 1f - (change.position.y - padY) / h
                         val nx = rawNx.coerceIn(0f, 1f)
                         val ny = rawNy.coerceIn(0f, 1f)
-                        val st = latestState
 
                         // Dragging the bottom white circular thumb point for the vertical white slider
                         if (activeHandle == 3) {
@@ -356,10 +368,9 @@ fun CurveGraphPanelBody(
                                 if (activeHandle == 1) {
                                     val deltaNx = (change.position.x - presetDragStartTouch.x) / w
                                     val deltaNy = -(change.position.y - presetDragStartTouch.y) / h
-                                    val targetNx = (presetDragStartHandle.x + deltaNx).coerceIn(0f, 1f)
-                                    val targetFracY = (presetDragStartHandle.y + deltaNy).coerceIn(0f, 1f)
-                                    val (minY, maxY) = KeyframeGraphService.visualYRange(st.activeTab)
-                                    val progressY = (minY + targetFracY.toDouble() * (maxY - minY)).toFloat()
+                                    val targetNx = presetDragStartHandle.x + deltaNx
+                                    val targetFracY = presetDragStartHandle.y + deltaNy
+                                    val progressY = boxFracYToProgress(targetFracY.toDouble()).toFloat()
                                     latestUpdatePresetStyle(st.activeTab, BezierControlPoint(targetNx, progressY))
                                 }
                             }
@@ -373,7 +384,7 @@ fun CurveGraphPanelBody(
                     .testTag("keyframe_graph_canvas")
             ) {
                 val padX = 20.dp.toPx()
-                val padY = 18.dp.toPx()
+                val padY = presetBoxPadYDp(state.activeTab).dp.toPx()
                 val w = (size.width - padX * 2f).coerceAtLeast(1f)
                 val h = (size.height - padY * 2f).coerceAtLeast(1f)
                 val cornerPx = 12.dp.toPx()
@@ -412,33 +423,6 @@ fun CurveGraphPanelBody(
                     for (j in 1 until rows) {
                         val y = padY + (h * j / rows.toFloat())
                         drawLine(ValueGraphGridLine, Offset(padX, y), Offset(padX + w, y), gridStroke)
-                    }
-                    if (!state.activeTab.supportsSliderAndKeypoints) {
-                        val (minY, maxY) = KeyframeGraphService.visualYRange(state.activeTab)
-                        val spanY = (maxY - minY).coerceAtLeast(1e-6)
-                        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                        if (minY < -0.02) {
-                            val yZeroFrac = ((0.0 - minY) / spanY).toFloat().coerceIn(0f, 1f)
-                            val yZeroPx = padY + (1f - yZeroFrac) * h
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.24f),
-                                start = Offset(padX, yZeroPx),
-                                end = Offset(padX + w, yZeroPx),
-                                strokeWidth = 1.dp.toPx(),
-                                pathEffect = dash
-                            )
-                        }
-                        if (maxY > 1.02) {
-                            val yOneFrac = ((1.0 - minY) / spanY).toFloat().coerceIn(0f, 1f)
-                            val yOnePx = padY + (1f - yOneFrac) * h
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.24f),
-                                start = Offset(padX, yOnePx),
-                                end = Offset(padX + w, yOnePx),
-                                strokeWidth = 1.dp.toPx(),
-                                pathEffect = dash
-                            )
-                        }
                     }
                 }
 
@@ -644,14 +628,13 @@ fun CurveGraphPanelBody(
                         val safePreset = KeyframeGraphService.sanitizePresetStyleCurve(
                             PresetStyleCurveData(state.activeTab, rawHandle.x, rawHandle.y)
                         )
-                        val (minY, maxY) = KeyframeGraphService.visualYRange(state.activeTab)
-                        val spanY = (maxY - minY).coerceAtLeast(1e-6)
                         fun mapY(progressY: Double): Float {
-                            val frac = ((progressY - minY) / spanY).toFloat().coerceIn(-0.08f, 1.08f)
+                            val frac = progressToBoxFracY(progressY).toFloat()
                             return padY + (1f - frac) * h
                         }
 
-                        val steps = 180
+                        // Dense sampling keeps rapid elastic & bounce oscillations silky smooth
+                        val steps = 260
                         for (i in 0..steps) {
                             val t = i.toDouble() / steps.toDouble()
                             val yVal = KeyframeGraphService.evaluatePresetStyleDouble(t, safePreset)
@@ -660,6 +643,7 @@ fun CurveGraphPanelBody(
                             if (i == 0) curvePath.moveTo(cx, cy) else curvePath.lineTo(cx, cy)
                         }
 
+                        // Drawn UNCLIPPED over the rounded white border so overshoot curves pop out naturally like the video
                         drawPath(
                             curvePath,
                             color = ValueGraphRed,
@@ -747,6 +731,7 @@ fun CurveGraphPanelBody(
             }
 
             // Bold white "Value Graph" label positioned inside top-left of the grid box
+            val labelTopPad = (presetBoxPadYDp(state.activeTab) + 10f).dp
             Text(
                 text = "Value\nGraph",
                 color = ValueGraphWhite,
@@ -756,7 +741,7 @@ fun CurveGraphPanelBody(
                 lineHeight = 20.sp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 34.dp, top = 28.dp)
+                    .padding(start = 34.dp, top = labelTopPad)
             )
 
             if (state.segment == null) {

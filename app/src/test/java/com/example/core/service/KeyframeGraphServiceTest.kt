@@ -367,57 +367,69 @@ class KeyframeGraphServiceTest {
         val prog = KeyframeInterpolationService.evaluateSegmentProgressDouble(hElastic.x.toDouble(), kfElastic)
         assertTrue("InterpolationService retains elastic overshoot > 1.1, got $prog", prog > 1.1)
 
-        // Verify global 2D Graph Shape Transformation across ALL 9 presets:
-        // 1) Drag Right stretches horizontally, Drag Left compresses horizontally
-        // 2) Drag Up stretches vertically, Drag Down compresses vertically
-        // 3) Diagonal Drag transforms both axes simultaneously while Control Point tracks curve accurately
-        videoTabs.forEach { tab ->
-            val def = KeyframeGraphService.defaultPresetHandle(tab)
-            val baseCurve = PresetStyleCurveData(tab, def.x, def.y)
-            val baseMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, baseCurve)
+        // Verify exact video-matched control bounds & behaviors for all 9 preset styles:
+        // 1) EASE_IN / EASE_OUT stay at x=0.50; EASE_IN <= 0.50 (diagonal), EASE_OUT >= 0.50 (diagonal)
+        val easeInClamped = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.EASE_IN, 0.20f, 0.85f)
+        )
+        assertEquals(0.50f, easeInClamped.handleX, 1e-6f)
+        assertEquals(0.50f, easeInClamped.handleY, 1e-6f)
+        assertEquals(0.5, KeyframeGraphService.evaluatePresetStyleDouble(0.5, easeInClamped), 1e-4)
 
-            // Drag Right (stretch horizontally): value at 0.5 shifts from earlier region (smaller u < 0.5)
-            val stretchedRight = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, (def.x + 0.25f).coerceAtMost(0.92f), def.y)
-            )
-            // Drag Left (compress horizontally)
-            val compressedLeft = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, (def.x - 0.20f).coerceAtLeast(0.08f), def.y)
-            )
-            val rightMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, stretchedRight)
-            val leftMid = KeyframeGraphService.evaluatePresetStyleDouble(0.5, compressedLeft)
-            assertTrue(
-                "${tab.name} horizontal drag must change global intermediate distribution: left=$leftMid base=$baseMid right=$rightMid",
-                abs(rightMid - baseMid) > 1e-3 && abs(leftMid - baseMid) > 1e-3
-            )
+        val easeOutClamped = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.EASE_OUT, 0.80f, 0.15f)
+        )
+        assertEquals(0.50f, easeOutClamped.handleX, 1e-6f)
+        assertEquals(0.50f, easeOutClamped.handleY, 1e-6f)
+        assertEquals(0.5, KeyframeGraphService.evaluatePresetStyleDouble(0.5, easeOutClamped), 1e-4)
 
-            // Drag Up / Down (vertical stretch / compress across entire curve)
-            val stretchedUp = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, def.x, def.y + 0.14f)
-            )
-            val compressedDown = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, def.x, def.y - 0.14f)
-            )
-            val upAtX0 = KeyframeGraphService.evaluatePresetStyleDouble(def.x.toDouble(), stretchedUp)
-            val downAtX0 = KeyframeGraphService.evaluatePresetStyleDouble(def.x.toDouble(), compressedDown)
-            assertEquals("${tab.name} drag up tracks handleY", stretchedUp.handleY.toDouble(), upAtX0, 0.01)
-            assertEquals("${tab.name} drag down tracks handleY", compressedDown.handleY.toDouble(), downAtX0, 0.01)
-            assertTrue("${tab.name} up > down", upAtX0 > downAtX0)
+        // 2) EASE_IN_OUT / EASE_OUT_IN stay at x=0.25 with diagonal limit y=0.25
+        val eioClamped = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.EASE_IN_OUT, 0.70f, 0.90f)
+        )
+        assertEquals(0.25f, eioClamped.handleX, 1e-6f)
+        assertEquals(0.25f, eioClamped.handleY, 1e-6f)
 
-            // Diagonal drag transforms both axes simultaneously & keeps dot glued to curve
-            val diag1 = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.28f, 0.72f)
-            )
-            val diag2 = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.72f, 0.28f)
-            )
-            assertEquals("${tab.name} diag1 dot on curve", diag1.handleY.toDouble(),
-                KeyframeGraphService.evaluatePresetStyleDouble(diag1.handleX.toDouble(), diag1), 0.02)
-            assertEquals("${tab.name} diag2 dot on curve", diag2.handleY.toDouble(),
-                KeyframeGraphService.evaluatePresetStyleDouble(diag2.handleX.toDouble(), diag2), 0.02)
-            val (minY, maxY) = KeyframeGraphService.visualYRange(tab)
-            assertTrue("${tab.name} diag1 in visual range", diag1.handleY.toDouble() in minY..maxY)
-            assertTrue("${tab.name} diag2 in visual range", diag2.handleY.toDouble() in minY..maxY)
+        val eoiClamped = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.EASE_OUT_IN, 0.70f, 0.05f)
+        )
+        assertEquals(0.25f, eoiClamped.handleX, 1e-6f)
+        assertEquals(0.25f, eoiClamped.handleY, 1e-6f)
+
+        // 3) BACK_OUT and BACK_IN_OUT snap red dot strictly to the true overshoot peak outside [0, 1]
+        listOf(KeyframeGraphTab.BACK_OUT, KeyframeGraphTab.BACK_IN_OUT).forEach { tab ->
+            val low = KeyframeGraphService.sanitizePresetStyleCurve(PresetStyleCurveData(tab, 0.5f, 1.02f))
+            val high = KeyframeGraphService.sanitizePresetStyleCurve(PresetStyleCurveData(tab, 0.5f, 1.48f))
+            assertTrue("${tab.name} high peak > low peak", high.handleY > low.handleY)
+            assertTrue("${tab.name} peak shifts left when higher", high.handleX < low.handleX)
+            assertEquals("${tab.name} dot hits exact curve peak", high.handleY.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(high.handleX.toDouble(), high), 0.01)
         }
+
+        // 4) ELASTIC_OUT, ELASTIC_IN, BOUNCE_IN support full 2D (X = frequency/period, Y = height/restitution)
+        val elOutFast = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.ELASTIC_OUT, 0.12f, 1.50f)
+        )
+        val elOutSlow = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.ELASTIC_OUT, 0.48f, 1.50f)
+        )
+        assertEquals(0.12f, elOutFast.handleX, 1e-6f)
+        assertEquals(0.48f, elOutSlow.handleX, 1e-6f)
+        assertEquals(1.50, KeyframeGraphService.evaluatePresetStyleDouble(0.12, elOutFast), 0.01)
+        assertEquals(1.50, KeyframeGraphService.evaluatePresetStyleDouble(0.48, elOutSlow), 0.01)
+
+        val elIn = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.ELASTIC_IN, 0.85f, -0.45f)
+        )
+        assertEquals(0.85f, elIn.handleX, 1e-6f)
+        assertEquals(-0.45f, elIn.handleY, 1e-6f)
+        assertEquals(-0.45, KeyframeGraphService.evaluatePresetStyleDouble(0.85, elIn), 0.015)
+
+        val bounceIn = KeyframeGraphService.sanitizePresetStyleCurve(
+            PresetStyleCurveData(KeyframeGraphTab.BOUNCE_IN, 0.80f, 0.60f)
+        )
+        assertEquals(0.80f, bounceIn.handleX, 1e-6f)
+        assertEquals(0.60f, bounceIn.handleY, 1e-6f)
+        assertEquals(0.60, KeyframeGraphService.evaluatePresetStyleDouble(0.80, bounceIn), 0.02)
     }
 }

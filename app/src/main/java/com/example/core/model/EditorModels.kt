@@ -866,15 +866,15 @@ data class GraphEditorState(
 
     companion object {
         fun defaultPresetHandleForTab(tab: KeyframeGraphTab): BezierControlPoint = when (tab) {
-            KeyframeGraphTab.EASE_IN -> BezierControlPoint(0.46f, 0.18f)
-            KeyframeGraphTab.EASE_OUT -> BezierControlPoint(0.54f, 0.82f)
-            KeyframeGraphTab.EASE_IN_OUT -> BezierControlPoint(0.34f, 0.08f)
-            KeyframeGraphTab.EASE_OUT_IN -> BezierControlPoint(0.25f, 0.44f)
-            KeyframeGraphTab.BACK_OUT -> BezierControlPoint(0.56f, 1.24f)
-            KeyframeGraphTab.BACK_IN_OUT -> BezierControlPoint(0.72f, 1.18f)
-            KeyframeGraphTab.ELASTIC_OUT -> BezierControlPoint(0.24f, 1.24f)
-            KeyframeGraphTab.ELASTIC_IN -> BezierControlPoint(0.76f, -0.24f)
-            KeyframeGraphTab.BOUNCE_IN -> BezierControlPoint(0.74f, 0.65f)
+            KeyframeGraphTab.EASE_IN -> BezierControlPoint(0.50f, 0.16f)
+            KeyframeGraphTab.EASE_OUT -> BezierControlPoint(0.50f, 0.84f)
+            KeyframeGraphTab.EASE_IN_OUT -> BezierControlPoint(0.25f, 0.07f)
+            KeyframeGraphTab.EASE_OUT_IN -> BezierControlPoint(0.25f, 0.43f)
+            KeyframeGraphTab.BACK_OUT -> BezierControlPoint(0.49f, 1.27f)
+            KeyframeGraphTab.BACK_IN_OUT -> BezierControlPoint(0.73f, 1.28f)
+            KeyframeGraphTab.ELASTIC_OUT -> BezierControlPoint(0.24f, 1.38f)
+            KeyframeGraphTab.ELASTIC_IN -> BezierControlPoint(0.76f, -0.38f)
+            KeyframeGraphTab.BOUNCE_IN -> BezierControlPoint(0.74f, 0.44f)
             else -> BezierControlPoint(0.5f, 0.5f)
         }
 
