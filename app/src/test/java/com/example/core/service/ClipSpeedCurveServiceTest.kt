@@ -71,4 +71,20 @@ class ClipSpeedCurveServiceTest {
         val deletedMid = ClipSpeedCurveService.deletePoint(withMid, midId)
         assertEquals(2, deletedMid.points.size)
     }
+
+    @Test
+    fun formatDuration_handlesSecondsMinutesAndHours() {
+        assertEquals("2.06s", ClipSpeedCurveService.formatDuration(2.06))
+        assertEquals("4m 55s", ClipSpeedCurveService.formatDuration(295.0))
+        assertEquals("1h 2m 5s", ClipSpeedCurveService.formatDuration(3725.0))
+        assertEquals("0.00s", ClipSpeedCurveService.formatDuration(-5.0))
+    }
+
+    @Test
+    fun clipSpeedMode_includesPinchAlongsideSpeedAndGraph() {
+        val modes = com.example.core.model.ClipSpeedMode.entries.map { it.name }
+        assertTrue(modes.contains("SPEED"))
+        assertTrue(modes.contains("GRAPH"))
+        assertTrue(modes.contains("PINCH"))
+    }
 }

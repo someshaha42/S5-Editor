@@ -102,6 +102,7 @@ fun OptionPanelSection(
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
     onSelectSpeedMode: (ClipSpeedMode) -> Unit = {},
     onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit = {},
+    onTogglePlayback: () -> Unit = {},
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
     onSelectBackgroundTarget: (CanvasBackgroundTarget) -> Unit,
     onToggleEyedropper: () -> Unit,
@@ -335,6 +336,8 @@ fun OptionPanelSection(
                         speedMode = state.draftSpeedMode,
                         speedCurve = state.draftSpeedCurve,
                         originalDurationSec = state.draftSpeedBaseDurationUs.coerceAtLeast(50_000L).toDouble() / 1_000_000.0,
+                        isPlaying = state.playback.isPlaying,
+                        onTogglePlayback = onTogglePlayback,
                         onUpdate = onUpdateSpeed,
                         onSelectMode = onSelectSpeedMode,
                         onUpdateSpeedCurve = onUpdateSpeedCurve

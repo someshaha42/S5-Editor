@@ -133,6 +133,7 @@ data class S5UiState(
     val draftKeepPitch: Boolean = true,
     val draftPitch: Float = 0f,
     val draftSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
+    val draftAppliedSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
     val draftSpeedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
     val draftSpeedBaseDurationUs: Long = 2_060_000L,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
@@ -1339,7 +1340,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSpeed = layer?.speedMultiplier ?: 1f,
                 draftKeepPitch = layer?.audio?.keepPitch ?: true,
                 draftPitch = layer?.audio?.pitchSemitones ?: 0f,
-                draftSpeedMode = layer?.speedMode ?: ClipSpeedMode.SPEED,
+                draftSpeedMode = layer?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftAppliedSpeedMode = layer?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
                 draftSpeedCurve = layer?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
                 draftSpeedBaseDurationUs = layer?.durationUs ?: 2_060_000L,
                 draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
@@ -1694,7 +1696,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun updateDraftSpeed(speed: Float, keepPitch: Boolean, pitch: Float) {
         _uiState.update {
             it.copy(
-                draftSpeed = speed.coerceIn(0.5f, 5f),
+                draftSpeed = speed.coerceIn(0.1f, 10f),
                 draftKeepPitch = keepPitch,
                 draftPitch = pitch.coerceIn(-12f, 12f)
             )
@@ -1702,7 +1704,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDraftSpeedMode(mode: ClipSpeedMode) {
-        _uiState.update { it.copy(draftSpeedMode = mode) }
+        _uiState.update { state ->
+            state.copy(
+                draftSpeedMode = mode,
+                draftAppliedSpeedMode = if (mode == ClipSpeedMode.PINCH) state.draftAppliedSpeedMode else mode
+            )
+        }
     }
 
     fun updateDraftSpeedCurve(curve: ClipSpeedCurveData) {
@@ -1866,7 +1873,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 OptionPanelType.SPEED -> {
                     val target = layer ?: state.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
                     if (target != null) {
-                        val effectiveMultiplier = if (state.draftSpeedMode == ClipSpeedMode.GRAPH) {
+                        val appliedMode = state.draftAppliedSpeedMode.takeIf { it != ClipSpeedMode.PINCH }
+                            ?: ClipSpeedMode.SPEED
+                        val effectiveMultiplier = if (appliedMode == ClipSpeedMode.GRAPH) {
                             ClipSpeedCurveService.computeAverageSpeedMultiplier(state.draftSpeedCurve)
                         } else {
                             state.draftSpeed
@@ -1875,7 +1884,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             p.copy(layers = p.layers.map {
                                 if (it.id == target.id) it.copy(
                                     speedMultiplier = effectiveMultiplier,
-                                    speedMode = state.draftSpeedMode,
+                                    speedMode = appliedMode,
                                     speedCurve = ClipSpeedCurveService.normalize(state.draftSpeedCurve),
                                     audio = it.audio.copy(
                                         keepPitch = state.draftKeepPitch,

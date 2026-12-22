@@ -308,4 +308,29 @@ object ClipSpeedCurveService {
         val factor = computeEffectiveDurationSec(1.0, curve)
         return (1.0 / factor.coerceAtLeast(0.1)).toFloat().coerceIn(MIN_SPEED.toFloat(), MAX_SPEED.toFloat())
     }
+
+    /**
+     * Formats duration compactly to match the speed panel readout:
+     *  - >= 1h: "1h 2m 5s"
+     *  - >= 1m: "4m 55s"
+     *  - <  1m: "2.06s"
+     */
+    fun formatDuration(durationSec: Double): String {
+        val safe = if (durationSec.isFinite() && durationSec > 0.0) durationSec else 0.0
+        val totalSeconds = kotlin.math.round(safe).toLong()
+        return when {
+            totalSeconds >= 3600L -> {
+                val h = totalSeconds / 3600L
+                val m = (totalSeconds % 3600L) / 60L
+                val s = totalSeconds % 60L
+                "${h}h ${m}m ${s}s"
+            }
+            safe >= 60.0 -> {
+                val m = totalSeconds / 60L
+                val s = totalSeconds % 60L
+                "${m}m ${s}s"
+            }
+            else -> String.format(java.util.Locale.US, "%.2fs", safe)
+        }
+    }
 }

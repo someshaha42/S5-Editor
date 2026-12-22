@@ -664,12 +664,13 @@ data class EditorLayer(
 @Serializable
 enum class ClipSpeedMode {
     SPEED,
-    GRAPH
+    GRAPH,
+    PINCH
 }
 
 @Serializable
 enum class ClipSpeedPreset(val label: String) {
-    NONE("Preset"),
+    NONE("Normal"),
     MONTAGE("Montage"),
     HERO_TIME("Hero Time"),
     BULLET_TIME("Bullet Time"),

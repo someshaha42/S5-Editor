@@ -527,6 +527,7 @@ fun EditorScreen(
                                 onUpdateSpeed = { s, kp, p -> viewModel.updateDraftSpeed(s, kp, p) },
                                 onSelectSpeedMode = { viewModel.updateDraftSpeedMode(it) },
                                 onUpdateSpeedCurve = { viewModel.updateDraftSpeedCurve(it) },
+                                onTogglePlayback = { viewModel.togglePlayPause() },
                                 onUpdateCanvasBackground = { viewModel.updateDraftCanvasBackground(it) },
                                 onSelectBackgroundTarget = { viewModel.setCanvasBackgroundTarget(it) },
                                 onToggleEyedropper = { viewModel.toggleEyedropper() },
