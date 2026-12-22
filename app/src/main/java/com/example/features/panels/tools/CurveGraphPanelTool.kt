@@ -346,10 +346,9 @@ fun CurveGraphPanelBody(
                             }
                             else -> {
                                 if (activeHandle == 1) {
-                                    val fixedX = KeyframeGraphService.defaultPresetHandle(st.activeTab).x
                                     val (minY, maxY) = KeyframeGraphService.visualYRange(st.activeTab)
                                     val progressY = (minY + ny.toDouble() * (maxY - minY)).toFloat()
-                                    latestUpdatePresetStyle(st.activeTab, BezierControlPoint(fixedX, progressY))
+                                    latestUpdatePresetStyle(st.activeTab, BezierControlPoint(nx, progressY))
                                 }
                             }
                         }
@@ -428,13 +427,6 @@ fun CurveGraphPanelBody(
                                 pathEffect = dash
                             )
                         }
-                        val railX = padX + KeyframeGraphService.defaultPresetHandle(state.activeTab).x * w
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.28f),
-                            start = Offset(railX, padY),
-                            end = Offset(railX, padY + h),
-                            strokeWidth = 1.4.dp.toPx()
-                        )
                     }
                 }
 

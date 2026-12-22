@@ -367,19 +367,21 @@ class KeyframeGraphServiceTest {
         val prog = KeyframeInterpolationService.evaluateSegmentProgressDouble(hElastic.x.toDouble(), kfElastic)
         assertTrue("InterpolationService retains elastic overshoot > 1.1, got $prog", prog > 1.1)
 
-        // Horizontal drag attempts must never shift handleX off its fixed vertical rail
+        // Moving handle across 2D X and Y always deforms curve through handle (never freezes curve while dot moves)
         videoTabs.forEach { tab ->
-            val fixedX = KeyframeGraphService.defaultPresetHandle(tab).x
-            val draggedLeft = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.05f, 0.5f)
+            val h1 = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.25f, 0.70f)
             )
-            val draggedRight = KeyframeGraphService.sanitizePresetStyleCurve(
-                PresetStyleCurveData(tab, 0.95f, 0.5f)
+            val h2 = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(tab, 0.75f, 0.25f)
             )
-            assertEquals("${tab.name} fixedX left", fixedX, draggedLeft.handleX, 1e-6f)
-            assertEquals("${tab.name} fixedX right", fixedX, draggedRight.handleX, 1e-6f)
+            assertEquals("${tab.name} h1 curve passes through dot", h1.handleY.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(h1.handleX.toDouble(), h1), 0.02)
+            assertEquals("${tab.name} h2 curve passes through dot", h2.handleY.toDouble(),
+                KeyframeGraphService.evaluatePresetStyleDouble(h2.handleX.toDouble(), h2), 0.02)
             val (minY, maxY) = KeyframeGraphService.visualYRange(tab)
-            assertTrue("${tab.name} handleY in visual range", draggedLeft.handleY.toDouble() in minY..maxY)
+            assertTrue("${tab.name} h1 in visual range", h1.handleY.toDouble() in minY..maxY)
+            assertTrue("${tab.name} h2 in visual range", h2.handleY.toDouble() in minY..maxY)
         }
     }
 }
