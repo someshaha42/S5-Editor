@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -139,6 +140,7 @@ fun EffectPanelBody(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
+    val gridState = rememberLazyGridState()
     val hasAnyActive = draftUnifiedEffect.type != null ||
         draftDepthEffect.type != null ||
         draftEmbossEffect.style != null ||
@@ -200,6 +202,7 @@ fun EffectPanelBody(
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = gridState,
                 contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
