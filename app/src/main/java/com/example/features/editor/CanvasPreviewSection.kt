@@ -113,8 +113,6 @@ import com.example.features.panels.CanvasBackgroundSurface
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import com.example.core.emboss.EmbossEngine
-import com.example.core.emboss.EmbossRenderQuality
 import com.example.core.model.EraserMaskData
 import com.example.core.model.MaskStroke
 import com.example.features.panels.findCanvasReferenceLayer
@@ -853,42 +851,68 @@ private fun LayerObjectNode(
     onTextMeasured: (IntSize) -> Unit
 ) {
     val context = LocalContext.current
+    val savedUnified = layer.unifiedEffect?.takeIf { it.isActive && !bypassSavedEmboss }
     val savedEmboss = layer.embossEffect?.takeIf { it.isActive && !bypassSavedEmboss }
-    var cachedSavedEmbossBitmap by remember(layer.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val savedDepth = layer.depthEffect?.takeIf { it.isActive && !bypassSavedEmboss }
 
-    LaunchedEffect(layer.id, savedEmboss, layer.mediaUri, layer.useDemoArt, layer.textStyle, layer.drawingData) {
-        if (embossPreviewBitmap != null) return@LaunchedEffect
-        val effect = savedEmboss
-        val style = effect?.style
-        if (effect == null || style == null) {
-            cachedSavedEmbossBitmap = null
-            return@LaunchedEffect
-        }
-        val key = EmbossLayerSourceLoader.buildRenderKey(layer, effect)
-        EmbossLayerSourceLoader.getCachedRender(key)?.let { cached ->
-            cachedSavedEmbossBitmap = cached
-            return@LaunchedEffect
-        }
-        val src = EmbossLayerSourceLoader.loadSourceBitmap(context, layer, maxDecodeDim = 1080)
-        if (src != null) {
-            val engine = EmbossEngine()
-            val rendered = runCatching {
-                engine.process(
-                    sourceBitmap = src,
-                    style = style,
-                    depth = effect.clampedDepth(),
-                    quality = EmbossRenderQuality.FINAL
-                )
-            }.getOrNull()
-            engine.releaseCaches()
-            if (rendered != null) {
-                EmbossLayerSourceLoader.putCachedRender(key, rendered)
-                cachedSavedEmbossBitmap = rendered
-            }
+    val (finalKey, previewKey) = remember(
+        layer.id,
+        savedUnified,
+        savedDepth,
+        savedEmboss,
+        layer.mediaUri,
+        layer.useDemoArt,
+        layer.textStyle,
+        layer.drawingData
+    ) {
+        when {
+            savedUnified != null && savedUnified.type != null ->
+                EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "FINAL") to
+                    EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "PREVIEW")
+            savedDepth != null && savedDepth.type != null ->
+                EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "FINAL") to
+                    EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "PREVIEW")
+            savedEmboss != null && savedEmboss.style != null ->
+                EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "FINAL") to
+                    EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "PREVIEW")
+            else -> null to null
         }
     }
 
-    val activeEmbossBitmap = (embossPreviewBitmap ?: cachedSavedEmbossBitmap)
+    val cacheVer = EmbossLayerSourceLoader.cacheVersion
+    val syncCached = remember(finalKey, previewKey, cacheVer) {
+        if (finalKey != null && previewKey != null) {
+            EmbossLayerSourceLoader.getBestCachedRender(finalKey, previewKey)
+        } else {
+            null
+        }
+    }
+    var upgradedFinalBitmap by remember(finalKey) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(finalKey, embossPreviewBitmap != null) {
+        if (embossPreviewBitmap != null || finalKey == null) return@LaunchedEffect
+        if (syncCached?.second == true) {
+            upgradedFinalBitmap = syncCached.first
+            return@LaunchedEffect
+        }
+        EmbossLayerSourceLoader.getCachedRender(finalKey)?.let { cachedFinal ->
+            upgradedFinalBitmap = cachedFinal
+            return@LaunchedEffect
+        }
+        val rendered = EmbossLayerSourceLoader.renderSavedEffectWithFallback(
+            context = context,
+            layer = layer,
+            savedUnified = savedUnified,
+            savedDepth = savedDepth,
+            savedEmboss = savedEmboss,
+            finalKey = finalKey
+        )
+        if (rendered != null) {
+            upgradedFinalBitmap = rendered
+        }
+    }
+
+    val activeEmbossBitmap = (embossPreviewBitmap ?: upgradedFinalBitmap ?: syncCached?.first)
         ?.takeIf { !it.isRecycled }
     val colorFilter = remember(filter) { buildColorMatrixFilter(filter) }
     val colorEraseEffect = remember(eraserMask.enabled, eraserMask.colorEraseArgb, eraserMask.colorEraseTolerance) {
@@ -1108,11 +1132,16 @@ private fun LayerObjectNode(
             contentAlignment = Alignment.Center
         ) {
             if (activeEmbossBitmap != null) {
-                val isAlphaObject = layer.type == LayerType.TEXT || layer.type == LayerType.DRAWING
+                val useFitScale = layer.type == LayerType.TEXT ||
+                    layer.type == LayerType.DRAWING ||
+                    embossPreviewBitmap != null ||
+                    savedUnified != null ||
+                    savedDepth != null
+                val imageBitmap = remember(activeEmbossBitmap) { activeEmbossBitmap.asImageBitmap() }
                 Image(
-                    bitmap = activeEmbossBitmap.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = layer.name,
-                    contentScale = if (isAlphaObject) ContentScale.Fit else ContentScale.Crop,
+                    contentScale = if (useFitScale) ContentScale.Fit else ContentScale.Crop,
                     colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize()
                 )

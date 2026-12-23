@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.depth.DepthEffectType
+import com.example.core.effects.UnifiedEffectType
 import com.example.core.emboss.EmbossStyle
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BounceCurveData
@@ -144,13 +146,26 @@ fun OptionPanelSection(
     onToggleMaskInvert: () -> Unit = {},
     onUpdateMaskFade: (Float) -> Unit = {},
     onTriggerMaskAutoFit: () -> Unit = {},
-    effectThumbnails: Map<EmbossStyle, Bitmap> = emptyMap(),
+    effectSourceBitmap: Bitmap? = null,
+    effectPreviewBitmap: Bitmap? = null,
+    effectThumbnails: Map<UnifiedEffectType, Bitmap> = emptyMap(),
+    depthEffectThumbnails: Map<DepthEffectType, Bitmap> = emptyMap(),
+    embossEffectThumbnails: Map<EmbossStyle, Bitmap> = emptyMap(),
     isGeneratingEffectThumbnails: Boolean = false,
     isProcessingEffectPreview: Boolean = false,
     isRenderingEffectFinal: Boolean = false,
+    showBeforeComparison: Boolean = false,
     effectErrorMessage: String? = null,
-    onSelectEffectStyle: (EmbossStyle) -> Unit = {},
-    onUpdateEffectDepth: (Float) -> Unit = {},
+    onSelectEffectType: (UnifiedEffectType) -> Unit = {},
+    onUpdateEffectIntensity: (Float) -> Unit = {},
+    onUpdateColoredShadowColor: (Long) -> Unit = {},
+    onSelectDepthEffectType: (DepthEffectType) -> Unit = {},
+    onUpdateDepthEffectValue: (Float) -> Unit = {},
+    onUpdateExtrusionColorBlend: (Float) -> Unit = {},
+    onUpdateExtrusionColor: (Long) -> Unit = {},
+    onSelectEmbossStyle: (EmbossStyle) -> Unit = {},
+    onUpdateEmbossDepth: (Float) -> Unit = {},
+    onToggleBeforeComparison: (Boolean) -> Unit = {},
     onBackToEffectGallery: () -> Unit = {},
     onClearEffect: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -405,16 +420,33 @@ fun OptionPanelSection(
                             state.activeProject?.layers?.firstOrNull { it.id == id }
                         } ?: state.selectedLayer
                         EffectPanelBody(
-                            draftEffect = state.draftEffect,
-                            savedEffect = targetLayer?.embossEffect,
+                            draftUnifiedEffect = state.draftUnifiedEffect,
+                            savedUnifiedEffect = targetLayer?.unifiedEffect,
+                            draftDepthEffect = state.draftDepthEffect,
+                            savedDepthEffect = targetLayer?.depthEffect,
+                            draftEmbossEffect = state.draftEffect,
+                            savedEmbossEffect = targetLayer?.embossEffect,
                             isShowingSettings = state.isEffectSettingsOpen,
-                            thumbnails = effectThumbnails,
+                            sourceBitmap = effectSourceBitmap,
+                            previewBitmap = effectPreviewBitmap,
+                            unifiedThumbnails = effectThumbnails,
+                            depthThumbnails = depthEffectThumbnails,
+                            embossThumbnails = embossEffectThumbnails,
                             isGeneratingThumbnails = isGeneratingEffectThumbnails,
                             isProcessingPreview = isProcessingEffectPreview,
                             isRenderingFinal = isRenderingEffectFinal,
+                            showBeforeComparison = showBeforeComparison,
                             errorMessage = effectErrorMessage,
-                            onSelectEffect = onSelectEffectStyle,
-                            onDepthChange = onUpdateEffectDepth,
+                            onSelectUnifiedEffect = onSelectEffectType,
+                            onUnifiedIntensityChange = onUpdateEffectIntensity,
+                            onColoredShadowColorChange = onUpdateColoredShadowColor,
+                            onSelectDepthEffect = onSelectDepthEffectType,
+                            onDepthValueChange = onUpdateDepthEffectValue,
+                            onExtrusionColorBlendChange = onUpdateExtrusionColorBlend,
+                            onExtrusionColorChange = onUpdateExtrusionColor,
+                            onSelectEmbossStyle = onSelectEmbossStyle,
+                            onEmbossDepthChange = onUpdateEmbossDepth,
+                            onToggleBeforeComparison = onToggleBeforeComparison,
                             onBackToGallery = onBackToEffectGallery,
                             onClearEffect = onClearEffect
                         )

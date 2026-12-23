@@ -1,5 +1,7 @@
 package com.example.core.model
 
+import com.example.core.depth.DepthEffectData
+import com.example.core.effects.UnifiedEffectData
 import com.example.core.emboss.EmbossEffectData
 import kotlinx.serialization.Serializable
 
@@ -938,6 +940,8 @@ data class EditorLayer(
     val background: CanvasBackgroundSettings? = null,
     val shadowEffects: LayerShadowBundle = LayerShadowBundle(),
     val embossEffect: EmbossEffectData? = null,
+    val depthEffect: DepthEffectData? = null,
+    val unifiedEffect: UnifiedEffectData? = null,
     val drawingData: DrawingLayerData? = null,
     val accentColorHex: Long = 0xFF9CA3AF
 ) {

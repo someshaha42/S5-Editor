@@ -123,6 +123,11 @@ class EmbossPreviewViewModel(
         }
     }
 
+    fun cancelPreviewJobOnly() {
+        previewJob?.cancel()
+        _uiState.update { it.copy(isProcessingPreview = false) }
+    }
+
     fun clearPreview() {
         previewJob?.cancel()
         _uiState.update { it.copy(selectedStyle = null, previewBitmap = null, isProcessingPreview = false) }
