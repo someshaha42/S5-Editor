@@ -29,13 +29,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -123,8 +121,6 @@ fun EffectPanelBody(
     depthThumbnails: Map<DepthEffectType, Bitmap>,
     embossThumbnails: Map<EmbossStyle, Bitmap>,
     isGeneratingThumbnails: Boolean,
-    isProcessingPreview: Boolean,
-    isRenderingFinal: Boolean,
     errorMessage: String?,
     onSelectUnifiedEffect: (UnifiedEffectType) -> Unit,
     onUnifiedIntensityChange: (Float) -> Unit,
@@ -135,7 +131,6 @@ fun EffectPanelBody(
     onExtrusionColorChange: (Long) -> Unit,
     onSelectEmbossStyle: (EmbossStyle) -> Unit,
     onEmbossDepthChange: (Float) -> Unit,
-    onBackToGallery: () -> Unit,
     onClearEffect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -264,80 +259,17 @@ fun EffectPanelBody(
                 }
             }
         } else {
-            // STEP 2: Settings panel for whichever of the 24 effects is active
+            // STEP 2: Controllers directly below the [X  <Effect Name>  ✓] header bar
             val activeUnifiedType = draftUnifiedEffect.type
             val activeDepthType = draftDepthEffect.type
             val activeEmbossStyle = draftEmbossEffect.style
-
-            val title = when {
-                activeUnifiedType != null -> activeUnifiedType.displayName
-                activeDepthType != null -> activeDepthType.shortName
-                activeEmbossStyle != null -> activeEmbossStyle.shortName
-                else -> "Effect"
-            }
-            val subtitle = when {
-                activeUnifiedType != null -> activeUnifiedType.description
-                activeDepthType != null -> activeDepthType.description
-                activeEmbossStyle != null -> activeEmbossStyle.description
-                else -> ""
-            }
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.cardElevated)
-                        .border(1.dp, palette.borderSubtle.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                        .padding(start = 2.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBackToGallery,
-                        modifier = Modifier.testTag("effect_back_to_gallery")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to effects",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = palette.textPrimary,
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                text = subtitle,
-                                color = palette.textSecondary,
-                                fontFamily = InterFont,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (isProcessingPreview || isRenderingFinal) {
-                        CircularProgressIndicator(
-                            color = palette.textPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(4.dp))
 
                 when {
                     activeUnifiedType != null -> {

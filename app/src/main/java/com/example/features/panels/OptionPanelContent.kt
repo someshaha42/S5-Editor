@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -43,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -162,7 +164,6 @@ fun OptionPanelSection(
     onUpdateExtrusionColor: (Long) -> Unit = {},
     onSelectEmbossStyle: (EmbossStyle) -> Unit = {},
     onUpdateEmbossDepth: (Float) -> Unit = {},
-    onBackToEffectGallery: () -> Unit = {},
     onClearEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -247,13 +248,25 @@ fun OptionPanelSection(
                     }
                 }
             } else {
+                val headerTitle = if (panel == OptionPanelType.EFFECT && state.isEffectSettingsOpen) {
+                    state.draftUnifiedEffect.type?.displayName
+                        ?: state.draftDepthEffect.type?.shortName
+                        ?: state.draftEffect.style?.shortName
+                        ?: panel.title
+                } else {
+                    panel.title
+                }
                 Text(
-                    text = panel.title,
+                    text = headerTitle,
                     color = palette.textPrimary,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    modifier = Modifier.align(Alignment.Center)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 56.dp)
                 )
             }
             Row(
@@ -311,6 +324,15 @@ fun OptionPanelSection(
                             modifier = Modifier.size(28.dp)
                         )
                     }
+                }
+                if (panel == OptionPanelType.EFFECT && (isProcessingEffectPreview || isRenderingEffectFinal)) {
+                    CircularProgressIndicator(
+                        color = palette.textPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(16.dp)
+                    )
                 }
                 IconButton(
                     onClick = onApply,
@@ -427,8 +449,6 @@ fun OptionPanelSection(
                             depthThumbnails = depthEffectThumbnails,
                             embossThumbnails = embossEffectThumbnails,
                             isGeneratingThumbnails = isGeneratingEffectThumbnails,
-                            isProcessingPreview = isProcessingEffectPreview,
-                            isRenderingFinal = isRenderingEffectFinal,
                             errorMessage = effectErrorMessage,
                             onSelectUnifiedEffect = onSelectEffectType,
                             onUnifiedIntensityChange = onUpdateEffectIntensity,
@@ -439,7 +459,6 @@ fun OptionPanelSection(
                             onExtrusionColorChange = onUpdateExtrusionColor,
                             onSelectEmbossStyle = onSelectEmbossStyle,
                             onEmbossDepthChange = onUpdateEmbossDepth,
-                            onBackToGallery = onBackToEffectGallery,
                             onClearEffect = onClearEffect
                         )
                     }

@@ -905,9 +905,6 @@ fun EditorScreen(
                                         viewModel.updateDraftEffectDepth(depth)
                                         embossPreviewViewModel.updateDepth(effectSourceBitmap, depth)
                                     },
-                                    onBackToEffectGallery = {
-                                        viewModel.backToEffectGallery()
-                                    },
                                     onClearEffect = {
                                         viewModel.clearDraftEffect()
                                         unifiedEffectsViewModel.clearPreview()
