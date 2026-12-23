@@ -691,12 +691,16 @@ fun EditorScreen(
                                     panel = state.activeOptionPanel,
                                     state = state,
                                     onCancel = {
-                                        if (state.activeOptionPanel == OptionPanelType.EFFECT) {
-                                            unifiedEffectsViewModel.clearPreview()
-                                            depthPreviewViewModel.clearPreview()
-                                            embossPreviewViewModel.clearPreview()
+                                        if (state.activeOptionPanel == OptionPanelType.EFFECT && state.isEffectSettingsOpen) {
+                                            viewModel.backToEffectGallery()
+                                        } else {
+                                            if (state.activeOptionPanel == OptionPanelType.EFFECT) {
+                                                unifiedEffectsViewModel.clearPreview()
+                                                depthPreviewViewModel.clearPreview()
+                                                embossPreviewViewModel.clearPreview()
+                                            }
+                                            viewModel.closeOptionPanel(applyChanges = false)
                                         }
-                                        viewModel.closeOptionPanel(applyChanges = false)
                                     },
                                     onApply = {
                                         if (state.activeOptionPanel == OptionPanelType.EFFECT) {
