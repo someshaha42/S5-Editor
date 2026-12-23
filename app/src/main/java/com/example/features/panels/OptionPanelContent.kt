@@ -1,5 +1,6 @@
 package com.example.features.panels
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.emboss.EmbossStyle
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BounceCurveData
 import com.example.core.model.CanvasBackgroundSettings
@@ -74,6 +76,7 @@ import com.example.core.service.KeyframeGraphService
 import com.example.features.editor.S5UiState
 import com.example.features.panels.tools.CurveGraphPanelBody
 import com.example.features.panels.tools.DrawingPanelBody
+import com.example.features.panels.tools.EffectPanelBody
 import com.example.features.panels.tools.FilterPanelBody
 import com.example.features.panels.tools.MaskPanelBody
 import com.example.features.panels.tools.MediaPanelBody
@@ -141,6 +144,15 @@ fun OptionPanelSection(
     onToggleMaskInvert: () -> Unit = {},
     onUpdateMaskFade: (Float) -> Unit = {},
     onTriggerMaskAutoFit: () -> Unit = {},
+    effectThumbnails: Map<EmbossStyle, Bitmap> = emptyMap(),
+    isGeneratingEffectThumbnails: Boolean = false,
+    isProcessingEffectPreview: Boolean = false,
+    isRenderingEffectFinal: Boolean = false,
+    effectErrorMessage: String? = null,
+    onSelectEffectStyle: (EmbossStyle) -> Unit = {},
+    onUpdateEffectDepth: (Float) -> Unit = {},
+    onBackToEffectGallery: () -> Unit = {},
+    onClearEffect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalS5Palette.current
@@ -311,7 +323,8 @@ fun OptionPanelSection(
             panel == OptionPanelType.SHADOW ||
             panel == OptionPanelType.DRAWING ||
             panel == OptionPanelType.SPEED ||
-            panel == OptionPanelType.MASK
+            panel == OptionPanelType.MASK ||
+            panel == OptionPanelType.EFFECT
 
         if (isDedicatedCompactCard) {
             Box(
@@ -387,6 +400,25 @@ fun OptionPanelSection(
                         onCancel = onCancel,
                         onApply = onApply
                     )
+                    OptionPanelType.EFFECT -> {
+                        val targetLayer = state.draftEffectTargetLayerId?.let { id ->
+                            state.activeProject?.layers?.firstOrNull { it.id == id }
+                        } ?: state.selectedLayer
+                        EffectPanelBody(
+                            draftEffect = state.draftEffect,
+                            savedEffect = targetLayer?.embossEffect,
+                            isShowingSettings = state.isEffectSettingsOpen,
+                            thumbnails = effectThumbnails,
+                            isGeneratingThumbnails = isGeneratingEffectThumbnails,
+                            isProcessingPreview = isProcessingEffectPreview,
+                            isRenderingFinal = isRenderingEffectFinal,
+                            errorMessage = effectErrorMessage,
+                            onSelectEffect = onSelectEffectStyle,
+                            onDepthChange = onUpdateEffectDepth,
+                            onBackToGallery = onBackToEffectGallery,
+                            onClearEffect = onClearEffect
+                        )
+                    }
                     else -> Unit
                 }
             }

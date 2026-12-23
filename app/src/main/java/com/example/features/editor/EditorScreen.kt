@@ -22,8 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -46,9 +50,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +67,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -70,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.core.emboss.EmbossPreviewViewModel
 import com.example.core.model.EditorMode
 import com.example.core.model.ExportResolution
 import com.example.core.model.LayerMaskShape
@@ -96,6 +105,7 @@ import com.example.features.graphs.SpeedGraphEditorScreen
 import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.OptionPanelSection
 import com.example.features.panels.findCanvasReferenceLayer
+import com.example.features.panels.tools.EmbossLayerSourceLoader
 import com.example.ui.components.AspectRatioSelectorButton
 import com.example.ui.components.GlossyRedPillButton
 import com.example.ui.theme.JetBrainsMonoFont
@@ -121,8 +131,14 @@ fun EditorScreen(
     var maskPreviewBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var maskOptionPanelBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var activeMaskHandle by remember { mutableStateOf(MaskActiveHandle.NONE) }
+    val context = LocalContext.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val liveTransformsState = viewModel.transformStateService.liveTransforms.collectAsStateWithLifecycle()
+    val embossPreviewViewModel: EmbossPreviewViewModel = viewModel()
+    val embossUiState by embossPreviewViewModel.uiState.collectAsStateWithLifecycle()
+    var effectSourceBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val toolbarPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
 
     LaunchedEffect(state.playback.isPlaying) {
         if (!state.playback.isPlaying) return@LaunchedEffect
@@ -161,6 +177,39 @@ fun EditorScreen(
         }
     }
 
+    val isEffectModeActive = state.editorMode == EditorMode.OPTION_PANEL &&
+        state.activeOptionPanel == OptionPanelType.EFFECT
+    val effectTargetLayer = remember(project.layers, state.draftEffectTargetLayerId, state.selectedLayerId) {
+        val targetId = state.draftEffectTargetLayerId ?: state.selectedLayerId
+        project.layers.firstOrNull { it.id == targetId }
+            ?: project.layers.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
+    }
+
+    LaunchedEffect(isEffectModeActive, effectTargetLayer?.id, effectTargetLayer?.mediaUri, effectTargetLayer?.textStyle, effectTargetLayer?.drawingData) {
+        if (!isEffectModeActive) {
+            effectSourceBitmap = null
+            embossPreviewViewModel.clearPreview()
+            return@LaunchedEffect
+        }
+        val target = effectTargetLayer
+        val src = if (target != null) {
+            EmbossLayerSourceLoader.loadSourceBitmap(context, target, maxDecodeDim = 1080)
+        } else {
+            EmbossLayerSourceLoader.loadDemoSampleBitmap(context)
+        }
+        effectSourceBitmap = src
+        val thumbSrc = src ?: EmbossLayerSourceLoader.loadDemoSampleBitmap(context)
+        if (thumbSrc != null) {
+            val key = target?.let { EmbossLayerSourceLoader.buildSourceKey(it) } ?: "demo"
+            embossPreviewViewModel.loadThumbnails(key, thumbSrc)
+        }
+        // If layer already has a saved emboss effect, warm up preview state silently
+        val existingStyle = state.draftEffect.style
+        if (src != null && existingStyle != null && state.draftEffect.isActive) {
+            embossPreviewViewModel.selectEffectAndPreview(src, existingStyle, state.draftEffect.depth)
+        }
+    }
+
     val canvasGesturesEnabled = !state.isEyedropperActive &&
         !isPickerEyedropperActive &&
         state.activeOptionPanel != OptionPanelType.DRAWING &&
@@ -174,7 +223,11 @@ fun EditorScreen(
             isPickerEyedropperActive -> pendingPickerEyedropperCallback = null
             state.activeOverlay != OverlayScreen.NONE -> viewModel.closeOverlay()
             state.showExportSheet -> viewModel.showExportSheet(false)
-            state.editorMode == EditorMode.OPTION_PANEL -> viewModel.closeOptionPanel(false)
+            isEffectModeActive && state.isEffectSettingsOpen -> viewModel.backToEffectGallery()
+            state.editorMode == EditorMode.OPTION_PANEL -> {
+                embossPreviewViewModel.clearPreview()
+                viewModel.closeOptionPanel(false)
+            }
             state.isFullscreenPreview -> viewModel.toggleFullscreenPreview()
             else -> viewModel.goHome()
         }
@@ -449,6 +502,9 @@ fun EditorScreen(
                     draftMask = if (state.activeOptionPanel == OptionPanelType.MASK) state.draftMask else null,
                     onUpdateDraftMask = { viewModel.updateDraftMask(it) },
                     draftShadowEffects = if (state.activeOptionPanel == OptionPanelType.SHADOW) state.draftShadow else null,
+                    draftEffectTargetLayerId = if (isEffectModeActive) effectTargetLayer?.id else null,
+                    draftEffectPreviewBitmap = if (isEffectModeActive) embossUiState.previewBitmap else null,
+                    isDraftEffectCleared = isEffectModeActive && state.draftEffect.style == null,
                     draftSpeedTargetLayerId = if (state.activeOptionPanel == OptionPanelType.SPEED) state.draftSpeedTargetLayerId else null,
                     draftSpeedMode = if (state.activeOptionPanel == OptionPanelType.SPEED) state.draftAppliedSpeedMode else null,
                     draftSpeedMultiplier = if (state.activeOptionPanel == OptionPanelType.SPEED) state.draftSpeed else null,
@@ -586,8 +642,39 @@ fun EditorScreen(
                                 OptionPanelSection(
                                     panel = state.activeOptionPanel,
                                     state = state,
-                                    onCancel = { viewModel.closeOptionPanel(applyChanges = false) },
-                                    onApply = { viewModel.closeOptionPanel(applyChanges = true) },
+                                    onCancel = {
+                                        if (state.activeOptionPanel == OptionPanelType.EFFECT) {
+                                            embossPreviewViewModel.clearPreview()
+                                        }
+                                        viewModel.closeOptionPanel(applyChanges = false)
+                                    },
+                                    onApply = {
+                                        if (state.activeOptionPanel == OptionPanelType.EFFECT) {
+                                            val draft = state.draftEffect
+                                            val target = effectTargetLayer
+                                            val src = effectSourceBitmap
+                                            if (draft.isActive && draft.style != null && src != null && target != null) {
+                                                scope.launch {
+                                                    val finalBmp = embossPreviewViewModel.renderFinal(
+                                                        sourceBitmap = src,
+                                                        style = draft.style,
+                                                        depth = draft.clampedDepth()
+                                                    )
+                                                    if (finalBmp != null) {
+                                                        val renderKey = EmbossLayerSourceLoader.buildRenderKey(target, draft)
+                                                        EmbossLayerSourceLoader.putCachedRender(renderKey, finalBmp)
+                                                    }
+                                                    embossPreviewViewModel.clearPreview()
+                                                    viewModel.commitEffectAndClose(draft)
+                                                }
+                                            } else {
+                                                embossPreviewViewModel.clearPreview()
+                                                viewModel.commitEffectAndClose(draft)
+                                            }
+                                        } else {
+                                            viewModel.closeOptionPanel(applyChanges = true)
+                                        }
+                                    },
                                     onSelectShadowTab = { viewModel.selectShadowTab(it) },
                                     onUpdateShadow = { viewModel.updateDraftShadow(it) },
                                     onResetActiveShadow = { viewModel.resetActiveShadowEffect() },
@@ -633,6 +720,33 @@ fun EditorScreen(
                                     onToggleMaskInvert = { viewModel.toggleDraftMaskInvert() },
                                     onUpdateMaskFade = { viewModel.updateDraftMaskFade(it) },
                                     onTriggerMaskAutoFit = { viewModel.triggerMaskAutoFit() },
+                                    effectThumbnails = embossUiState.thumbnails,
+                                    isGeneratingEffectThumbnails = embossUiState.isGeneratingThumbnails,
+                                    isProcessingEffectPreview = embossUiState.isProcessingPreview,
+                                    isRenderingEffectFinal = embossUiState.isRenderingFinal,
+                                    effectErrorMessage = embossUiState.errorMessage,
+                                    onSelectEffectStyle = { style ->
+                                        viewModel.selectDraftEffect(style)
+                                        val nextDepth = if (state.draftEffect.style == style) {
+                                            state.draftEffect.depth
+                                        } else {
+                                            com.example.core.emboss.EmbossEffectData.DEFAULT_DEPTH
+                                        }
+                                        embossPreviewViewModel.selectEffectAndPreview(
+                                            sourceBitmap = effectSourceBitmap,
+                                            style = style,
+                                            depth = nextDepth
+                                        )
+                                    },
+                                    onUpdateEffectDepth = { depth ->
+                                        viewModel.updateDraftEffectDepth(depth)
+                                        embossPreviewViewModel.updateDepth(effectSourceBitmap, depth)
+                                    },
+                                    onBackToEffectGallery = { viewModel.backToEffectGallery() },
+                                    onClearEffect = {
+                                        viewModel.clearDraftEffect()
+                                        embossPreviewViewModel.clearPreview()
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
@@ -733,7 +847,7 @@ fun EditorScreen(
             }
         }
 
-        // BAR 6 — FLOATING BOTTOM TOOLBAR
+        // BAR 6 — FLOATING BOTTOM TOOLBAR (Horizontally paged: Row 1 has original 6 tabs, Row 2 has Effect)
         if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
             Column(
                 modifier = Modifier
@@ -748,10 +862,32 @@ fun EditorScreen(
                         .height(1.dp)
                         .background(palette.divider)
                 )
+                // Minimal 2-dot page indicator for horizontal swipe discovery
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(74.dp)
+                        .padding(top = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(2) { idx ->
+                        val active = toolbarPagerState.currentPage == idx
+                        Box(
+                            modifier = Modifier
+                                .height(3.dp)
+                                .width(if (active) 14.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f)
+                                )
+                        )
+                    }
+                }
+                HorizontalPager(
+                    state = toolbarPagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(70.dp)
                         .pointerInput(state.playback.isPlaying) {
                             if (!state.playback.isPlaying) return@pointerInput
                             awaitEachGesture {
@@ -763,27 +899,47 @@ fun EditorScreen(
                                 }
                             }
                         }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
-                        viewModel.openOptionPanel(OptionPanelType.MEDIA)
-                    }
-                    BottomToolItem(Icons.Rounded.Speed, stringResource(R.string.tool_speed), "tool_speed") {
-                        viewModel.openOptionPanel(OptionPanelType.SPEED)
-                    }
-                    BottomToolItem(Icons.Rounded.OpenWith, stringResource(R.string.tool_transform), "tool_transform") {
-                        viewModel.openOptionPanel(OptionPanelType.TRANSFORM)
-                    }
-                    BottomToolItem(Icons.Rounded.Vignette, stringResource(R.string.tool_mask), "tool_mask") {
-                        viewModel.openOptionPanel(OptionPanelType.MASK)
-                    }
-                    BottomToolItem(Icons.Rounded.Brush, stringResource(R.string.tool_drawing), "tool_drawing") {
-                        viewModel.openOptionPanel(OptionPanelType.DRAWING)
-                    }
-                    BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
-                        viewModel.openOptionPanel(OptionPanelType.SHADOW)
+                        .testTag("bottom_toolbar_pager")
+                ) { page ->
+                    if (page == 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
+                                viewModel.openOptionPanel(OptionPanelType.MEDIA)
+                            }
+                            BottomToolItem(Icons.Rounded.Speed, stringResource(R.string.tool_speed), "tool_speed") {
+                                viewModel.openOptionPanel(OptionPanelType.SPEED)
+                            }
+                            BottomToolItem(Icons.Rounded.OpenWith, stringResource(R.string.tool_transform), "tool_transform") {
+                                viewModel.openOptionPanel(OptionPanelType.TRANSFORM)
+                            }
+                            BottomToolItem(Icons.Rounded.Vignette, stringResource(R.string.tool_mask), "tool_mask") {
+                                viewModel.openOptionPanel(OptionPanelType.MASK)
+                            }
+                            BottomToolItem(Icons.Rounded.Brush, stringResource(R.string.tool_drawing), "tool_drawing") {
+                                viewModel.openOptionPanel(OptionPanelType.DRAWING)
+                            }
+                            BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
+                                viewModel.openOptionPanel(OptionPanelType.SHADOW)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            BottomToolItem(Icons.Rounded.AutoAwesome, stringResource(R.string.tool_effect), "tool_effect") {
+                                viewModel.openOptionPanel(OptionPanelType.EFFECT)
+                            }
+                        }
                     }
                 }
             }

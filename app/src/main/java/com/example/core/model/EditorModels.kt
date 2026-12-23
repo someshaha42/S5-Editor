@@ -1,5 +1,6 @@
 package com.example.core.model
 
+import com.example.core.emboss.EmbossEffectData
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -936,6 +937,7 @@ data class EditorLayer(
     val mask: LayerMaskData = LayerMaskData(),
     val background: CanvasBackgroundSettings? = null,
     val shadowEffects: LayerShadowBundle = LayerShadowBundle(),
+    val embossEffect: EmbossEffectData? = null,
     val drawingData: DrawingLayerData? = null,
     val accentColorHex: Long = 0xFF9CA3AF
 ) {
@@ -1263,6 +1265,7 @@ enum class OptionPanelType(val title: String) {
     MASK("Mask"),
     DRAWING("Drawing"),
     SHADOW("Shadow"),
+    EFFECT("Effect"),
     FILTER("Filter"),
     SPEED("Speed"),
     VOLUME("Volume"),

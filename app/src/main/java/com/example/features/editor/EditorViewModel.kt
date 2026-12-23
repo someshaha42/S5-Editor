@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.emboss.EmbossEffectData
+import com.example.core.emboss.EmbossStyle
 import com.example.core.model.AspectRatioPreset
 import com.example.core.model.BezierControlPoint
 import com.example.core.model.BezierCurveData
@@ -171,7 +173,11 @@ data class S5UiState(
     val transformRotationAxis: TransformRotationAxis = TransformRotationAxis.Z,
     val isTransformScaleLinked: Boolean = true,
     // Drawing Option Panel state
-    val drawingEditor: DrawingEditorState = DrawingEditorState()
+    val drawingEditor: DrawingEditorState = DrawingEditorState(),
+    // Emboss & Deboss Effect Option Panel state
+    val draftEffect: EmbossEffectData = EmbossEffectData(),
+    val isEffectSettingsOpen: Boolean = false,
+    val draftEffectTargetLayerId: String? = null
 ) {
     val activeProject: EditorProject?
         get() = projects.firstOrNull { it.id == activeProjectId }
@@ -1584,6 +1590,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = targetBgLayer?.id,
                 draftLayerBackground = targetBgLayer?.background ?: CanvasBackgroundSettings(),
+                draftEffectTargetLayerId = targetBgLayer?.id,
+                draftEffect = targetBgLayer?.embossEffect ?: EmbossEffectData(),
+                isEffectSettingsOpen = false,
                 isEyedropperActive = false,
                 drawingEditor = if (panel == OptionPanelType.DRAWING) {
                     val existingDraw = if (layer?.type == LayerType.DRAWING) layer else null
@@ -1616,6 +1625,70 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (layer.type != LayerType.TEXT) return
         selectLayer(layerId)
         openOptionPanel(OptionPanelType.TEXT)
+    }
+
+    // ---- Emboss & Deboss Effect Option Panel ----
+
+    fun selectDraftEffect(style: EmbossStyle) {
+        _uiState.update { st ->
+            val keepDepth = if (st.draftEffect.style == style) {
+                st.draftEffect.depth
+            } else {
+                EmbossEffectData.DEFAULT_DEPTH
+            }
+            st.copy(
+                draftEffect = EmbossEffectData(style = style, depth = keepDepth),
+                isEffectSettingsOpen = true
+            )
+        }
+    }
+
+    fun updateDraftEffectDepth(depth: Float) {
+        val clamped = depth.coerceIn(EmbossEffectData.MIN_DEPTH, EmbossEffectData.MAX_DEPTH)
+        _uiState.update { st ->
+            st.copy(draftEffect = st.draftEffect.copy(depth = clamped))
+        }
+    }
+
+    fun backToEffectGallery() {
+        _uiState.update { it.copy(isEffectSettingsOpen = false) }
+    }
+
+    fun clearDraftEffect() {
+        _uiState.update {
+            it.copy(
+                draftEffect = EmbossEffectData(style = null, depth = EmbossEffectData.DEFAULT_DEPTH),
+                isEffectSettingsOpen = false
+            )
+        }
+    }
+
+    fun commitEffectAndClose(finalEffect: EmbossEffectData) {
+        val state = _uiState.value
+        val targetId = state.draftEffectTargetLayerId
+            ?: state.selectedLayerId
+            ?: state.activeProject?.layers?.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }?.id
+        if (targetId != null) {
+            val normalized = finalEffect.takeIf { it.isActive }
+            updateActiveProject(pushUndo = true) { p ->
+                p.copy(
+                    layers = p.layers.map { l ->
+                        if (l.id == targetId) l.copy(embossEffect = normalized) else l
+                    }
+                )
+            }
+            val label = normalized?.style?.shortName
+            showToast(if (label != null) "$label applied" else "Effect removed")
+        }
+        _uiState.update {
+            it.copy(
+                editorMode = EditorMode.NORMAL,
+                activeOptionPanel = null,
+                isEffectSettingsOpen = false,
+                draftEffectTargetLayerId = null
+            )
+        }
+        refreshHistoryFlags()
     }
 
     fun selectShadowTab(tab: ShadowToolTab) {
@@ -2453,6 +2526,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         })
                     }
                     showToast("Shadow applied")
+                }
+                OptionPanelType.EFFECT -> {
+                    val targetId = state.draftEffectTargetLayerId ?: layer?.id
+                    if (targetId != null) {
+                        val normalized = state.draftEffect.takeIf { it.isActive }
+                        updateActiveProject(pushUndo = true) { p ->
+                            p.copy(layers = p.layers.map {
+                                if (it.id == targetId) it.copy(embossEffect = normalized) else it
+                            })
+                        }
+                        val label = normalized?.style?.shortName
+                        showToast(if (label != null) "$label applied" else "Effect removed")
+                    }
                 }
                 OptionPanelType.FILTER -> if (layer != null) {
                     updateActiveProject(pushUndo = true) { p ->

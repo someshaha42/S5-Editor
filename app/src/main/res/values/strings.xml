@@ -18,6 +18,7 @@
     <string name="tool_mask">Mask</string>
     <string name="tool_drawing">Drawing</string>
     <string name="tool_shadow">Shadow</string>
+    <string name="tool_effect">Effect</string>
     <string name="tool_filter">Filter</string>
     <string name="tool_speed">Speed</string>
     <string name="tool_curve">Curve</string>

@@ -111,9 +111,14 @@ import com.example.features.drawing.DrawingCanvasEngine
 import com.example.features.drawing.DrawingCanvasOverlay
 import com.example.features.panels.CanvasBackgroundSurface
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.emboss.EmbossEngine
+import com.example.core.emboss.EmbossRenderQuality
 import com.example.core.model.EraserMaskData
 import com.example.core.model.MaskStroke
 import com.example.features.panels.findCanvasReferenceLayer
+import com.example.features.panels.tools.EmbossLayerSourceLoader
 import com.example.ui.theme.BebasNeueFont
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
@@ -161,6 +166,9 @@ fun CanvasPreviewSection(
     draftMask: LayerMaskData? = null,
     onUpdateDraftMask: (LayerMaskData) -> Unit = {},
     draftShadowEffects: LayerShadowBundle? = null,
+    draftEffectTargetLayerId: String? = null,
+    draftEffectPreviewBitmap: android.graphics.Bitmap? = null,
+    isDraftEffectCleared: Boolean = false,
     draftSpeedTargetLayerId: String? = null,
     draftSpeedMode: ClipSpeedMode? = null,
     draftSpeedMultiplier: Float? = null,
@@ -496,6 +504,15 @@ fun CanvasPreviewSection(
                             val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
                                 drawingState?.activeDrawingLayerId == layer.id
 
+                            val isEffectPreviewTarget = activeOptionPanel == OptionPanelType.EFFECT &&
+                                layer.id == (draftEffectTargetLayerId ?: selectedLayerId)
+                            val liveEmbossOverride = when {
+                                isEffectPreviewTarget && isDraftEffectCleared -> null
+                                isEffectPreviewTarget && draftEffectPreviewBitmap != null -> draftEffectPreviewBitmap
+                                else -> null
+                            }
+                            val bypassSavedEmboss = isEffectPreviewTarget && isDraftEffectCleared
+
                             if (!skipForLiveDrawing) {
                                 LayerObjectNode(
                                     layer = displayLayer,
@@ -505,6 +522,8 @@ fun CanvasPreviewSection(
                                     mask = effectiveMask,
                                     eraserMask = effectiveEraserMask,
                                     activeEraseStroke = liveEraseForThisLayer,
+                                    embossPreviewBitmap = liveEmbossOverride,
+                                    bypassSavedEmboss = bypassSavedEmboss,
                                     currentTimeUs = currentTimeUs,
                                     isPlaying = isPlaying,
                                     isCropMode = false,
@@ -824,6 +843,8 @@ private fun LayerObjectNode(
     mask: LayerMaskData = LayerMaskData(),
     eraserMask: EraserMaskData = EraserMaskData(),
     activeEraseStroke: MaskStroke? = null,
+    embossPreviewBitmap: android.graphics.Bitmap? = null,
+    bypassSavedEmboss: Boolean = false,
     currentTimeUs: Long,
     isPlaying: Boolean,
     isCropMode: Boolean,
@@ -831,6 +852,44 @@ private fun LayerObjectNode(
     onMediaLoaded: () -> Unit = {},
     onTextMeasured: (IntSize) -> Unit
 ) {
+    val context = LocalContext.current
+    val savedEmboss = layer.embossEffect?.takeIf { it.isActive && !bypassSavedEmboss }
+    var cachedSavedEmbossBitmap by remember(layer.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(layer.id, savedEmboss, layer.mediaUri, layer.useDemoArt, layer.textStyle, layer.drawingData) {
+        if (embossPreviewBitmap != null) return@LaunchedEffect
+        val effect = savedEmboss
+        val style = effect?.style
+        if (effect == null || style == null) {
+            cachedSavedEmbossBitmap = null
+            return@LaunchedEffect
+        }
+        val key = EmbossLayerSourceLoader.buildRenderKey(layer, effect)
+        EmbossLayerSourceLoader.getCachedRender(key)?.let { cached ->
+            cachedSavedEmbossBitmap = cached
+            return@LaunchedEffect
+        }
+        val src = EmbossLayerSourceLoader.loadSourceBitmap(context, layer, maxDecodeDim = 1080)
+        if (src != null) {
+            val engine = EmbossEngine()
+            val rendered = runCatching {
+                engine.process(
+                    sourceBitmap = src,
+                    style = style,
+                    depth = effect.clampedDepth(),
+                    quality = EmbossRenderQuality.FINAL
+                )
+            }.getOrNull()
+            engine.releaseCaches()
+            if (rendered != null) {
+                EmbossLayerSourceLoader.putCachedRender(key, rendered)
+                cachedSavedEmbossBitmap = rendered
+            }
+        }
+    }
+
+    val activeEmbossBitmap = (embossPreviewBitmap ?: cachedSavedEmbossBitmap)
+        ?.takeIf { !it.isRecycled }
     val colorFilter = remember(filter) { buildColorMatrixFilter(filter) }
     val colorEraseEffect = remember(eraserMask.enabled, eraserMask.colorEraseArgb, eraserMask.colorEraseTolerance) {
         if (eraserMask.enabled && eraserMask.colorEraseArgb != null) {
@@ -1048,7 +1107,16 @@ private fun LayerObjectNode(
                 },
             contentAlignment = Alignment.Center
         ) {
-            when (layer.type) {
+            if (activeEmbossBitmap != null) {
+                val isAlphaObject = layer.type == LayerType.TEXT || layer.type == LayerType.DRAWING
+                Image(
+                    bitmap = activeEmbossBitmap.asImageBitmap(),
+                    contentDescription = layer.name,
+                    contentScale = if (isAlphaObject) ContentScale.Fit else ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else when (layer.type) {
                 LayerType.TEXT -> {
                     val ts = layer.textStyle
                     if (ts != null) {
