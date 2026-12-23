@@ -1378,7 +1378,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         .orEmpty()
                 },
                 draftSpeedBaseDurationUs = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.resolveBaseDurationUs() ?: 2_060_000L,
-                draftMask = (layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData(),
+                draftMask = ((layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData()).onOpenMaskPanel(),
                 isMaskAutoFitting = false,
                 maskAutoFitMessage = null,
                 draftCanvasBackground = it.activeProject?.canvasBackground ?: CanvasBackgroundSettings(),
@@ -1868,16 +1868,48 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Mask Option Panel ----
 
     fun updateDraftMask(mask: LayerMaskData) {
-        _uiState.update { it.copy(draftMask = mask) }
+        _uiState.update { state ->
+            val current = state.draftMask
+            if (!current.canAdjustActiveMask()) {
+                state
+            } else {
+                state.copy(
+                    draftMask = mask.copy(
+                        stackedMasks = current.committedMasks(),
+                        hasPendingMask = true
+                    )
+                )
+            }
+        }
     }
 
     fun selectMaskShape(shape: LayerMaskShape) {
         val state = _uiState.value
         val current = state.draftMask
+        val committed = current.committedMasks()
+
         if (shape == LayerMaskShape.NONE) {
+            val nextMask = if (current.hasPendingMask) {
+                // Cancel only the unsaved pending mask preview; keep all previously saved masks intact
+                LayerMaskData(
+                    autoFittedShapes = current.autoFittedShapes - current.shape,
+                    stackedMasks = committed,
+                    hasPendingMask = false
+                ).withActiveItem(LayerMaskData.defaultItemFor(LayerMaskShape.NONE), pending = false)
+            } else if (current.shape != LayerMaskShape.NONE) {
+                // Remove ONLY the focused already-committed mask; leave any other committed masks intact
+                val remaining = committed.filter { it.shape != current.shape }
+                LayerMaskData(
+                    autoFittedShapes = current.autoFittedShapes - current.shape,
+                    stackedMasks = remaining,
+                    hasPendingMask = false
+                ).withActiveItem(LayerMaskData.defaultItemFor(LayerMaskShape.NONE), pending = false)
+            } else {
+                current
+            }
             _uiState.update {
                 it.copy(
-                    draftMask = current.copy(shape = LayerMaskShape.NONE),
+                    draftMask = nextMask,
                     isMaskAutoFitting = false,
                     maskAutoFitMessage = null
                 )
@@ -1885,25 +1917,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val shouldAutoFit = shape.supportsAutoFit && shape !in current.autoFittedShapes
-        val nextBase = when {
-            shape == LayerMaskShape.SPLIT && current.shape != LayerMaskShape.SPLIT ->
-                current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, rotationDeg = 0f, feather = current.feather)
-            shape == LayerMaskShape.MIRROR && current.shape != LayerMaskShape.MIRROR ->
-                current.copy(shape = shape, centerX = 0.5f, centerY = 0.5f, heightFrac = 0.42f, rotationDeg = 0f)
-            shape == LayerMaskShape.CIRCLE -> {
-                val diam = current.widthFrac.coerceIn(0.18f, 1.4f)
-                current.copy(
-                    shape = shape,
-                    widthFrac = diam,
-                    heightFrac = diam,
-                    circleSquashX = 1.0f,
-                    circleSquashY = 1.0f,
-                    rotationDeg = 0f
+        val existingCommitted = committed.firstOrNull { it.shape == shape }
+        if (existingCommitted != null) {
+            // Re-entering a shape already saved/committed: show it exactly as saved,
+            // drop any unsaved pending preview, and lock out new adjustment options.
+            _uiState.update {
+                it.copy(
+                    draftMask = current
+                        .copy(stackedMasks = committed, hasPendingMask = false)
+                        .withActiveItem(existingCommitted, pending = false),
+                    isMaskAutoFitting = false,
+                    maskAutoFitMessage = null
                 )
             }
-            else -> current.copy(shape = shape)
+            return
         }
+
+        // Preview an unused shape as the single pending mask on top of committed masks.
+        // Switching between unused shapes replaces the pending preview without accumulating them.
+        val shouldAutoFit = shape.supportsAutoFit && shape !in current.autoFittedShapes
+        val newItem = LayerMaskData.defaultItemFor(shape)
+        val nextBase = current
+            .copy(stackedMasks = committed, hasPendingMask = true)
+            .withActiveItem(newItem, pending = true)
         _uiState.update {
             it.copy(
                 draftMask = nextBase,
@@ -1917,9 +1953,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun triggerMaskAutoFit() {
-        val shape = _uiState.value.draftMask.shape
-        if (shape.supportsAutoFit) {
-            runMaskAutoFit(shape)
+        val current = _uiState.value.draftMask
+        if (current.canAdjustActiveMask() && current.shape.supportsAutoFit) {
+            runMaskAutoFit(current.shape)
         }
     }
 
@@ -1939,7 +1975,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 currentTimeUs = timeUs
             )
             _uiState.update { latest ->
-                if (latest.activeOptionPanel != OptionPanelType.MASK || latest.draftMask.shape != targetShape) {
+                if (latest.activeOptionPanel != OptionPanelType.MASK ||
+                    !latest.draftMask.canAdjustActiveMask() ||
+                    latest.draftMask.shape != targetShape
+                ) {
                     latest.copy(isMaskAutoFitting = false)
                 } else {
                     val fitted = MaskAutoFitService.applyBoundsToMask(
@@ -1947,6 +1986,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         shape = targetShape,
                         bounds = bounds,
                         aspectRatio = projectRatio
+                    ).copy(
+                        stackedMasks = latest.draftMask.committedMasks(),
+                        hasPendingMask = true
                     )
                     latest.copy(
                         draftMask = fitted,
@@ -1963,19 +2005,43 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleDraftMaskInvert() {
-        _uiState.update { it.copy(draftMask = it.draftMask.copy(inverted = !it.draftMask.inverted)) }
+        _uiState.update { state ->
+            if (!state.draftMask.canAdjustActiveMask()) {
+                state
+            } else {
+                state.copy(draftMask = state.draftMask.copy(inverted = !state.draftMask.inverted))
+            }
+        }
     }
 
     fun updateDraftMaskFade(fade: Float) {
-        _uiState.update { it.copy(draftMask = it.draftMask.copy(feather = fade.coerceIn(0f, 1f))) }
+        _uiState.update { state ->
+            if (!state.draftMask.canAdjustActiveMask()) {
+                state
+            } else {
+                state.copy(draftMask = state.draftMask.copy(feather = fade.coerceIn(0f, 1f)))
+            }
+        }
     }
 
     fun updateDraftMaskBorderWidth(width: Float) {
-        _uiState.update { it.copy(draftMask = it.draftMask.copy(borderWidth = width.coerceIn(0f, 100f))) }
+        _uiState.update { state ->
+            if (!state.draftMask.canAdjustActiveMask()) {
+                state
+            } else {
+                state.copy(draftMask = state.draftMask.copy(borderWidth = width.coerceIn(0f, 100f)))
+            }
+        }
     }
 
     fun updateDraftMaskBorderColor(colorArgb: Long) {
-        _uiState.update { it.copy(draftMask = it.draftMask.copy(borderColorArgb = colorArgb)) }
+        _uiState.update { state ->
+            if (!state.draftMask.canAdjustActiveMask()) {
+                state
+            } else {
+                state.copy(draftMask = state.draftMask.copy(borderColorArgb = colorArgb))
+            }
+        }
     }
 
     fun setCanvasBackgroundTarget(target: CanvasBackgroundTarget) {
@@ -2150,12 +2216,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 OptionPanelType.MASK -> {
                     val target = layer ?: state.activeProject?.layers?.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
                     if (target != null) {
+                        val finalMask = state.draftMask.commitPending()
                         updateActiveProject(pushUndo = true) { p ->
                             p.copy(layers = p.layers.map {
-                                if (it.id == target.id) it.copy(mask = state.draftMask) else it
+                                if (it.id == target.id) it.copy(mask = finalMask) else it
                             })
                         }
-                        showToast(if (state.draftMask.shape == LayerMaskShape.NONE) "Mask removed" else "Mask applied")
+                        val count = finalMask.appliedMaskCount()
+                        showToast(
+                            when {
+                                count == 0 -> "Mask removed"
+                                count > 1 -> "$count masks applied"
+                                else -> "Mask applied"
+                            }
+                        )
                     } else {
                         showToast("Select a layer to apply mask")
                     }

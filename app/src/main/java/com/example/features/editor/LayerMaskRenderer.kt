@@ -125,6 +125,62 @@ object LayerMaskRenderer {
         density: Float,
         drawLayerContent: () -> Unit
     ) {
+        val sequence = mask.effectiveMasks()
+        if (sequence.isEmpty() || width <= 1f || height <= 1f) {
+            drawLayerContent()
+            return
+        }
+        drawMaskedSequence(
+            canvas = canvas,
+            width = width,
+            height = height,
+            masks = sequence,
+            index = sequence.lastIndex,
+            density = density,
+            drawLayerContent = drawLayerContent
+        )
+    }
+
+    private fun drawMaskedSequence(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        masks: List<LayerMaskData>,
+        index: Int,
+        density: Float,
+        drawLayerContent: () -> Unit
+    ) {
+        if (index < 0) {
+            drawLayerContent()
+            return
+        }
+        drawSingleMask(
+            canvas = canvas,
+            width = width,
+            height = height,
+            mask = masks[index],
+            density = density
+        ) {
+            drawMaskedSequence(
+                canvas = canvas,
+                width = width,
+                height = height,
+                masks = masks,
+                index = index - 1,
+                density = density,
+                drawLayerContent = drawLayerContent
+            )
+        }
+    }
+
+    private fun drawSingleMask(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        mask: LayerMaskData,
+        density: Float,
+        drawLayerContent: () -> Unit
+    ) {
         if (mask.shape == LayerMaskShape.NONE || width <= 1f || height <= 1f) {
             drawLayerContent()
             return

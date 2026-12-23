@@ -840,7 +840,7 @@ private fun LayerObjectNode(
                 }
 
                 // 2. Main layer content (shape mask + Drawing Mask brush erase cutouts!)
-                val hasShapeMask = mask.shape != LayerMaskShape.NONE
+                val hasShapeMask = mask.hasActiveMasks()
                 val hasBrushErase = LayerEraserMaskRenderer.hasBrushStrokes(eraserMask, activeEraseStroke)
                 if (hasShapeMask || hasBrushErase) {
                     drawIntoCanvas { canvas ->

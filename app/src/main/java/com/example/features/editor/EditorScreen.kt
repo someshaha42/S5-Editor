@@ -150,7 +150,7 @@ fun EditorScreen(
         ?: visibleCanvasLayers.firstOrNull()
     val isFloatingMaskVisible = isMaskModeActive &&
         maskTargetLayer != null &&
-        state.draftMask.shape != LayerMaskShape.NONE
+        state.draftMask.canAdjustActiveMask()
     val maskLayerTransform = maskTargetLayer?.let {
         liveTransformsState.value[it.id] ?: it.baseTransform
     } ?: TransformState()

@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -72,7 +74,9 @@ fun MaskPanelBody(
     onApply: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val hasActiveMask = mask.shape != LayerMaskShape.NONE
+    val canAdjustActive = mask.canAdjustActiveMask()
+    val hasActiveMask = mask.hasActiveMasks()
+    val committedCount = mask.committedMasks().size
 
     Column(
         modifier = modifier
@@ -91,15 +95,15 @@ fun MaskPanelBody(
         ) {
             IconButton(
                 onClick = onToggleInvert,
-                enabled = hasActiveMask,
+                enabled = canAdjustActive,
                 modifier = Modifier
-                    .alpha(if (hasActiveMask) 1f else 0.3f)
+                    .alpha(if (canAdjustActive) 1f else 0.3f)
                     .testTag("mask_invert_button")
                     .semantics { contentDescription = if (mask.inverted) "Un-invert mask" else "Invert mask" }
             ) {
                 InvertSplitIcon(
-                    tint = if (mask.inverted && hasActiveMask) Color.White else Color(0xFFD1D5DB),
-                    highlighted = mask.inverted && hasActiveMask,
+                    tint = if (mask.inverted && canAdjustActive) Color.White else Color(0xFFD1D5DB),
+                    highlighted = mask.inverted && canAdjustActive,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -115,7 +119,25 @@ fun MaskPanelBody(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                 )
-                if (mask.shape.supportsAutoFit) {
+                if (committedCount >= 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaskAccentGreen.copy(alpha = 0.2f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("mask_stack_count"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = committedCount.toString(),
+                            color = MaskAccentGreen,
+                            fontFamily = InterFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                if (canAdjustActive && mask.shape.supportsAutoFit) {
                     if (isAutoFitting) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
@@ -192,6 +214,17 @@ fun MaskPanelBody(
         ) {
             LayerMaskShape.entries.forEach { shape ->
                 val isSelected = mask.shape == shape
+                val isCommittedInStack = shape != LayerMaskShape.NONE && mask.isShapeCommitted(shape)
+                val iconTint = when {
+                    isSelected -> Color.White
+                    isCommittedInStack -> Color(0xFFD1D5DB)
+                    else -> MaskIconInactive
+                }
+                val labelColor = when {
+                    isSelected -> Color.White
+                    isCommittedInStack -> MaskAccentGreen
+                    else -> MaskIconInactive
+                }
                 Column(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -202,16 +235,28 @@ fun MaskPanelBody(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    MaskShapeIcon(
-                        shape = shape,
-                        tint = if (isSelected) Color.White else MaskIconInactive,
-                        modifier = Modifier.size(30.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        MaskShapeIcon(
+                            shape = shape,
+                            tint = iconTint,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        if (isCommittedInStack) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 3.dp, y = (-2).dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaskAccentGreen)
+                            )
+                        }
+                    }
                     Text(
                         text = shape.label,
-                        color = if (isSelected) Color.White else MaskIconInactive,
+                        color = labelColor,
                         fontFamily = InterFont,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isSelected || isCommittedInStack) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 10.sp,
                         maxLines = 1
                     )
@@ -219,7 +264,7 @@ fun MaskPanelBody(
             }
         }
 
-        if (autoFitMessage != null && hasActiveMask && mask.shape.supportsAutoFit) {
+        if (autoFitMessage != null && hasActiveMask && canAdjustActive && mask.shape.supportsAutoFit) {
             Text(
                 text = autoFitMessage,
                 color = MaskAccentGreen.copy(alpha = 0.85f),

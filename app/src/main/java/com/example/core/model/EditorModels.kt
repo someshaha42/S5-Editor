@@ -479,6 +479,23 @@ enum class LayerMaskShape(val label: String) {
 }
 
 @Serializable
+data class LayerMaskItem(
+    val shape: LayerMaskShape = LayerMaskShape.NONE,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val widthFrac: Float = 0.56f,
+    val heightFrac: Float = 0.56f,
+    val rotationDeg: Float = 0f,
+    val cornerRadiusFrac: Float = 0.14f,
+    val circleSquashX: Float = 1.0f,
+    val circleSquashY: Float = 1.0f,
+    val feather: Float = 0f,
+    val inverted: Boolean = false,
+    val borderWidth: Float = 0f,
+    val borderColorArgb: Long = 0xFFFFFFFFL
+)
+
+@Serializable
 data class LayerMaskData(
     val shape: LayerMaskShape = LayerMaskShape.NONE,
     val centerX: Float = 0.5f,
@@ -493,8 +510,180 @@ data class LayerMaskData(
     val inverted: Boolean = false,
     val borderWidth: Float = 0f,
     val borderColorArgb: Long = 0xFFFFFFFFL,
-    val autoFittedShapes: Set<LayerMaskShape> = emptySet()
-)
+    val autoFittedShapes: Set<LayerMaskShape> = emptySet(),
+    val stackedMasks: List<LayerMaskItem> = emptyList(),
+    val hasPendingMask: Boolean = false
+) {
+    fun toMaskItem(): LayerMaskItem = LayerMaskItem(
+        shape = shape,
+        centerX = centerX,
+        centerY = centerY,
+        widthFrac = widthFrac,
+        heightFrac = heightFrac,
+        rotationDeg = rotationDeg,
+        cornerRadiusFrac = cornerRadiusFrac,
+        circleSquashX = circleSquashX,
+        circleSquashY = circleSquashY,
+        feather = feather,
+        inverted = inverted,
+        borderWidth = borderWidth,
+        borderColorArgb = borderColorArgb
+    )
+
+    fun withActiveItem(item: LayerMaskItem, pending: Boolean = hasPendingMask): LayerMaskData = copy(
+        shape = item.shape,
+        centerX = item.centerX,
+        centerY = item.centerY,
+        widthFrac = item.widthFrac,
+        heightFrac = item.heightFrac,
+        rotationDeg = item.rotationDeg,
+        cornerRadiusFrac = item.cornerRadiusFrac,
+        circleSquashX = item.circleSquashX,
+        circleSquashY = item.circleSquashY,
+        feather = item.feather,
+        inverted = item.inverted,
+        borderWidth = item.borderWidth,
+        borderColorArgb = item.borderColorArgb,
+        hasPendingMask = pending
+    )
+
+    /**
+     * Returns all already-saved (committed) masks in sequential order.
+     * Automatically migrates legacy single-mask projects where [stackedMasks] is empty.
+     */
+    fun committedMasks(): List<LayerMaskItem> {
+        val validStack = stackedMasks.filter { it.shape != LayerMaskShape.NONE }
+        if (validStack.isNotEmpty()) return validStack
+        if (!hasPendingMask && shape != LayerMaskShape.NONE) {
+            return listOf(toMaskItem())
+        }
+        return emptyList()
+    }
+
+    /**
+     * True only when the user is previewing/adjusting a NEW uncommitted mask shape
+     * (never true when viewing an already-committed mask or NONE).
+     */
+    fun canAdjustActiveMask(): Boolean = hasPendingMask && shape != LayerMaskShape.NONE
+
+    /**
+     * Prepares persisted [LayerMaskData] for opening the Mask panel:
+     * all previously saved masks are locked in [stackedMasks] with `hasPendingMask = false`.
+     */
+    fun onOpenMaskPanel(): LayerMaskData {
+        val committed = committedMasks()
+        val last = committed.lastOrNull() ?: defaultItemFor(LayerMaskShape.NONE)
+        return copy(
+            stackedMasks = committed,
+            hasPendingMask = false
+        ).withActiveItem(last, pending = false)
+    }
+
+    /**
+     * Commits the pending mask (if any) onto [stackedMasks] on Save (✓).
+     */
+    fun commitPending(): LayerMaskData {
+        val committed = committedMasks()
+        val nextStack = if (hasPendingMask && shape != LayerMaskShape.NONE && committed.none { it.shape == shape }) {
+            committed + toMaskItem()
+        } else {
+            committed
+        }
+        val focus = nextStack.lastOrNull() ?: defaultItemFor(LayerMaskShape.NONE)
+        return copy(
+            stackedMasks = nextStack,
+            hasPendingMask = false
+        ).withActiveItem(focus, pending = false)
+    }
+
+    /**
+     * Returns all active masks in exact sequential application order:
+     * all committed (saved) masks first, followed by the live pending preview mask (if any).
+     */
+    fun effectiveMasks(): List<LayerMaskData> {
+        val committed = committedMasks()
+        val combined = if (hasPendingMask && shape != LayerMaskShape.NONE && committed.none { it.shape == shape }) {
+            committed + toMaskItem()
+        } else {
+            committed
+        }
+        return combined.map { item ->
+            LayerMaskData(
+                shape = item.shape,
+                centerX = item.centerX,
+                centerY = item.centerY,
+                widthFrac = item.widthFrac,
+                heightFrac = item.heightFrac,
+                rotationDeg = item.rotationDeg,
+                cornerRadiusFrac = item.cornerRadiusFrac,
+                circleSquashX = item.circleSquashX,
+                circleSquashY = item.circleSquashY,
+                feather = item.feather,
+                inverted = item.inverted,
+                borderWidth = item.borderWidth,
+                borderColorArgb = item.borderColorArgb
+            )
+        }
+    }
+
+    fun hasActiveMasks(): Boolean = effectiveMasks().isNotEmpty()
+
+    fun isShapeCommitted(target: LayerMaskShape): Boolean =
+        target != LayerMaskShape.NONE && committedMasks().any { it.shape == target }
+
+    fun isShapeApplied(target: LayerMaskShape): Boolean =
+        target != LayerMaskShape.NONE && (
+            isShapeCommitted(target) || (hasPendingMask && shape == target)
+        )
+
+    fun appliedMaskCount(): Int = effectiveMasks().size
+
+    companion object {
+        fun defaultItemFor(shape: LayerMaskShape): LayerMaskItem = when (shape) {
+            LayerMaskShape.SPLIT -> LayerMaskItem(
+                shape = LayerMaskShape.SPLIT,
+                centerX = 0.5f,
+                centerY = 0.5f,
+                rotationDeg = 0f,
+                feather = 0f,
+                inverted = false
+            )
+            LayerMaskShape.MIRROR -> LayerMaskItem(
+                shape = LayerMaskShape.MIRROR,
+                centerX = 0.5f,
+                centerY = 0.5f,
+                heightFrac = 0.42f,
+                rotationDeg = 0f,
+                feather = 0f,
+                inverted = false
+            )
+            LayerMaskShape.CIRCLE -> LayerMaskItem(
+                shape = LayerMaskShape.CIRCLE,
+                centerX = 0.5f,
+                centerY = 0.5f,
+                widthFrac = 0.56f,
+                heightFrac = 0.56f,
+                circleSquashX = 1.0f,
+                circleSquashY = 1.0f,
+                rotationDeg = 0f,
+                feather = 0f,
+                inverted = false
+            )
+            LayerMaskShape.ROUND_SQUARE -> LayerMaskItem(
+                shape = LayerMaskShape.ROUND_SQUARE,
+                centerX = 0.5f,
+                centerY = 0.5f,
+                widthFrac = 0.56f,
+                heightFrac = 0.56f,
+                rotationDeg = 0f,
+                cornerRadiusFrac = 0.14f,
+                feather = 0f,
+                inverted = false
+            )
+            LayerMaskShape.NONE -> LayerMaskItem(shape = LayerMaskShape.NONE)
+        }
+    }
+}
 
 @Serializable
 enum class ShadowToolTab(val label: String) {
