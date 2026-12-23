@@ -536,6 +536,7 @@ fun VideoLayerSurface(
                             firstFrameDrawn = true
                             seekState.wasInOverlayMode = false
                             useOverlayFrame = false
+                            overrideFrameBitmap = null
                         }
                     } else {
                         applyAudioVolume(mp, effectiveVol)

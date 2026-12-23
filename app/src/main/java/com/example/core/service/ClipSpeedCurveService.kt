@@ -11,6 +11,7 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
@@ -931,6 +932,39 @@ object ClipSpeedCurveService {
     }
 
     /**
+     * Maps an output timeline timestamp `timelineTimeUs` into the exact remapped source timestamp
+     * inside a layer's keyframe coordinate space `[startTimeUs, startTimeUs + trackSpanDurationUs]`.
+     *
+     * Strictly separates both graph mathematics:
+     *  - **Time-Remap Graph (`isTimeRemap == true`)**: direct source-time value curve `τ(t) = T(t)`.
+     *    Direction comes purely from the sign of `dT/dt` (ascending = forward, descending = reverse);
+     *    speed comes purely from `|v(t)|`.
+     *  - **Speed Graph (`isTimeRemap == false`)**: integrates velocity `v(t)` over `[0, t]`
+     *    normalized by `∫₀¹ v(x) dx` — never infers direction from curve shape slope.
+     *  - **Constant Speed (`speedMode != GRAPH`)**: linear normalized progress `t ∈ [0, 1]`.
+     */
+    fun remapLayerTimestampUs(
+        startTimeUs: Long,
+        timelineTimeUs: Long,
+        speedMode: com.example.core.model.ClipSpeedMode,
+        speedCurve: ClipSpeedCurveData,
+        effectiveOutputDurationUs: Long,
+        trackSpanDurationUs: Long
+    ): Long {
+        val outDur = effectiveOutputDurationUs.coerceAtLeast(1L)
+        val trackDur = trackSpanDurationUs.coerceAtLeast(1L)
+        val normT = ((timelineTimeUs - startTimeUs).toDouble() / outDur.toDouble()).coerceIn(0.0, 1.0)
+        val sourceProgress = when {
+            speedMode == com.example.core.model.ClipSpeedMode.GRAPH && speedCurve.isTimeRemap ->
+                evaluateTimeRemapState(speedCurve, normT).sourceProgress
+            speedMode == com.example.core.model.ClipSpeedMode.GRAPH ->
+                evaluateFrameProgress(speedCurve, normT)
+            else -> normT
+        }
+        return startTimeUs + (sourceProgress.coerceIn(0.0, 1.0) * trackDur.toDouble()).roundToLong()
+    }
+
+    /**
      * Evaluates normalized source frame position `[0, 1]` at timeline progress `t ∈ [0, 1]`.
      * Works for BOTH time-remap curves (including reverse, boomerang, ping-pong, freeze,
      * stutter) AND traditional speed-rate curves!
@@ -941,27 +975,30 @@ object ClipSpeedCurveService {
         if (norm.isTimeRemap) {
             return evaluateNormalizedRemapAtWithSlope(norm, t).first
         }
-        // Integrate traditional speed curve forward monotonically
+        // Speed Graph: integrate velocity v(x) strictly once over [0, 1] using 256 samples
         if (t <= 0.0) return 0.0
         if (t >= 1.0) return 1.0
-        val steps = 64
-        val dt = t / steps.toDouble()
+        val steps = DURATION_SAMPLES
+        val dt = 1.0 / steps.toDouble()
         var prevV = evaluateSpeedAt(norm, 0.0)
-        var acc = 0.0
+        var area = 0.0
+        var areaAtT = 0.0
+        var captured = false
         for (i in 1..steps) {
-            val v = evaluateSpeedAt(norm, i * dt)
-            acc += 0.5 * (prevV + v) * dt
+            val x = i * dt
+            val v = evaluateSpeedAt(norm, x)
+            val prevX = (i - 1) * dt
+            if (!captured && t <= x) {
+                val frac = ((t - prevX) / dt).coerceIn(0.0, 1.0)
+                val vAtT = prevV + (v - prevV) * frac
+                areaAtT = area + 0.5 * (prevV + vAtT) * (t - prevX)
+                captured = true
+            }
+            area += 0.5 * (prevV + v) * dt
             prevV = v
         }
-        val fullDt = 1.0 / steps.toDouble()
-        var pv = evaluateSpeedAt(norm, 0.0)
-        var fullArea = 0.0
-        for (i in 1..steps) {
-            val cv = evaluateSpeedAt(norm, i * fullDt)
-            fullArea += 0.5 * (pv + cv) * fullDt
-            pv = cv
-        }
-        return (acc / fullArea.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
+        if (!captured) areaAtT = area
+        return (areaAtT / area.coerceAtLeast(1e-6)).coerceIn(0.0, 1.0)
     }
 
     /** Instantaneous slope `df/dt` at normalized time `t`; negative means reverse playback. */

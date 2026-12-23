@@ -365,4 +365,117 @@ class ClipSpeedCurveServiceTest {
                 kotlin.math.abs(ClipSpeedCurveService.evaluateSignedTimeVelocity(speedUp, 0.85))
         )
     }
+
+    @Test
+    fun remappedKeyframes_driveRealReverseBoomerangPingPongZoomRotationAndOpacity() {
+        val startUs = 1_000_000L
+        val durUs = 2_000_000L
+        val startTf = com.example.core.model.TransformState(
+            positionX = 300f, // RIGHT
+            positionY = 0f,
+            scaleX = 1.0f,
+            scaleY = 1.0f,
+            rotationDeg = 0f,
+            opacity = 1.0f
+        )
+        val endTf = com.example.core.model.TransformState(
+            positionX = -300f, // LEFT
+            positionY = 100f,
+            scaleX = 2.5f,
+            scaleY = 2.5f,
+            rotationDeg = 180f,
+            opacity = 0.2f
+        )
+        val track = com.example.core.model.KeyframeTrack(
+            objectId = "layer_1",
+            keyframes = listOf(
+                com.example.core.model.KeyframeData(id = "kf_0", objectId = "layer_1", timestampUs = startUs, transform = startTf),
+                com.example.core.model.KeyframeData(id = "kf_1", objectId = "layer_1", timestampUs = startUs + durUs, transform = endTf)
+            )
+        )
+
+        fun evalAt(
+            mode: com.example.core.model.ClipSpeedMode,
+            curve: com.example.core.model.ClipSpeedCurveData,
+            normT: Double,
+            outputDurUs: Long = durUs
+        ): com.example.core.model.TransformState {
+            val timelineUs = startUs + (normT * outputDurUs.toDouble()).toLong()
+            val remappedUs = ClipSpeedCurveService.remapLayerTimestampUs(
+                startTimeUs = startUs,
+                timelineTimeUs = timelineUs,
+                speedMode = mode,
+                speedCurve = curve,
+                effectiveOutputDurationUs = outputDurUs,
+                trackSpanDurationUs = durUs
+            )
+            return KeyframeInterpolationService.evaluateTrackAt(track, remappedUs, startTf)
+        }
+
+        // 1. REVERSE: Right->Left animation MUST actually play Left->Right, Zoom Out, Reverse Rotation & Opacity
+        val reverse = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REVERSE)
+        val revStart = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, reverse, 0.0)
+        val revMid = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, reverse, 0.5)
+        val revEnd = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, reverse, 1.0)
+        assertEquals(-300f, revStart.positionX, 0.5f)
+        assertEquals(0f, revMid.positionX, 1.0f)
+        assertEquals(300f, revEnd.positionX, 0.5f)
+        assertEquals(2.5f, revStart.scaleX, 0.01f)
+        assertEquals(1.0f, revEnd.scaleX, 0.01f)
+        assertEquals(180f, revStart.rotationDeg, 0.5f)
+        assertEquals(0f, revEnd.rotationDeg, 0.5f)
+        assertEquals(0.2f, revStart.opacity, 0.01f)
+        assertEquals(1.0f, revEnd.opacity, 0.01f)
+
+        // 2. BOOMERANG (live preview 4s over 2s stored keyframes): Right -> Left -> Right & Zoom In -> Zoom Out
+        val boomerang = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.BOOMERANG)
+        val livePreviewDurUs = ClipSpeedCurveService.computeEffectiveDurationUs(durUs, boomerang)
+        assertTrue("Boomerang preview duration must double", livePreviewDurUs > durUs)
+        val bm0 = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, boomerang, 0.0, livePreviewDurUs)
+        val bmMid = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, boomerang, 0.5, livePreviewDurUs)
+        val bmEnd = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, boomerang, 1.0, livePreviewDurUs)
+        assertEquals(300f, bm0.positionX, 1.0f)
+        assertEquals(-300f, bmMid.positionX, 1.0f)
+        assertEquals(300f, bmEnd.positionX, 1.0f)
+        assertEquals(1.0f, bm0.scaleX, 0.01f)
+        assertEquals(2.5f, bmMid.scaleX, 0.01f)
+        assertEquals(1.0f, bmEnd.scaleX, 0.01f)
+
+        // 3. PING_PONG (3 repeats): Zoom In -> Out -> In -> Out -> In -> Out
+        val pp = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.PING_PONG, repeats = 3)
+        val peaks = (0..6).map { evalAt(com.example.core.model.ClipSpeedMode.GRAPH, pp, it / 6.0).scaleX }
+        assertTrue("Ping-pong must alternate 1.0 -> 2.5 -> 1.0 -> 2.5: $peaks", peaks[0] < 1.05f && peaks[1] > 2.45f && peaks[2] < 1.05f && peaks[3] > 2.45f)
+
+        // 4. REWIND: Forward -> Reverse -> Forward on actual positionX!
+        val rewind = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REWIND)
+        val rwStart = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, rewind, 0.0).positionX
+        val rwPeak = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, rewind, 0.46).positionX
+        val rwDip = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, rewind, 0.64).positionX
+        val rwEnd = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, rewind, 1.0).positionX
+        assertTrue("Rewind must go forward then back then forward: $rwStart -> $rwPeak -> $rwDip -> $rwEnd",
+            rwStart > rwPeak && rwDip > rwPeak && rwEnd < rwDip)
+
+        // 5. FREEZE_FRAME: Holds exact transform during flat segment, then finishes forward
+        val freeze = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.FREEZE_FRAME)
+        val f1 = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, freeze, 0.38)
+        val f2 = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, freeze, 0.56)
+        val fEnd = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, freeze, 1.0)
+        assertEquals(f1.positionX, f2.positionX, 0.5f)
+        assertEquals(f1.scaleX, f2.scaleX, 0.01f)
+        assertEquals(-300f, fEnd.positionX, 0.5f)
+
+        // 6. SPEED GRAPH SEPARATION: descending Speed Graph (FAST_IN: 3.8x -> 1.0x) MUST stay strictly forward!
+        val fastIn = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.FAST_IN)
+        var prevX = 301f
+        for (i in 0..20) {
+            val cur = evalAt(com.example.core.model.ClipSpeedMode.GRAPH, fastIn, i / 20.0)
+            assertTrue("Speed Graph must remain strictly forward even when speed slopes down: prev=$prevX cur=${cur.positionX}",
+                cur.positionX <= prevX + 0.05f)
+            prevX = cur.positionX
+        }
+        // Fast start covers strictly more distance in first 25% than last 25%
+        val earlyDist = kotlin.math.abs(evalAt(com.example.core.model.ClipSpeedMode.GRAPH, fastIn, 0.25).positionX - 300f)
+        val lateDist = kotlin.math.abs(-300f - evalAt(com.example.core.model.ClipSpeedMode.GRAPH, fastIn, 0.75).positionX)
+        assertTrue("FAST_IN must cover more animation distance early ($earlyDist) than late ($lateDist)", earlyDist > lateDist * 1.5f)
+    }
 }

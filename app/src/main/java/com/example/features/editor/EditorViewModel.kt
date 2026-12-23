@@ -1287,18 +1287,60 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun syncLiveTransformsAt(project: EditorProject, timeUs: Long) {
+        val state = _uiState.value
+        val isSpeedPanelLive = state.activeOptionPanel == OptionPanelType.SPEED &&
+            state.draftSpeedTargetLayerId != null
         val layers = project.layers
         val map = HashMap<String, TransformState>(layers.size)
         for (i in layers.indices) {
             val layer = layers[i]
             val track = project.keyframeTracks[layer.id]
+            val remappedTimeUs = if (track != null && track.keyframes.isNotEmpty()) {
+                val trackSpanDurUs = layer.durationUs.coerceAtLeast(50_000L)
+                if (isSpeedPanelLive && layer.id == state.draftSpeedTargetLayerId) {
+                    val liveMode = state.draftAppliedSpeedMode.takeIf { it != ClipSpeedMode.PINCH }
+                        ?: ClipSpeedMode.SPEED
+                    val baseDurUs = layer.resolveBaseDurationUs()
+                    val previewOutputDurUs = if (liveMode == ClipSpeedMode.GRAPH) {
+                        ClipSpeedCurveService.computeEffectiveDurationUs(baseDurUs, state.draftSpeedCurve)
+                    } else {
+                        val mult = state.draftSpeed.coerceIn(0.1f, 10f).toDouble()
+                        (baseDurUs.toDouble() / mult).toLong().coerceAtLeast(50_000L)
+                    }
+                    ClipSpeedCurveService.remapLayerTimestampUs(
+                        startTimeUs = layer.startTimeUs,
+                        timelineTimeUs = timeUs,
+                        speedMode = liveMode,
+                        speedCurve = state.draftSpeedCurve,
+                        effectiveOutputDurationUs = previewOutputDurUs,
+                        trackSpanDurationUs = trackSpanDurUs
+                    )
+                } else {
+                    ClipSpeedCurveService.remapLayerTimestampUs(
+                        startTimeUs = layer.startTimeUs,
+                        timelineTimeUs = timeUs,
+                        speedMode = layer.speedMode,
+                        speedCurve = layer.speedCurve,
+                        effectiveOutputDurationUs = trackSpanDurUs,
+                        trackSpanDurationUs = trackSpanDurUs
+                    )
+                }
+            } else {
+                timeUs
+            }
             map[layer.id] = KeyframeInterpolationService.evaluateTrackAt(
                 track = track,
-                timestampUs = timeUs,
+                timestampUs = remappedTimeUs,
                 fallbackTransform = layer.baseTransform
             )
         }
         transformStateService.replaceAll(map)
+    }
+
+    private fun refreshLiveSpeedPreviewTransforms() {
+        val state = _uiState.value
+        val project = state.activeProject ?: return
+        syncLiveTransformsAt(project, state.playback.currentTimeUs)
     }
 
     // ---- Undo / Redo ----
@@ -1562,6 +1604,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     it.drawingEditor
                 }
             )
+        }
+        if (panel == OptionPanelType.SPEED) {
+            refreshLiveSpeedPreviewTransforms()
         }
         refreshHistoryFlags()
     }
@@ -1955,6 +2000,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftPitch = pitch.coerceIn(-12f, 12f)
             )
         }
+        refreshLiveSpeedPreviewTransforms()
     }
 
     fun updateDraftSpeedMode(mode: ClipSpeedMode) {
@@ -1964,6 +2010,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftAppliedSpeedMode = if (mode == ClipSpeedMode.PINCH) state.draftAppliedSpeedMode else mode
             )
         }
+        refreshLiveSpeedPreviewTransforms()
         refreshHistoryFlags()
     }
 
@@ -1994,6 +2041,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSavedSpeedCurves = savedWithPrev
             )
         }
+        refreshLiveSpeedPreviewTransforms()
         refreshHistoryFlags()
     }
 
@@ -2024,6 +2072,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSavedSpeedCurves = state.draftSavedSpeedCurves + (activePreset to norm)
             )
         }
+        refreshLiveSpeedPreviewTransforms()
     }
 
     fun selectSpeedCurvePreset(preset: ClipSpeedPreset) {
@@ -2055,6 +2104,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSavedSpeedCurves = updatedSaved
             )
         }
+        refreshLiveSpeedPreviewTransforms()
         refreshHistoryFlags()
     }
 
@@ -2091,6 +2141,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSavedSpeedCurves = state.draftSavedSpeedCurves - activePreset
             )
         }
+        refreshLiveSpeedPreviewTransforms()
         refreshHistoryFlags()
     }
 
@@ -2114,6 +2165,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftSavedSpeedCurves = otherCategorySaved + snapshot.savedCategoryCurves
             )
         }
+        refreshLiveSpeedPreviewTransforms()
     }
 
     // ---- Mask Option Panel ----
@@ -2685,6 +2737,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 canvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
                 draftBackgroundTargetLayerId = null
             )
+        }
+        if (panel == OptionPanelType.SPEED) {
+            refreshLiveSpeedPreviewTransforms()
         }
         refreshHistoryFlags()
     }
@@ -3289,11 +3344,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (!isAudioOnly) {
                     val frameIndex = ((step.toLong() * totalFrames) / sampleSteps.toLong())
                         .coerceIn(0L, totalFrames)
+                    val frameTsUs = KeyframeInterpolationService.frameTimestampUs(frameIndex, safeFps)
                     for (layer in project.layers) {
-                        KeyframeInterpolationService.evaluateFrameAtFps(
+                        val layerDurUs = layer.durationUs.coerceAtLeast(50_000L)
+                        val remappedTsUs = ClipSpeedCurveService.remapLayerTimestampUs(
+                            startTimeUs = layer.startTimeUs,
+                            timelineTimeUs = frameTsUs,
+                            speedMode = layer.speedMode,
+                            speedCurve = layer.speedCurve,
+                            effectiveOutputDurationUs = layerDurUs,
+                            trackSpanDurationUs = layerDurUs
+                        )
+                        KeyframeInterpolationService.evaluateTrackAt(
                             track = project.keyframeTracks[layer.id],
-                            frameIndex = frameIndex,
-                            fps = safeFps,
+                            timestampUs = remappedTsUs,
                             fallbackTransform = layer.baseTransform
                         )
                     }
