@@ -62,6 +62,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,6 +115,7 @@ import com.example.features.panels.CanvasBackgroundSurface
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.example.core.depth.processing.RenderedEffectFrame
 import com.example.core.model.EraserMaskData
 import com.example.core.model.MaskStroke
 import com.example.features.panels.findCanvasReferenceLayer
@@ -123,6 +126,7 @@ import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.PermanentMarkerFont
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Responsive aspect-ratio Canvas preview backed by [SelectionService].
@@ -165,7 +169,7 @@ fun CanvasPreviewSection(
     onUpdateDraftMask: (LayerMaskData) -> Unit = {},
     draftShadowEffects: LayerShadowBundle? = null,
     draftEffectTargetLayerId: String? = null,
-    draftEffectPreviewBitmap: android.graphics.Bitmap? = null,
+    draftEffectPreviewFrame: RenderedEffectFrame? = null,
     isDraftEffectCleared: Boolean = false,
     draftSpeedTargetLayerId: String? = null,
     draftSpeedMode: ClipSpeedMode? = null,
@@ -504,9 +508,9 @@ fun CanvasPreviewSection(
 
                             val isEffectPreviewTarget = activeOptionPanel == OptionPanelType.EFFECT &&
                                 layer.id == (draftEffectTargetLayerId ?: selectedLayerId)
-                            val liveEmbossOverride = when {
+                            val liveEffectOverride = when {
                                 isEffectPreviewTarget && isDraftEffectCleared -> null
-                                isEffectPreviewTarget && draftEffectPreviewBitmap != null -> draftEffectPreviewBitmap
+                                isEffectPreviewTarget && draftEffectPreviewFrame != null -> draftEffectPreviewFrame
                                 else -> null
                             }
                             val bypassSavedEmboss = isEffectPreviewTarget && isDraftEffectCleared
@@ -514,13 +518,14 @@ fun CanvasPreviewSection(
                             if (!skipForLiveDrawing) {
                                 LayerObjectNode(
                                     layer = displayLayer,
+                                    projectAspectRatio = project.aspectRatio.ratio,
                                     liveTransformsState = liveTransformsState,
                                     filter = effectiveFilter,
                                     shadowEffects = effectiveShadow,
                                     mask = effectiveMask,
                                     eraserMask = effectiveEraserMask,
                                     activeEraseStroke = liveEraseForThisLayer,
-                                    embossPreviewBitmap = liveEmbossOverride,
+                                    embossPreviewFrame = liveEffectOverride,
                                     bypassSavedEmboss = bypassSavedEmboss,
                                     currentTimeUs = currentTimeUs,
                                     isPlaying = isPlaying,
@@ -835,13 +840,14 @@ private fun CanvasEyedropperOverlay(
 @Composable
 private fun LayerObjectNode(
     layer: EditorLayer,
+    projectAspectRatio: Float,
     liveTransformsState: State<Map<String, TransformState>>,
     filter: FilterSettings,
     shadowEffects: LayerShadowBundle,
     mask: LayerMaskData = LayerMaskData(),
     eraserMask: EraserMaskData = EraserMaskData(),
     activeEraseStroke: MaskStroke? = null,
-    embossPreviewBitmap: android.graphics.Bitmap? = null,
+    embossPreviewFrame: RenderedEffectFrame? = null,
     bypassSavedEmboss: Boolean = false,
     currentTimeUs: Long,
     isPlaying: Boolean,
@@ -857,6 +863,7 @@ private fun LayerObjectNode(
 
     val (finalKey, previewKey) = remember(
         layer.id,
+        projectAspectRatio,
         savedUnified,
         savedDepth,
         savedEmboss,
@@ -867,14 +874,14 @@ private fun LayerObjectNode(
     ) {
         when {
             savedUnified != null && savedUnified.type != null ->
-                EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "FINAL") to
-                    EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "PREVIEW")
+                EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "FINAL", projectAspectRatio) to
+                    EmbossLayerSourceLoader.buildUnifiedEffectRenderKey(layer, savedUnified, "PREVIEW", projectAspectRatio)
             savedDepth != null && savedDepth.type != null ->
-                EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "FINAL") to
-                    EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "PREVIEW")
+                EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "FINAL", projectAspectRatio) to
+                    EmbossLayerSourceLoader.buildDepthRenderKey(layer, savedDepth, "PREVIEW", projectAspectRatio)
             savedEmboss != null && savedEmboss.style != null ->
-                EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "FINAL") to
-                    EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "PREVIEW")
+                EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "FINAL", projectAspectRatio) to
+                    EmbossLayerSourceLoader.buildRenderKey(layer, savedEmboss, "PREVIEW", projectAspectRatio)
             else -> null to null
         }
     }
@@ -887,16 +894,16 @@ private fun LayerObjectNode(
             null
         }
     }
-    var upgradedFinalBitmap by remember(finalKey) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var upgradedFinalFrame by remember(finalKey) { mutableStateOf<RenderedEffectFrame?>(null) }
 
-    LaunchedEffect(finalKey, embossPreviewBitmap != null) {
-        if (embossPreviewBitmap != null || finalKey == null) return@LaunchedEffect
+    LaunchedEffect(finalKey, embossPreviewFrame != null) {
+        if (embossPreviewFrame != null || finalKey == null) return@LaunchedEffect
         if (syncCached?.second == true) {
-            upgradedFinalBitmap = syncCached.first
+            upgradedFinalFrame = syncCached.first
             return@LaunchedEffect
         }
         EmbossLayerSourceLoader.getCachedRender(finalKey)?.let { cachedFinal ->
-            upgradedFinalBitmap = cachedFinal
+            upgradedFinalFrame = cachedFinal
             return@LaunchedEffect
         }
         val rendered = EmbossLayerSourceLoader.renderSavedEffectWithFallback(
@@ -905,15 +912,16 @@ private fun LayerObjectNode(
             savedUnified = savedUnified,
             savedDepth = savedDepth,
             savedEmboss = savedEmboss,
-            finalKey = finalKey
+            finalKey = finalKey,
+            targetAspectRatio = projectAspectRatio
         )
         if (rendered != null) {
-            upgradedFinalBitmap = rendered
+            upgradedFinalFrame = rendered
         }
     }
 
-    val activeEmbossBitmap = (embossPreviewBitmap ?: upgradedFinalBitmap ?: syncCached?.first)
-        ?.takeIf { !it.isRecycled }
+    val activeEffectFrame = (embossPreviewFrame ?: upgradedFinalFrame ?: syncCached?.first)
+        ?.takeIf { !it.bitmap.isRecycled }
     val colorFilter = remember(filter) { buildColorMatrixFilter(filter) }
     val colorEraseEffect = remember(eraserMask.enabled, eraserMask.colorEraseArgb, eraserMask.colorEraseTolerance) {
         if (eraserMask.enabled && eraserMask.colorEraseArgb != null) {
@@ -1131,20 +1139,42 @@ private fun LayerObjectNode(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (activeEmbossBitmap != null) {
-                val useFitScale = layer.type == LayerType.TEXT ||
-                    layer.type == LayerType.DRAWING ||
-                    embossPreviewBitmap != null ||
-                    savedUnified != null ||
-                    savedDepth != null
-                val imageBitmap = remember(activeEmbossBitmap) { activeEmbossBitmap.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = layer.name,
-                    contentScale = if (useFitScale) ContentScale.Fit else ContentScale.Crop,
-                    colorFilter = colorFilter,
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (activeEffectFrame != null) {
+                val imageBitmap = remember(activeEffectFrame.bitmap) { activeEffectFrame.bitmap.asImageBitmap() }
+                if (activeEffectFrame.hasOutwardPadding) {
+                    val padX = activeEffectFrame.padFracX
+                    val padY = activeEffectFrame.padFracY
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = layer.name,
+                        contentScale = ContentScale.FillBounds,
+                        colorFilter = colorFilter,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .layout { measurable, constraints ->
+                                val baseW = constraints.maxWidth.coerceAtLeast(1)
+                                val baseH = constraints.maxHeight.coerceAtLeast(1)
+                                val expW = (baseW * (1f + 2f * padX)).roundToInt().coerceAtLeast(baseW)
+                                val expH = (baseH * (1f + 2f * padY)).roundToInt().coerceAtLeast(baseH)
+                                val placeable = measurable.measure(Constraints.fixed(expW, expH))
+                                layout(baseW, baseH) {
+                                    placeable.placeRelative(
+                                        x = -((expW - baseW) / 2f).roundToInt(),
+                                        y = -((expH - baseH) / 2f).roundToInt()
+                                    )
+                                }
+                            }
+                    )
+                } else {
+                    val useFitScale = layer.type == LayerType.TEXT || layer.type == LayerType.DRAWING
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = layer.name,
+                        contentScale = if (useFitScale) ContentScale.Fit else ContentScale.Crop,
+                        colorFilter = colorFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             } else when (layer.type) {
                 LayerType.TEXT -> {
                     val ts = layer.textStyle

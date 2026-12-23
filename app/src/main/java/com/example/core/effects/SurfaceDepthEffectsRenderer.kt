@@ -127,70 +127,54 @@ object SurfaceDepthEffectsRenderer {
     /**
      * 9. Neumorphism
      * Combines directional soft LIGHT highlight (top-left) and directional soft DARK shade (bottom-right)
-     * around & over the object silhouette for a clean sculpted tactile relief.
+     * around & over the untouched object silhouette for a clean sculpted tactile relief.
      */
     fun renderNeumorphism(
-        srcPixels: IntArray,
-        alphaMask: FloatArray,
+        fgPixels: IntArray,
+        fgAlpha: FloatArray,
         width: Int,
         height: Int,
-        hasAlphaMask: Boolean,
+        refMinDim: Float,
+        refScale: Float,
         intensity: Float,
         lightBuf: FloatArray,
         darkBuf: FloatArray,
         heightMap: FloatArray,
         temp: FloatArray,
-        fgPixels: IntArray,
-        fgAlpha: FloatArray,
         outPixels: IntArray
     ) {
         val count = width * height
         val t = (intensity / 100f).coerceIn(0f, 1f)
         if (t <= 0.005f) {
-            System.arraycopy(srcPixels, 0, outPixels, 0, count)
+            System.arraycopy(fgPixels, 0, outPixels, 0, count)
             return
         }
 
-        val scale = UnifiedEffectsProcessor.referenceScale(width, height)
-        val activeFg: IntArray
-        val activeAlpha: FloatArray
-        if (!hasAlphaMask) {
-            val pad = (min(width, height) * 0.14f).coerceAtLeast(10f)
-            UnifiedEffectsProcessor.buildPaddedOpaqueFrame(
-                srcPixels, width, height, pad, pad, pad, pad, fgPixels, fgAlpha
-            )
-            activeFg = fgPixels
-            activeAlpha = fgAlpha
-        } else {
-            activeFg = srcPixels
-            activeAlpha = alphaMask
-        }
-
-        val off = 11f * scale * (0.35f + 0.95f * t)
-        val blurSigma = 14f * scale * (0.4f + 0.8f * t) * 0.55f
+        val off = 11f * refScale * (0.35f + 0.95f * t)
+        val blurSigma = 14f * refScale * (0.4f + 0.8f * t) * 0.55f
 
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
                 val idx = row + x
                 // Top-left LIGHT highlight mask
-                lightBuf[idx] = AlphaMaskGenerator.sampleBilinear(activeAlpha, width, height, x + off, y + off)
+                lightBuf[idx] = AlphaMaskGenerator.sampleBilinear(fgAlpha, width, height, x + off, y + off)
                 // Bottom-right DARK shadow mask
-                darkBuf[idx] = AlphaMaskGenerator.sampleBilinear(activeAlpha, width, height, x - off, y - off)
+                darkBuf[idx] = AlphaMaskGenerator.sampleBilinear(fgAlpha, width, height, x - off, y - off)
             }
         }
 
         UnifiedEffectsProcessor.gaussianBlur(lightBuf, temp, width, height, blurSigma)
         UnifiedEffectsProcessor.gaussianBlur(darkBuf, temp, width, height, blurSigma)
 
-        // Subtle curved inner surface dome so the foreground itself feels soft & extruded
-        DistanceFieldGenerator.generateInwardDistance(activeAlpha, width, height, hasAlphaMask = true, outDist = heightMap)
-        val domeR = (min(width, height) * 0.14f).coerceAtLeast(6f)
+        // Subtle curved inner surface dome so the foreground itself feels soft & sculpted without resizing
+        DistanceFieldGenerator.generateInwardDistance(fgAlpha, width, height, hasAlphaMask = true, outDist = heightMap)
+        val domeR = (refMinDim * 0.14f).coerceAtLeast(6f)
         for (i in 0 until count) {
             val normD = (heightMap[i] / domeR).coerceIn(0f, 1f)
             heightMap[i] = normD * (2f - normD)
         }
-        UnifiedEffectsProcessor.gaussianBlur(heightMap, temp, width, height, 3.0f * scale)
+        UnifiedEffectsProcessor.gaussianBlur(heightMap, temp, width, height, 3.0f * refScale)
 
         val lightStrength = 0.42f + 0.40f * t
         val darkStrength = 0.44f + 0.38f * t
@@ -217,7 +201,7 @@ object SurfaceDepthEffectsRenderer {
                 } else 0
                 val combinedOuter = CPUImageCompositor.compositeSrcOver(lightArgb, darkArgb)
 
-                val fg = activeFg[idx]
+                val fg = fgPixels[idx]
                 val fgA = (fg ushr 24) and 0xFF
                 if (fgA <= 0) {
                     outPixels[idx] = combinedOuter
@@ -425,32 +409,33 @@ object SurfaceDepthEffectsRenderer {
 
     /**
      * 12. Perspective Depth
-     * Applies a pure-CPU projective matrix tilt warp (depth = 0.35f scaled cleanly by intensity)
-     * with bilinear RGBA sampling, subtle receding depth shading, and clean alpha edges.
+     * Applies a pure-CPU projective matrix tilt warp centered at 1:1 scale so the object
+     * gains 3D perspective tilt without shrinking or shifting its center position.
      */
     fun renderPerspectiveDepth(
-        srcPixels: IntArray,
+        fgPixels: IntArray,
         width: Int,
         height: Int,
+        refMaxDim: Float,
         intensity: Float,
         outPixels: IntArray
     ) {
         val count = width * height
         val t = (intensity / 100f).coerceIn(0f, 1f)
         if (t <= 0.005f) {
-            System.arraycopy(srcPixels, 0, outPixels, 0, count)
+            System.arraycopy(fgPixels, 0, outPixels, 0, count)
             return
         }
 
         val depthFactor = 0.35f * (0.25f + 1.15f * t)
         val cx = width * 0.5f
         val cy = height * 0.5f
-        val maxDim = max(width, height).toFloat().coerceAtLeast(1f)
+        val maxDim = refMaxDim.coerceAtLeast(1f)
 
-        // Centered projective matrix tilting top edge into depth and bottom edge slightly forward
+        // Centered projective matrix at 1:1 base scale tilting top edge into depth
         val m = createPerspectiveMatrix(depth = depthFactor, maxDim = maxDim)
         val inv = UnifiedEffectsProcessor.invert3x3(m) ?: run {
-            System.arraycopy(srcPixels, 0, outPixels, 0, count)
+            System.arraycopy(fgPixels, 0, outPixels, 0, count)
             return
         }
 
@@ -464,12 +449,11 @@ object SurfaceDepthEffectsRenderer {
                 if (w > 1e-4f) {
                     val sx = (inv[0] * dx + inv[1] * dy + inv[2]) / w + cx
                     val sy = (inv[3] * dx + inv[4] * dy + inv[5]) / w + cy
-                    val sampled = UnifiedEffectsProcessor.sampleArgbBilinearTransparent(srcPixels, width, height, sx, sy)
+                    val sampled = UnifiedEffectsProcessor.sampleArgbBilinearTransparent(fgPixels, width, height, sx, sy)
                     val a = (sampled ushr 24) and 0xFF
                     if (a <= 0) {
                         outPixels[idx] = 0
                     } else {
-                        // Subtle physically-consistent shading across tilted depth axis
                         val vNorm = (sy / height.coerceAtLeast(1)).coerceIn(0f, 1f)
                         val shade = (1f - (1f - vNorm) * 0.28f * t).coerceIn(0.65f, 1.05f)
                         val highlight = (vNorm * 16f * t)
@@ -486,15 +470,14 @@ object SurfaceDepthEffectsRenderer {
     }
 
     /**
-     * Generates a clean centered 3x3 CPU projective perspective matrix.
+     * Generates a clean centered 3x3 CPU projective perspective matrix at 1:1 base scale.
      */
     private fun createPerspectiveMatrix(depth: Float, maxDim: Float): FloatArray {
-        val pX = (depth * 0.28f) / maxDim
-        val pY = -(depth * 0.55f) / maxDim
-        val scale = (1f - depth * 0.20f).coerceIn(0.76f, 0.96f)
+        val pX = (depth * 0.14f) / maxDim
+        val pY = -(depth * 0.28f) / maxDim
         return floatArrayOf(
-            scale, 0.04f * depth, 0f,
-            0f, scale * (1f - depth * 0.08f), 0f,
+            1f, 0.03f * depth, 0f,
+            0f, 1f, 0f,
             pX, pY, 1f
         )
     }

@@ -11,7 +11,7 @@ import kotlin.math.sqrt
 /**
  * Pure CPU 3D Drop Shadow engine using an optimized separable Gaussian Blur
  * strictly over FloatArray alpha buffers, then compositing the untouched original
- * foreground object crisply on top.
+ * foreground object crisply on top at 1:1 size and position.
  */
 object DropShadowEngine {
 
@@ -23,25 +23,26 @@ object DropShadowEngine {
         maxOffset * (depth.coerceIn(0f, 100f) / 100f)
 
     fun render(
-        srcPixels: IntArray,
-        alphaMask: FloatArray,
-        width: Int,
-        height: Int,
-        hasAlphaMask: Boolean,
+        fgPixels: IntArray,
+        fgAlpha: FloatArray,
+        outWidth: Int,
+        outHeight: Int,
+        refWidth: Int,
+        refHeight: Int,
         profile: DepthEffectProfile,
         depth: Float,
         shadowBuffer: FloatArray,
         tempBuffer: FloatArray,
         outPixels: IntArray
     ) {
-        val count = width * height
+        val count = outWidth * outHeight
         val depthNorm = (depth.coerceIn(0f, 100f) / 100f)
         if (depthNorm <= 0.001f) {
-            System.arraycopy(srcPixels, 0, outPixels, 0, count)
+            System.arraycopy(fgPixels, 0, outPixels, 0, count)
             return
         }
 
-        val minDim = min(width, height).toFloat().coerceAtLeast(1f)
+        val minDim = min(refWidth, refHeight).toFloat().coerceAtLeast(1f)
         val dirLen = sqrt(profile.dirX * profile.dirX + profile.dirY * profile.dirY).coerceAtLeast(1e-5f)
         val ux = profile.dirX / dirLen
         val uy = profile.dirY / dirLen
@@ -54,92 +55,24 @@ object DropShadowEngine {
         val sigma = ((minDim * profile.blurSigmaFraction) * (0.35f + 0.85f * depthNorm)).coerceAtLeast(0.8f)
         val opacity = (profile.maxShadowOpacity * (0.25f + 0.75f * depthNorm)).coerceIn(0f, 1f)
 
-        // For opaque rectangular images, slightly elevate the foreground card inside software bounds
-        // so the crisp 3D blurred drop shadow behind it is clearly visible!
-        if (!hasAlphaMask) {
-            renderOpaqueCardShadow(
-                srcPixels = srcPixels,
-                width = width,
-                height = height,
-                offX = offX,
-                offY = offY,
-                sigma = sigma,
-                opacity = opacity,
-                shadowBuffer = shadowBuffer,
-                tempBuffer = tempBuffer,
-                outPixels = outPixels
-            )
-            return
-        }
-
         // Shift foreground alpha mask along (+offX, +offY) using bilinear sampling
-        for (y in 0 until height) {
-            val row = y * width
+        for (y in 0 until outHeight) {
+            val row = y * outWidth
             val sy = y - offY
-            for (x in 0 until width) {
+            for (x in 0 until outWidth) {
                 val sx = x - offX
-                shadowBuffer[row + x] = AlphaMaskGenerator.sampleBilinear(alphaMask, width, height, sx, sy)
+                shadowBuffer[row + x] = AlphaMaskGenerator.sampleBilinear(fgAlpha, outWidth, outHeight, sx, sy)
             }
         }
 
         // Optimized separable 1D Gaussian blur (horizontal + vertical passes)
-        applySeparableGaussianBlur(shadowBuffer, tempBuffer, width, height, sigma)
+        applySeparableGaussianBlur(shadowBuffer, tempBuffer, outWidth, outHeight, sigma)
 
         // Composite original untouched foreground strictly above the soft blurred shadow
         for (i in 0 until count) {
             val sa = (shadowBuffer[i] * opacity * 255f).toInt().coerceIn(0, 255)
             val shadowArgb = if (sa > 0) (sa shl 24) else 0 // Pure black soft shadow RGB=(0,0,0)
-            outPixels[i] = CPUImageCompositor.compositeSrcOver(srcPixels[i], shadowArgb)
-        }
-    }
-
-    private fun renderOpaqueCardShadow(
-        srcPixels: IntArray,
-        width: Int,
-        height: Int,
-        offX: Float,
-        offY: Float,
-        sigma: Float,
-        opacity: Float,
-        shadowBuffer: FloatArray,
-        tempBuffer: FloatArray,
-        outPixels: IntArray
-    ) {
-        val marginX = (offX + sigma * 1.4f).coerceAtMost(width * 0.22f)
-        val marginY = (offY + sigma * 1.4f).coerceAtMost(height * 0.22f)
-        val cardW = (width - marginX).coerceAtLeast(1f)
-        val cardH = (height - marginY).coerceAtLeast(1f)
-        val scaleX = (width - 1f) / (cardW - 1f).coerceAtLeast(1f)
-        val scaleY = (height - 1f) / (cardH - 1f).coerceAtLeast(1f)
-
-        // Generate elevated rectangular shadow mask shifted by (+offX, +offY)
-        for (y in 0 until height) {
-            val row = y * width
-            val sy = y - offY
-            val insideY = sy >= 0f && sy < cardH
-            for (x in 0 until width) {
-                val sx = x - offX
-                shadowBuffer[row + x] = if (insideY && sx >= 0f && sx < cardW) 1f else 0f
-            }
-        }
-
-        applySeparableGaussianBlur(shadowBuffer, tempBuffer, width, height, sigma)
-
-        for (y in 0 until height) {
-            val row = y * width
-            for (x in 0 until width) {
-                val idx = row + x
-                val sa = (shadowBuffer[idx] * opacity * 255f).toInt().coerceIn(0, 255)
-                val shadowArgb = if (sa > 0) (sa shl 24) else 0
-                if (x < cardW && y < cardH) {
-                    val sx = (x * scaleX).coerceIn(0f, (width - 1).toFloat())
-                    val sy = (y * scaleY).coerceIn(0f, (height - 1).toFloat())
-                    val fg = CPUImageCompositor.sampleColorBilinear(srcPixels, width, height, sx, sy)
-                    outPixels[idx] = CPUImageCompositor.compositeSrcOver(fg, shadowArgb)
-                } else {
-                    outPixels[idx] = shadowArgb
-                }
-            }
+            outPixels[i] = CPUImageCompositor.compositeSrcOver(fgPixels[i], shadowArgb)
         }
     }
 

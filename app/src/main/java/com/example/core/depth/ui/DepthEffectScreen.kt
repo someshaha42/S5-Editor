@@ -18,6 +18,7 @@ import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectEngine
 import com.example.core.depth.DepthEffectType
 import com.example.core.depth.DepthRenderQuality
+import com.example.core.depth.processing.RenderedEffectFrame
 import com.example.ui.theme.LocalS5Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -29,13 +30,16 @@ import kotlinx.coroutines.launch
 
 data class DepthPreviewUiState(
     val selectedType: DepthEffectType? = null,
-    val previewBitmap: Bitmap? = null,
+    val previewFrame: RenderedEffectFrame? = null,
     val thumbnails: Map<DepthEffectType, Bitmap> = emptyMap(),
     val isGeneratingThumbnails: Boolean = false,
     val isProcessingPreview: Boolean = false,
     val isRenderingFinal: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val previewBitmap: Bitmap?
+        get() = previewFrame?.bitmap
+}
 
 /**
  * Manages cancellable background CPU calculations for the 4 3D Depth Effects.
@@ -89,12 +93,12 @@ class DepthEffectPreviewViewModel(
         previewJob = viewModelScope.launch {
             _uiState.update { it.copy(isProcessingPreview = true) }
             try {
-                val bmp = engine.process(
+                val frame = engine.processFrame(
                     sourceBitmap = sourceBitmap,
                     effect = effect,
                     quality = DepthRenderQuality.PREVIEW
                 )
-                _uiState.update { it.copy(previewBitmap = bmp, isProcessingPreview = false, errorMessage = null) }
+                _uiState.update { it.copy(previewFrame = frame, isProcessingPreview = false, errorMessage = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -103,11 +107,11 @@ class DepthEffectPreviewViewModel(
         }
     }
 
-    suspend fun renderFinal(sourceBitmap: Bitmap, effect: DepthEffectData): Bitmap? {
+    suspend fun renderFinal(sourceBitmap: Bitmap, effect: DepthEffectData): RenderedEffectFrame? {
         if (effect.type == null) return null
         _uiState.update { it.copy(isRenderingFinal = true, errorMessage = null) }
         return try {
-            engine.process(
+            engine.processFrame(
                 sourceBitmap = sourceBitmap,
                 effect = effect,
                 quality = DepthRenderQuality.FINAL
@@ -129,7 +133,7 @@ class DepthEffectPreviewViewModel(
 
     fun clearPreview() {
         previewJob?.cancel()
-        _uiState.update { it.copy(selectedType = null, previewBitmap = null, isProcessingPreview = false) }
+        _uiState.update { it.copy(selectedType = null, previewFrame = null, isProcessingPreview = false) }
     }
 
     override fun onCleared() {

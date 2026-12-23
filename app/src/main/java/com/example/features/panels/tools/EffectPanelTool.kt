@@ -31,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -119,15 +118,12 @@ fun EffectPanelBody(
     draftEmbossEffect: EmbossEffectData,
     savedEmbossEffect: EmbossEffectData?,
     isShowingSettings: Boolean,
-    sourceBitmap: Bitmap?,
-    previewBitmap: Bitmap?,
     unifiedThumbnails: Map<UnifiedEffectType, Bitmap>,
     depthThumbnails: Map<DepthEffectType, Bitmap>,
     embossThumbnails: Map<EmbossStyle, Bitmap>,
     isGeneratingThumbnails: Boolean,
     isProcessingPreview: Boolean,
     isRenderingFinal: Boolean,
-    showBeforeComparison: Boolean,
     errorMessage: String?,
     onSelectUnifiedEffect: (UnifiedEffectType) -> Unit,
     onUnifiedIntensityChange: (Float) -> Unit,
@@ -138,7 +134,6 @@ fun EffectPanelBody(
     onExtrusionColorChange: (Long) -> Unit,
     onSelectEmbossStyle: (EmbossStyle) -> Unit,
     onEmbossDepthChange: (Float) -> Unit,
-    onToggleBeforeComparison: (Boolean) -> Unit,
     onBackToGallery: () -> Unit,
     onClearEffect: () -> Unit,
     modifier: Modifier = Modifier
@@ -283,12 +278,6 @@ fun EffectPanelBody(
                 activeEmbossStyle != null -> activeEmbossStyle.description
                 else -> ""
             }
-            val fallbackThumb = when {
-                activeUnifiedType != null -> unifiedThumbnails[activeUnifiedType]
-                activeDepthType != null -> depthThumbnails[activeDepthType]
-                activeEmbossStyle != null -> embossThumbnails[activeEmbossStyle]
-                else -> null
-            }
 
             Column(
                 modifier = Modifier
@@ -344,15 +333,6 @@ fun EffectPanelBody(
                         )
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-
-                BeforeAfterComparisonRow(
-                    sourceBitmap = sourceBitmap,
-                    afterBitmap = previewBitmap ?: fallbackThumb,
-                    showBeforeOnCanvas = showBeforeComparison,
-                    onSelectBeforeOnCanvas = onToggleBeforeComparison
-                )
 
                 Spacer(Modifier.height(10.dp))
 
@@ -488,132 +468,6 @@ fun EffectPanelBody(
                 Spacer(Modifier.height(10.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun BeforeAfterComparisonRow(
-    sourceBitmap: Bitmap?,
-    afterBitmap: Bitmap?,
-    showBeforeOnCanvas: Boolean,
-    onSelectBeforeOnCanvas: (Boolean) -> Unit
-) {
-    val palette = LocalS5Palette.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.cardSurface)
-            .border(1.dp, palette.borderSubtle.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-            .padding(8.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Compare,
-                contentDescription = "Before and After",
-                tint = palette.textSecondary,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = "Before & After",
-                color = palette.textPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 11.5.sp
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ComparisonTile(
-                label = "Before",
-                bitmap = sourceBitmap,
-                isActive = showBeforeOnCanvas,
-                onClick = { onSelectBeforeOnCanvas(true) },
-                testTag = "effect_compare_before",
-                modifier = Modifier.weight(1f)
-            )
-            ComparisonTile(
-                label = "After",
-                bitmap = afterBitmap,
-                isActive = !showBeforeOnCanvas,
-                onClick = { onSelectBeforeOnCanvas(false) },
-                testTag = "effect_compare_after",
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ComparisonTile(
-    label: String,
-    bitmap: Bitmap?,
-    isActive: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalS5Palette.current
-    val imageBitmap = remember(bitmap) { bitmap?.takeIf { !it.isRecycled }?.asImageBitmap() }
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.cardElevated)
-            .border(
-                width = if (isActive) 1.5.dp else 1.dp,
-                color = if (isActive) palette.selectionBorder else palette.borderSubtle.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(10.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(5.dp)
-            .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(SampleCardSurfaceBrush),
-            contentAlignment = Alignment.Center
-        ) {
-            if (imageBitmap != null) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = label,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(2.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = label,
-                    tint = Color(0xFF64748B),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = if (isActive) palette.textPrimary else palette.textSecondary,
-            fontFamily = InterFont,
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.sp
-        )
     }
 }
 

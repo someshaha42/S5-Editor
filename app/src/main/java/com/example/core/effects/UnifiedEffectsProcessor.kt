@@ -351,45 +351,29 @@ object UnifiedEffectsProcessor {
     }
 
     /**
-     * Scales an opaque rectangular photo inward slightly into a padded virtual foreground
-     * inside software pixel arrays so surrounding/behind shadows are clearly visible.
-     * Transparent alpha objects (text, drawings, PNGs) bypass padding and keep exact pixels.
+     * Expands an opaque rectangular object's surrounding canvas outward by [padPx] on all 4 sides
+     * while copying the original foreground pixels 100% 1:1 (zero scaling, zero shrinking, zero shift).
+     * Effects cast outside the object boundary render cleanly into the transparent outer bleed ring.
      */
-    fun buildPaddedOpaqueFrame(
+    fun expandOpaqueFrameUnscaled(
         srcPixels: IntArray,
-        width: Int,
-        height: Int,
-        padLeft: Float,
-        padTop: Float,
-        padRight: Float,
-        padBottom: Float,
+        srcWidth: Int,
+        srcHeight: Int,
+        padPx: Int,
         outFgPixels: IntArray,
         outFgAlpha: FloatArray
     ) {
-        val innerW = (width - padLeft - padRight).coerceAtLeast(16f)
-        val innerH = (height - padTop - padBottom).coerceAtLeast(16f)
-        val scaleX = (width - 1f) / (innerW - 1f).coerceAtLeast(1f)
-        val scaleY = (height - 1f) / (innerH - 1f).coerceAtLeast(1f)
+        val outWidth = srcWidth + 2 * padPx
+        val outHeight = srcHeight + 2 * padPx
+        val outCount = outWidth * outHeight
+        java.util.Arrays.fill(outFgPixels, 0, outCount, 0)
+        java.util.Arrays.fill(outFgAlpha, 0, outCount, 0f)
 
-        val rightEdge = padLeft + innerW
-        val bottomEdge = padTop + innerH
-
-        for (y in 0 until height) {
-            val row = y * width
-            val inY = y >= padTop && y < bottomEdge
-            for (x in 0 until width) {
-                val idx = row + x
-                if (inY && x >= padLeft && x < rightEdge) {
-                    val sx = ((x - padLeft) * scaleX).coerceIn(0f, (width - 1).toFloat())
-                    val sy = ((y - padTop) * scaleY).coerceIn(0f, (height - 1).toFloat())
-                    val c = CPUImageCompositor.sampleColorBilinear(srcPixels, width, height, sx, sy)
-                    outFgPixels[idx] = c
-                    outFgAlpha[idx] = 1f
-                } else {
-                    outFgPixels[idx] = 0
-                    outFgAlpha[idx] = 0f
-                }
-            }
+        for (sy in 0 until srcHeight) {
+            val srcRow = sy * srcWidth
+            val dstRow = (sy + padPx) * outWidth + padPx
+            System.arraycopy(srcPixels, srcRow, outFgPixels, dstRow, srcWidth)
+            java.util.Arrays.fill(outFgAlpha, dstRow, dstRow + srcWidth, 1f)
         }
     }
 

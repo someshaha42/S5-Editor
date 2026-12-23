@@ -2,8 +2,22 @@ package com.example.core.depth.processing
 
 import android.graphics.Bitmap
 import android.os.Build
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Software Bitmap paired with normalized outward bleed fractions relative to the original
+ * foreground object width/height, so effects cast outside bounds never shrink or shift the object.
+ */
+data class RenderedEffectFrame(
+    val bitmap: Bitmap,
+    val padFracX: Float = 0f,
+    val padFracY: Float = 0f
+) {
+    val hasOutwardPadding: Boolean
+        get() = padFracX > 0.0001f || padFracY > 0.0001f
+}
 
 /**
  * Software Bitmap safety helpers, bulk pixel reads/writes, and Porter-Duff SrcOver
@@ -32,6 +46,32 @@ object CPUImageCompositor {
         val targetW = (soft.width * scale).roundToInt().coerceAtLeast(1)
         val targetH = (soft.height * scale).roundToInt().coerceAtLeast(1)
         return ensureSoftwareBitmap(Bitmap.createScaledBitmap(soft, targetW, targetH, true))
+    }
+
+    fun centerCropToAspect(source: Bitmap, targetAspect: Float): Bitmap {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0 || targetAspect <= 0f) {
+            return source
+        }
+        val currentAspect = source.width.toFloat() / source.height.toFloat()
+        if (abs(currentAspect - targetAspect) <= 0.015f) {
+            return source
+        }
+        val cropW: Int
+        val cropH: Int
+        val cropX: Int
+        val cropY: Int
+        if (currentAspect > targetAspect) {
+            cropH = source.height
+            cropW = (cropH * targetAspect).roundToInt().coerceIn(1, source.width)
+            cropX = ((source.width - cropW) / 2).coerceAtLeast(0)
+            cropY = 0
+        } else {
+            cropW = source.width
+            cropH = (cropW / targetAspect).roundToInt().coerceIn(1, source.height)
+            cropX = 0
+            cropY = ((source.height - cropH) / 2).coerceAtLeast(0)
+        }
+        return ensureSoftwareBitmap(Bitmap.createBitmap(source, cropX, cropY, cropW, cropH))
     }
 
     fun createOutputBitmap(pixels: IntArray, width: Int, height: Int): Bitmap {

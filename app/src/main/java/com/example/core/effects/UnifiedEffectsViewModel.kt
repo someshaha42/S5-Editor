@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.depth.processing.RenderedEffectFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,17 +15,19 @@ import kotlinx.coroutines.launch
 
 data class UnifiedEffectsUiState(
     val thumbnails: Map<UnifiedEffectType, Bitmap> = emptyMap(),
-    val previewBitmap: Bitmap? = null,
+    val previewFrame: RenderedEffectFrame? = null,
     val isGeneratingThumbnails: Boolean = false,
     val isProcessingPreview: Boolean = false,
     val isRenderingFinal: Boolean = false,
-    val showBeforeComparison: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val previewBitmap: Bitmap?
+        get() = previewFrame?.bitmap
+}
 
 /**
  * Manages asynchronous CPU thumbnail generation, cancellable latest-wins live preview rendering,
- * Before/After comparison toggle state, and full-resolution FINAL rendering for all 12 unified effects.
+ * and full-resolution FINAL rendering for all 12 unified effects.
  */
 class UnifiedEffectsViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -64,18 +67,18 @@ class UnifiedEffectsViewModel(application: Application) : AndroidViewModel(appli
     fun updatePreview(sourceBitmap: Bitmap?, effect: UnifiedEffectData) {
         previewJob?.cancel()
         if (sourceBitmap == null || !effect.isActive) {
-            _uiState.update { it.copy(previewBitmap = null, isProcessingPreview = false, errorMessage = null) }
+            _uiState.update { it.copy(previewFrame = null, isProcessingPreview = false, errorMessage = null) }
             return
         }
         previewJob = viewModelScope.launch {
             _uiState.update { it.copy(isProcessingPreview = true, errorMessage = null) }
             try {
-                val rendered = engine.process(
+                val rendered = engine.processFrame(
                     sourceBitmap = sourceBitmap,
                     effect = effect,
                     quality = EffectRenderQuality.PREVIEW
                 )
-                _uiState.update { it.copy(previewBitmap = rendered, isProcessingPreview = false) }
+                _uiState.update { it.copy(previewFrame = rendered, isProcessingPreview = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -84,15 +87,11 @@ class UnifiedEffectsViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun setShowBeforeComparison(showBefore: Boolean) {
-        _uiState.update { it.copy(showBeforeComparison = showBefore) }
-    }
-
-    suspend fun renderFinal(sourceBitmap: Bitmap, effect: UnifiedEffectData): Bitmap? {
+    suspend fun renderFinal(sourceBitmap: Bitmap, effect: UnifiedEffectData): RenderedEffectFrame? {
         if (!effect.isActive) return null
         _uiState.update { it.copy(isRenderingFinal = true, errorMessage = null) }
         return try {
-            engine.process(
+            engine.processFrame(
                 sourceBitmap = sourceBitmap,
                 effect = effect,
                 quality = EffectRenderQuality.FINAL
@@ -116,9 +115,8 @@ class UnifiedEffectsViewModel(application: Application) : AndroidViewModel(appli
         previewJob?.cancel()
         _uiState.update {
             it.copy(
-                previewBitmap = null,
+                previewFrame = null,
                 isProcessingPreview = false,
-                showBeforeComparison = false,
                 errorMessage = null
             )
         }

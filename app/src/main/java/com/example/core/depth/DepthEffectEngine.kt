@@ -6,13 +6,18 @@ import com.example.core.depth.inflated.Inflated3DEngine
 import com.example.core.depth.inset.InsetDepthEngine
 import com.example.core.depth.processing.AlphaMaskGenerator
 import com.example.core.depth.processing.CPUImageCompositor
+import com.example.core.depth.processing.RenderedEffectFrame
 import com.example.core.depth.shadow.DropShadowEngine
+import com.example.core.effects.UnifiedEffectsProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Unified native Kotlin CPU-based 3D Depth Effects Engine.
@@ -22,17 +27,21 @@ import kotlinx.coroutines.withContext
  *  - [Inflated3DEngine] (Inflated 3D)
  *  - [DropShadowEngine] (3D Drop Shadow)
  *
- * Uses reusable IntArray/FloatArray buffers, runs exclusively on Dispatchers.Default,
- * and honors coroutine cancellation for instant slider responsiveness.
+ * Keeps foreground size & position 100% locked via outward canvas expansion on opaque layers,
+ * uses reusable IntArray/FloatArray buffers on Dispatchers.Default, and honors cancellation.
  */
 class DepthEffectEngine {
 
     private val mutex = Mutex()
 
-    private var capacity = 0
+    private var srcCapacity = 0
     private var srcPixels = IntArray(0)
-    private var outPixels = IntArray(0)
     private var alphaMask = FloatArray(0)
+
+    private var outCapacity = 0
+    private var outPixels = IntArray(0)
+    private var fgPixels = IntArray(0)
+    private var fgAlpha = FloatArray(0)
     private var lumBuffer = FloatArray(0)
     private var distBuffer = FloatArray(0)
     private var tempBuffer = FloatArray(0)
@@ -43,38 +52,46 @@ class DepthEffectEngine {
     private var nyBuffer = FloatArray(0)
     private var nzBuffer = FloatArray(0)
 
-    private fun ensureCapacity(count: Int) {
-        if (count <= capacity) return
-        capacity = count
-        srcPixels = IntArray(count)
-        outPixels = IntArray(count)
-        alphaMask = FloatArray(count)
-        lumBuffer = FloatArray(count)
-        distBuffer = FloatArray(count)
-        tempBuffer = FloatArray(count)
-        heightBuffer = FloatArray(count)
-        gxBuffer = FloatArray(count)
-        gyBuffer = FloatArray(count)
-        nxBuffer = FloatArray(count)
-        nyBuffer = FloatArray(count)
-        nzBuffer = FloatArray(count)
+    private fun ensureSrcCapacity(srcCount: Int) {
+        if (srcCount <= srcCapacity) return
+        srcCapacity = srcCount
+        srcPixels = IntArray(srcCount)
+        alphaMask = FloatArray(srcCount)
     }
 
-    suspend fun process(
+    private fun ensureOutCapacity(outCount: Int) {
+        if (outCount <= outCapacity) return
+        outCapacity = outCount
+        outPixels = IntArray(outCount)
+        fgPixels = IntArray(outCount)
+        fgAlpha = FloatArray(outCount)
+        lumBuffer = FloatArray(outCount)
+        distBuffer = FloatArray(outCount)
+        tempBuffer = FloatArray(outCount)
+        heightBuffer = FloatArray(outCount)
+        gxBuffer = FloatArray(outCount)
+        gyBuffer = FloatArray(outCount)
+        nxBuffer = FloatArray(outCount)
+        nyBuffer = FloatArray(outCount)
+        nzBuffer = FloatArray(outCount)
+    }
+
+    suspend fun processFrame(
         sourceBitmap: Bitmap,
         effect: DepthEffectData,
         quality: DepthRenderQuality = DepthRenderQuality.PREVIEW
-    ): Bitmap = withContext(Dispatchers.Default) {
+    ): RenderedEffectFrame = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
 
-        val type = effect.type ?: return@withContext CPUImageCompositor.ensureSoftwareBitmap(sourceBitmap)
+        val type = effect.type
+            ?: return@withContext RenderedEffectFrame(CPUImageCompositor.ensureSoftwareBitmap(sourceBitmap))
         val working = CPUImageCompositor.prepareWorkingBitmap(sourceBitmap, quality.maxDimension)
         val w = working.width.coerceAtLeast(1)
         val h = working.height.coerceAtLeast(1)
         val rawCount = w * h
 
         val safeWorking = if (quality == DepthRenderQuality.FINAL && rawCount > MAX_SAFE_PIXELS) {
-            val scale = kotlin.math.sqrt(MAX_SAFE_PIXELS.toFloat() / rawCount.toFloat())
+            val scale = sqrt(MAX_SAFE_PIXELS.toFloat() / rawCount.toFloat())
             val sw = (w * scale).toInt().coerceAtLeast(1)
             val sh = (h * scale).toInt().coerceAtLeast(1)
             CPUImageCompositor.ensureSoftwareBitmap(Bitmap.createScaledBitmap(working, sw, sh, true))
@@ -82,16 +99,39 @@ class DepthEffectEngine {
             working
         }
 
-        val width = safeWorking.width
-        val height = safeWorking.height
-        val count = width * height
+        val srcW = safeWorking.width
+        val srcH = safeWorking.height
+        val srcCount = srcW * srcH
         val profile = DepthEffectProfile.forType(type)
 
         mutex.withLock {
             currentCoroutineContext().ensureActive()
-            ensureCapacity(count)
-            safeWorking.getPixels(srcPixels, 0, width, 0, 0, width, height)
-            val hasAlpha = AlphaMaskGenerator.extractAlphaMask(srcPixels, width, height, alphaMask)
+            ensureSrcCapacity(srcCount)
+            safeWorking.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+            val hasAlpha = AlphaMaskGenerator.extractAlphaMask(srcPixels, srcW, srcH, alphaMask)
+            val clampedDepth = effect.clampedDepth()
+
+            if (clampedDepth <= 0.05f) {
+                ensureOutCapacity(srcCount)
+                System.arraycopy(srcPixels, 0, outPixels, 0, srcCount)
+                val outBmp = CPUImageCompositor.createOutputBitmap(outPixels, srcW, srcH)
+                return@withLock RenderedEffectFrame(outBmp, 0f, 0f)
+            }
+
+            val needsOutwardExpand = !hasAlpha && (
+                type == DepthEffectType.SOLID_COLOR_EXTRUSION ||
+                    type == DepthEffectType.DROP_SHADOW_3D
+                )
+            val padPx = if (needsOutwardExpand) {
+                (min(srcW, srcH) * 0.24f).roundToInt().coerceIn(16, 220)
+            } else {
+                0
+            }
+
+            val outW = srcW + 2 * padPx
+            val outH = srcH + 2 * padPx
+            val outCount = outW * outH
+            ensureOutCapacity(outCount)
 
             currentCoroutineContext().ensureActive()
 
@@ -99,11 +139,12 @@ class DepthEffectEngine {
                 DepthEffectType.SOLID_COLOR_EXTRUSION -> ExtrusionEngine.render(
                     srcPixels = srcPixels,
                     alphaMask = alphaMask,
-                    width = width,
-                    height = height,
+                    srcWidth = srcW,
+                    srcHeight = srcH,
+                    padPx = padPx,
                     hasAlphaMask = hasAlpha,
                     profile = profile,
-                    depth = effect.clampedDepth(),
+                    depth = clampedDepth,
                     colorBlend = effect.clampedColorBlend(),
                     solidColorArgb = effect.solidColorArgb,
                     outPixels = outPixels
@@ -112,11 +153,11 @@ class DepthEffectEngine {
                 DepthEffectType.INSET_DEPTH -> InsetDepthEngine.render(
                     srcPixels = srcPixels,
                     alphaMask = alphaMask,
-                    width = width,
-                    height = height,
+                    width = srcW,
+                    height = srcH,
                     hasAlphaMask = hasAlpha,
                     profile = profile,
-                    depth = effect.clampedDepth(),
+                    depth = clampedDepth,
                     lumBuffer = lumBuffer,
                     distBuffer = distBuffer,
                     tempBuffer = tempBuffer,
@@ -132,11 +173,11 @@ class DepthEffectEngine {
                 DepthEffectType.INFLATED_3D -> Inflated3DEngine.render(
                     srcPixels = srcPixels,
                     alphaMask = alphaMask,
-                    width = width,
-                    height = height,
+                    width = srcW,
+                    height = srcH,
                     hasAlphaMask = hasAlpha,
                     profile = profile,
-                    depth = effect.clampedDepth(),
+                    depth = clampedDepth,
                     lumBuffer = lumBuffer,
                     distBuffer = distBuffer,
                     tempBuffer = tempBuffer,
@@ -149,24 +190,55 @@ class DepthEffectEngine {
                     outPixels = outPixels
                 )
 
-                DepthEffectType.DROP_SHADOW_3D -> DropShadowEngine.render(
-                    srcPixels = srcPixels,
-                    alphaMask = alphaMask,
-                    width = width,
-                    height = height,
-                    hasAlphaMask = hasAlpha,
-                    profile = profile,
-                    depth = effect.clampedDepth(),
-                    shadowBuffer = distBuffer,
-                    tempBuffer = tempBuffer,
-                    outPixels = outPixels
-                )
+                DepthEffectType.DROP_SHADOW_3D -> {
+                    val activeFg: IntArray
+                    val activeAlpha: FloatArray
+                    if (padPx > 0) {
+                        UnifiedEffectsProcessor.expandOpaqueFrameUnscaled(
+                            srcPixels = srcPixels,
+                            srcWidth = srcW,
+                            srcHeight = srcH,
+                            padPx = padPx,
+                            outFgPixels = fgPixels,
+                            outFgAlpha = fgAlpha
+                        )
+                        activeFg = fgPixels
+                        activeAlpha = fgAlpha
+                    } else {
+                        activeFg = srcPixels
+                        activeAlpha = alphaMask
+                    }
+                    DropShadowEngine.render(
+                        fgPixels = activeFg,
+                        fgAlpha = activeAlpha,
+                        outWidth = outW,
+                        outHeight = outH,
+                        refWidth = srcW,
+                        refHeight = srcH,
+                        profile = profile,
+                        depth = clampedDepth,
+                        shadowBuffer = distBuffer,
+                        tempBuffer = tempBuffer,
+                        outPixels = outPixels
+                    )
+                }
             }
 
             currentCoroutineContext().ensureActive()
-            CPUImageCompositor.createOutputBitmap(outPixels, width, height)
+            val bmp = CPUImageCompositor.createOutputBitmap(outPixels, outW, outH)
+            RenderedEffectFrame(
+                bitmap = bmp,
+                padFracX = if (padPx > 0) padPx.toFloat() / srcW.toFloat() else 0f,
+                padFracY = if (padPx > 0) padPx.toFloat() / srcH.toFloat() else 0f
+            )
         }
     }
+
+    suspend fun process(
+        sourceBitmap: Bitmap,
+        effect: DepthEffectData,
+        quality: DepthRenderQuality = DepthRenderQuality.PREVIEW
+    ): Bitmap = processFrame(sourceBitmap, effect, quality).bitmap
 
     /**
      * Generates a compact sample thumbnail for the Effect gallery grid using a local buffer set
@@ -207,8 +279,9 @@ class DepthEffectEngine {
             DepthEffectType.SOLID_COLOR_EXTRUSION -> ExtrusionEngine.render(
                 srcPixels = tSrc,
                 alphaMask = tAlpha,
-                width = w,
-                height = h,
+                srcWidth = w,
+                srcHeight = h,
+                padPx = 0,
                 hasAlphaMask = hasAlpha,
                 profile = profile,
                 depth = previewDepth,
@@ -255,11 +328,12 @@ class DepthEffectEngine {
                 outPixels = tOut
             )
             DepthEffectType.DROP_SHADOW_3D -> DropShadowEngine.render(
-                srcPixels = tSrc,
-                alphaMask = tAlpha,
-                width = w,
-                height = h,
-                hasAlphaMask = hasAlpha,
+                fgPixels = tSrc,
+                fgAlpha = tAlpha,
+                outWidth = w,
+                outHeight = h,
+                refWidth = w,
+                refHeight = h,
                 profile = profile,
                 depth = previewDepth,
                 shadowBuffer = tDist,
@@ -272,10 +346,13 @@ class DepthEffectEngine {
     }
 
     fun releaseCaches() {
-        capacity = 0
+        srcCapacity = 0
+        outCapacity = 0
         srcPixels = IntArray(0)
-        outPixels = IntArray(0)
         alphaMask = FloatArray(0)
+        outPixels = IntArray(0)
+        fgPixels = IntArray(0)
+        fgAlpha = FloatArray(0)
         lumBuffer = FloatArray(0)
         distBuffer = FloatArray(0)
         tempBuffer = FloatArray(0)
@@ -288,6 +365,6 @@ class DepthEffectEngine {
     }
 
     companion object {
-        private const val MAX_SAFE_PIXELS = 4_000_000
+        private const val MAX_SAFE_PIXELS = 720_000
     }
 }

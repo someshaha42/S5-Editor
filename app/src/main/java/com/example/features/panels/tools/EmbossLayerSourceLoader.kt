@@ -22,6 +22,8 @@ import com.example.R
 import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectEngine
 import com.example.core.depth.DepthRenderQuality
+import com.example.core.depth.processing.CPUImageCompositor
+import com.example.core.depth.processing.RenderedEffectFrame
 import com.example.core.effects.EffectRenderQuality
 import com.example.core.effects.UnifiedEffectData
 import com.example.core.effects.UnifiedEffectsEngine
@@ -45,7 +47,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Loads software ARGB_8888 Bitmaps for any [EditorLayer] so the CPU Emboss & Deboss Engine
+ * Loads software ARGB_8888 Bitmaps for any [EditorLayer] so the CPU Effect Engines
  * can process photos, video posters, text alpha masks, drawing strokes, and demo scenes uniformly.
  */
 object EmbossLayerSourceLoader {
@@ -61,47 +63,71 @@ object EmbossLayerSourceLoader {
     private val sharedDepthEngine by lazy { DepthEffectEngine() }
     private val sharedEmbossEngine by lazy { EmbossEngine() }
 
-    // Fast in-memory cache of CPU-processed bitmaps keyed by layerId + effect + sourceKey + quality tier
-    private val renderedCache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    // Fast in-memory cache of CPU-processed RenderedEffectFrames keyed by layerId + effect + sourceKey + quality tier
+    private val renderedCache = object : LruCache<String, RenderedEffectFrame>(48 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: RenderedEffectFrame): Int =
+            value.bitmap.allocationByteCount.coerceAtLeast(1)
     }
 
     private val sourceCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
-    fun buildSourceKey(layer: EditorLayer): String = when (layer.type) {
-        LayerType.TEXT -> "text:${layer.id}:${layer.textStyle.hashCode()}"
-        LayerType.DRAWING -> "draw:${layer.id}:${layer.drawingData.hashCode()}"
-        LayerType.VIDEO -> "video:${layer.mediaUri ?: layer.accentColorHex}"
-        else -> when {
-            layer.mediaUri != null -> "uri:${layer.mediaUri}"
-            layer.useDemoArt -> "demo:img_demo_scene"
-            else -> "solid:${layer.accentColorHex}"
+    fun buildSourceKey(layer: EditorLayer, targetAspectRatio: Float? = null): String {
+        val aspectTag = if (layer.type != LayerType.TEXT && layer.type != LayerType.DRAWING && targetAspectRatio != null && targetAspectRatio > 0f) {
+            "@ar${(targetAspectRatio * 1000f).roundToInt()}"
+        } else {
+            ""
         }
+        val base = when (layer.type) {
+            LayerType.TEXT -> "text:${layer.id}:${layer.textStyle.hashCode()}"
+            LayerType.DRAWING -> "draw:${layer.id}:${layer.drawingData.hashCode()}"
+            LayerType.VIDEO -> "video:${layer.mediaUri ?: layer.accentColorHex}"
+            else -> when {
+                layer.mediaUri != null -> "uri:${layer.mediaUri}"
+                layer.useDemoArt -> "demo:img_demo_scene"
+                else -> "solid:${layer.accentColorHex}"
+            }
+        }
+        return "$base$aspectTag"
     }
 
-    fun buildRenderKey(layer: EditorLayer, effect: EmbossEffectData, qualityTag: String = "FINAL"): String =
-        "${buildSourceKey(layer)}|emboss|${effect.style?.name}|${effect.clampedDepth().roundToInt()}|$qualityTag"
+    fun buildRenderKey(
+        layer: EditorLayer,
+        effect: EmbossEffectData,
+        qualityTag: String = "FINAL",
+        targetAspectRatio: Float? = null
+    ): String =
+        "${buildSourceKey(layer, targetAspectRatio)}|emboss|${effect.style?.name}|${effect.clampedDepth().roundToInt()}|$qualityTag"
 
-    fun buildDepthRenderKey(layer: EditorLayer, effect: DepthEffectData, qualityTag: String = "FINAL"): String =
-        "${buildSourceKey(layer)}|depth|${effect.type?.name}|${effect.clampedDepth().roundToInt()}|${effect.clampedColorBlend().roundToInt()}|${effect.solidColorArgb}|$qualityTag"
+    fun buildDepthRenderKey(
+        layer: EditorLayer,
+        effect: DepthEffectData,
+        qualityTag: String = "FINAL",
+        targetAspectRatio: Float? = null
+    ): String =
+        "${buildSourceKey(layer, targetAspectRatio)}|depth|${effect.type?.name}|${effect.clampedDepth().roundToInt()}|${effect.clampedColorBlend().roundToInt()}|${effect.solidColorArgb}|$qualityTag"
 
-    fun buildUnifiedEffectRenderKey(layer: EditorLayer, effect: UnifiedEffectData, qualityTag: String = "FINAL"): String =
-        "${buildSourceKey(layer)}|unified|${effect.type?.name}|${effect.clampedIntensity().roundToInt()}|${effect.shadowColorArgb}|$qualityTag"
+    fun buildUnifiedEffectRenderKey(
+        layer: EditorLayer,
+        effect: UnifiedEffectData,
+        qualityTag: String = "FINAL",
+        targetAspectRatio: Float? = null
+    ): String =
+        "${buildSourceKey(layer, targetAspectRatio)}|unified|${effect.type?.name}|${effect.clampedIntensity().roundToInt()}|${effect.shadowColorArgb}|$qualityTag"
 
-    fun getCachedRender(key: String): Bitmap? =
-        renderedCache.get(key)?.takeIf { !it.isRecycled }
+    fun getCachedRender(key: String): RenderedEffectFrame? =
+        renderedCache.get(key)?.takeIf { !it.bitmap.isRecycled }
 
-    fun getBestCachedRender(finalKey: String, previewKey: String): Pair<Bitmap, Boolean>? {
+    fun getBestCachedRender(finalKey: String, previewKey: String): Pair<RenderedEffectFrame, Boolean>? {
         getCachedRender(finalKey)?.let { return it to true }
         getCachedRender(previewKey)?.let { return it to false }
         return null
     }
 
-    fun putCachedRender(key: String, bitmap: Bitmap) {
-        if (!bitmap.isRecycled) {
-            renderedCache.put(key, bitmap)
+    fun putCachedRender(key: String, frame: RenderedEffectFrame) {
+        if (!frame.bitmap.isRecycled) {
+            renderedCache.put(key, frame)
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 cacheVersion++
             } else {
@@ -120,19 +146,21 @@ object EmbossLayerSourceLoader {
         savedUnified: UnifiedEffectData?,
         savedDepth: DepthEffectData?,
         savedEmboss: EmbossEffectData?,
-        finalKey: String
-    ): Bitmap? {
+        finalKey: String,
+        targetAspectRatio: Float? = null
+    ): RenderedEffectFrame? {
         getCachedRender(finalKey)?.let { return it }
-        val src = loadSourceBitmap(context, layer, maxDecodeDim = 900) ?: return null
-        val rendered: Bitmap? = when {
+        val src = loadSourceBitmap(context, layer, maxDecodeDim = 900, targetAspectRatio = targetAspectRatio)
+            ?: return null
+        val rendered: RenderedEffectFrame? = when {
             savedUnified != null && savedUnified.type != null -> {
                 try {
-                    sharedUnifiedEngine.process(src, savedUnified, EffectRenderQuality.FINAL)
+                    sharedUnifiedEngine.processFrame(src, savedUnified, EffectRenderQuality.FINAL)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     try {
-                        sharedUnifiedEngine.process(src, savedUnified, EffectRenderQuality.PREVIEW)
+                        sharedUnifiedEngine.processFrame(src, savedUnified, EffectRenderQuality.PREVIEW)
                     } catch (e2: CancellationException) {
                         throw e2
                     } catch (_: Throwable) {
@@ -142,12 +170,12 @@ object EmbossLayerSourceLoader {
             }
             savedDepth != null && savedDepth.type != null -> {
                 try {
-                    sharedDepthEngine.process(src, savedDepth, DepthRenderQuality.FINAL)
+                    sharedDepthEngine.processFrame(src, savedDepth, DepthRenderQuality.FINAL)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     try {
-                        sharedDepthEngine.process(src, savedDepth, DepthRenderQuality.PREVIEW)
+                        sharedDepthEngine.processFrame(src, savedDepth, DepthRenderQuality.PREVIEW)
                     } catch (e2: CancellationException) {
                         throw e2
                     } catch (_: Throwable) {
@@ -158,12 +186,12 @@ object EmbossLayerSourceLoader {
             savedEmboss != null && savedEmboss.style != null -> {
                 val depth = savedEmboss.clampedDepth()
                 try {
-                    sharedEmbossEngine.process(src, savedEmboss.style, depth, EmbossRenderQuality.FINAL)
+                    RenderedEffectFrame(sharedEmbossEngine.process(src, savedEmboss.style, depth, EmbossRenderQuality.FINAL))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     try {
-                        sharedEmbossEngine.process(src, savedEmboss.style, depth, EmbossRenderQuality.PREVIEW)
+                        RenderedEffectFrame(sharedEmbossEngine.process(src, savedEmboss.style, depth, EmbossRenderQuality.PREVIEW))
                     } catch (e2: CancellationException) {
                         throw e2
                     } catch (_: Throwable) {
@@ -173,7 +201,7 @@ object EmbossLayerSourceLoader {
             }
             else -> null
         }
-        if (rendered != null && !rendered.isRecycled) {
+        if (rendered != null && !rendered.bitmap.isRecycled) {
             putCachedRender(finalKey, rendered)
         }
         return rendered
@@ -182,9 +210,10 @@ object EmbossLayerSourceLoader {
     suspend fun loadSourceBitmap(
         context: Context,
         layer: EditorLayer,
-        maxDecodeDim: Int = 1080
+        maxDecodeDim: Int = 1080,
+        targetAspectRatio: Float? = null
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "${buildSourceKey(layer)}@$maxDecodeDim"
+        val key = "${buildSourceKey(layer, targetAspectRatio)}@$maxDecodeDim"
         sourceCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
         val loaded: Bitmap? = runCatching {
@@ -218,9 +247,18 @@ object EmbossLayerSourceLoader {
         }.getOrNull()
 
         if (loaded != null && !loaded.isRecycled) {
-            val soft = CPUImageProcessor.ensureSoftwareBitmap(loaded)
-            sourceCache.put(key, soft)
-            soft
+            val aspectMatched = if (
+                layer.type != LayerType.TEXT &&
+                layer.type != LayerType.DRAWING &&
+                targetAspectRatio != null &&
+                targetAspectRatio > 0f
+            ) {
+                CPUImageCompositor.centerCropToAspect(loaded, targetAspectRatio)
+            } else {
+                CPUImageProcessor.ensureSoftwareBitmap(loaded)
+            }
+            sourceCache.put(key, aspectMatched)
+            aspectMatched
         } else {
             null
         }
