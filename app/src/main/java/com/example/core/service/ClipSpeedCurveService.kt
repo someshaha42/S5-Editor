@@ -795,7 +795,20 @@ object ClipSpeedCurveService {
             FloatArray(n * 2) { if (it % 2 == 0) outDx[it / 2] else outDy[it / 2] }
     }
 
-    /** Solves cubic Bezier `(p0, p1, p2, p3)` at target x via fast bisection and returns `(y, dy/dx)`. */
+    /**
+     * Exact mathematical state of a Time-Remap curve at normalized timeline progress `t ∈ [0, 1]`:
+     * - [sourceProgress]: `T(t) ∈ [0, 1]` mapped directly to source video frame time
+     * - [curveSlope]: `dT(t)/dt` in normalized graph coordinates
+     * - [signedVelocity]: exact unclamped `v(t) = dS/dτ = (dT/dt) / durationFactor`
+     *   in source-seconds per output-second (`> 0` forward, `< 0` reverse, `0` flat hold).
+     */
+    data class TimeRemapSample(
+        val sourceProgress: Double,
+        val curveSlope: Double,
+        val signedVelocity: Double
+    )
+
+    /** Solves cubic Bezier `(p0, p1, p2, p3)` at target x via high-precision bisection and returns `(y, dy/dx)`. */
     private fun evaluateCubicBezierXY(
         x0: Double, y0: Double,
         cx1: Double, cy1: Double,
@@ -803,45 +816,67 @@ object ClipSpeedCurveService {
         x3: Double, y3: Double,
         targetX: Double
     ): Pair<Double, Double> {
-        val spanX = max(x3 - x0, 1e-9)
-        if (targetX <= x0) {
-            val slope = (cy1 - y0) / max(cx1 - x0, 1e-4)
-            return y0 to slope
-        }
-        if (targetX >= x3) {
-            val slope = (y3 - cy2) / max(x3 - cx2, 1e-4)
-            return y3 to slope
-        }
         // Keep control point X strictly inside [x0, x3] for a single-valued function of time
         val scx1 = cx1.coerceIn(x0, x3)
         val scx2 = cx2.coerceIn(x0, x3)
+        if (targetX <= x0) {
+            val dx0 = scx1 - x0
+            val dy0 = cy1 - y0
+            val slope = when {
+                abs(dx0) > 1e-6 -> dy0 / dx0
+                abs(dy0) < 1e-9 -> 0.0
+                else -> {
+                    val dxAlt = scx2 - x0
+                    if (abs(dxAlt) > 1e-6) (cy2 - y0) / dxAlt else 0.0
+                }
+            }
+            return y0 to slope
+        }
+        if (targetX >= x3) {
+            val dx3 = x3 - scx2
+            val dy3 = y3 - cy2
+            val slope = when {
+                abs(dx3) > 1e-6 -> dy3 / dx3
+                abs(dy3) < 1e-9 -> 0.0
+                else -> {
+                    val dxAlt = x3 - scx1
+                    if (abs(dxAlt) > 1e-6) (y3 - cy1) / dxAlt else 0.0
+                }
+            }
+            return y3 to slope
+        }
         var lo = 0.0
         var hi = 1.0
-        var u = ((targetX - x0) / spanX).coerceIn(0.0, 1.0)
-        repeat(18) {
-            val mu = 1.0 - u
-            val bx = mu * mu * mu * x0 + 3 * mu * mu * u * scx1 + 3 * mu * u * u * scx2 + u * u * u * x3
-            if (bx < targetX) lo = u else hi = u
-            u = 0.5 * (lo + hi)
+        repeat(26) {
+            val mid = 0.5 * (lo + hi)
+            val mm = 1.0 - mid
+            val bx = mm * mm * mm * x0 + 3 * mm * mm * mid * scx1 + 3 * mm * mid * mid * scx2 + mid * mid * mid * x3
+            if (bx < targetX) lo = mid else hi = mid
         }
+        val u = 0.5 * (lo + hi)
         val mu = 1.0 - u
         val y = mu * mu * mu * y0 + 3 * mu * mu * u * cy1 + 3 * mu * u * u * cy2 + u * u * u * y3
         val dxdU = 3 * mu * mu * (scx1 - x0) + 6 * mu * u * (scx2 - scx1) + 3 * u * u * (x3 - scx2)
         val dydU = 3 * mu * mu * (cy1 - y0) + 6 * mu * u * (cy2 - cy1) + 3 * u * u * (y3 - cy2)
-        val slope = if (abs(dxdU) < 1e-6) 0.0 else dydU / dxdU
+        val slope = if (abs(dxdU) < 1e-7) 0.0 else dydU / dxdU
         return y to slope
     }
 
-    /** Evaluates normalized source frame position `[0, 1]` and slope `df/dt` for a time-remap curve. */
+    /** Evaluates normalized source frame position `T(t) ∈ [0, 1]` and exact derivative `dT/dt` for a normalized time-remap curve. */
     private fun evaluateRemapAtWithSlope(curve: ClipSpeedCurveData, normalizedTime: Double): Pair<Double, Double> {
         val norm = normalize(curve)
+        return evaluateNormalizedRemapAtWithSlope(norm, normalizedTime)
+    }
+
+    private fun evaluateNormalizedRemapAtWithSlope(norm: ClipSpeedCurveData, normalizedTime: Double): Pair<Double, Double> {
         val pts = norm.points
         if (pts.size < 2) return normalizedTime.coerceIn(0.0, 1.0) to 1.0
         val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
 
         var seg = 0
         for (i in 0 until pts.lastIndex) {
-            if (t >= pts[i].x && t <= pts[i + 1].x) {
+            val span = pts[i + 1].x - pts[i].x
+            if (span > 1e-9 && t >= pts[i].x && t <= pts[i + 1].x) {
                 seg = i
                 break
             }
@@ -857,12 +892,42 @@ object ClipSpeedCurveService {
             p1.x.toDouble(), y1,
             t
         )
-        val effectiveSlope = if ((rawY <= 0.0 && slope < 0.0) || (rawY >= 1.0 && slope > 0.0)) {
+        val effectiveSlope = if ((rawY < -1e-9 && slope < 0.0) || (rawY > 1.0 + 1e-9 && slope > 0.0)) {
             0.0
         } else {
             slope
         }
         return rawY.coerceIn(0.0, 1.0) to effectiveSlope
+    }
+
+    /**
+     * Single-pass pure mathematical evaluation of `T(t)`, curve slope `dT/dt`, and exact signed
+     * real-time velocity `v(t) = dS/dτ = (dT/dt) / effectiveDurationFactor` (unclamped!).
+     */
+    fun evaluateTimeRemapState(curve: ClipSpeedCurveData, normalizedTime: Double): TimeRemapSample {
+        val norm = normalize(curve)
+        val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
+        if (!norm.isTimeRemap) {
+            val v = evaluateSpeedAt(norm, t)
+            return TimeRemapSample(
+                sourceProgress = evaluateFrameProgress(norm, t),
+                curveSlope = v,
+                signedVelocity = v
+            )
+        }
+        val (progress, slope) = evaluateNormalizedRemapAtWithSlope(norm, t)
+        val durFactor = computeTimeRemapDurationFactor(norm).coerceAtLeast(1e-6)
+        val signedVelocity = slope / durFactor
+        return TimeRemapSample(
+            sourceProgress = progress,
+            curveSlope = slope,
+            signedVelocity = if (signedVelocity.isFinite()) signedVelocity else 0.0
+        )
+    }
+
+    /** Exact unclamped signed playback velocity `v(t) = dS/dτ` (`+` forward, `-` reverse, `0` flat hold). */
+    fun evaluateSignedTimeVelocity(curve: ClipSpeedCurveData, normalizedTime: Double): Double {
+        return evaluateTimeRemapState(curve, normalizedTime).signedVelocity
     }
 
     /**
@@ -874,7 +939,7 @@ object ClipSpeedCurveService {
         val norm = normalize(curve)
         val t = if (normalizedTime.isFinite()) normalizedTime.coerceIn(0.0, 1.0) else 0.0
         if (norm.isTimeRemap) {
-            return evaluateRemapAtWithSlope(norm, t).first
+            return evaluateNormalizedRemapAtWithSlope(norm, t).first
         }
         // Integrate traditional speed curve forward monotonically
         if (t <= 0.0) return 0.0
@@ -903,7 +968,7 @@ object ClipSpeedCurveService {
     fun evaluateFrameSlope(curve: ClipSpeedCurveData, normalizedTime: Double): Double {
         val norm = normalize(curve)
         return if (norm.isTimeRemap) {
-            evaluateRemapAtWithSlope(norm, normalizedTime).second
+            evaluateNormalizedRemapAtWithSlope(norm, normalizedTime).second
         } else {
             evaluateSpeedAt(norm, normalizedTime)
         }

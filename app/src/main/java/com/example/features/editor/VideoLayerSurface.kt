@@ -39,6 +39,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.roundToLong
+
+// Minimum forward speed where Android MediaPlayer.PlaybackParams advances reliably without stalling
+private const val MIN_MEDIA_PLAYER_FORWARD_SPEED = 0.12
+private const val FRAME_CACHE_BUCKET_MS = 16L
+private const val FRAME_CACHE_MAX_BYTES = 32 * 1024 * 1024
+private const val HANDOFF_SEEK_TIMEOUT_NANOS = 220_000_000L
 
 private data class VideoPlaybackSyncInput(
     val isPlaying: Boolean,
@@ -164,11 +171,17 @@ fun VideoLayerSurface(
     var useOverlayFrame by remember(uriString) { mutableStateOf(false) }
 
     val frameRequestFlow = remember(uriString) { kotlinx.coroutines.flow.MutableStateFlow<Long?>(null) }
-    val frameCache = remember(uriString) { LruCache<Long, Bitmap>(56) }
+    val frameCache = remember(uriString) {
+        object : LruCache<Long, Bitmap>(FRAME_CACHE_MAX_BYTES) {
+            override fun sizeOf(key: Long, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+        }
+    }
 
     val seekState = remember(uriString, surfaceRef) {
         object {
             @Volatile var seekInFlight = false
+            @Volatile var pendingHandoffSeek = false
+            var handoffStartedNanos = 0L
             var lastSeekReqMs = -1L
             var lastSeekReqNanos = 0L
             var lastAppliedSpeed = -1f
@@ -215,10 +228,10 @@ fun VideoLayerSurface(
 
             frameRequestFlow.collect { reqMs ->
                 val targetMs = reqMs ?: return@collect
-                val bucket = (targetMs / 25L).coerceAtLeast(0L)
+                val bucket = (targetMs / FRAME_CACHE_BUCKET_MS).coerceAtLeast(0L)
                 val cached = frameCache.get(bucket)
-                if (cached != null) {
-                    overrideFrameBitmap = cached
+                if (cached != null && !cached.isRecycled) {
+                    if (overrideFrameBitmap !== cached) overrideFrameBitmap = cached
                     return@collect
                 }
                 val r = retriever ?: return@collect
@@ -232,7 +245,7 @@ fun VideoLayerSurface(
                             MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                         )
                         raw?.let { frame ->
-                            val maxDim = 640
+                            val maxDim = 560
                             if (frame.width > maxDim || frame.height > maxDim) {
                                 val ratio = frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f)
                                 val w = if (ratio >= 1f) maxDim else (maxDim * ratio).toInt().coerceAtLeast(1)
@@ -367,8 +380,8 @@ fun VideoLayerSurface(
                 val relUs = (latestCurrentTimeUs - latestStartTimeUs).coerceAtLeast(0L)
                 val normT = (relUs.toDouble() / latestDurationUs.toDouble()).coerceIn(0.0, 1.0)
                 val targetMs = if (latestSpeedMode == ClipSpeedMode.GRAPH) {
-                    (ClipSpeedCurveService.evaluateFrameProgress(latestSpeedCurve, normT) * maxMs.toDouble())
-                        .toLong()
+                    (ClipSpeedCurveService.evaluateTimeRemapState(latestSpeedCurve, normT).sourceProgress * maxMs.toDouble())
+                        .roundToLong()
                         .coerceIn(0L, maxMs)
                 } else {
                     ((relUs * latestSpeed) / 1000L).toLong().coerceIn(0L, maxMs)
@@ -379,10 +392,12 @@ fun VideoLayerSurface(
             }
             player.setOnSeekCompleteListener {
                 seekState.seekInFlight = false
+                seekState.pendingHandoffSeek = false
                 firstFrameDrawn = true
             }
             player.setOnErrorListener { _, _, _ ->
                 seekState.seekInFlight = false
+                seekState.pendingHandoffSeek = false
                 isPrepared = false
                 true
             }
@@ -394,6 +409,7 @@ fun VideoLayerSurface(
         onDispose {
             isPrepared = false
             seekState.seekInFlight = false
+            seekState.pendingHandoffSeek = false
             mediaPlayerRef = null
             runCatching {
                 if (player.isPlaying) player.stop()
@@ -403,7 +419,7 @@ fun VideoLayerSurface(
     }
 
     // Sequential non-cancelling playback & time-remap synchronization engine
-    LaunchedEffect(isPrepared, mediaPlayerRef, sourceDurationMs) {
+    LaunchedEffect(uriString, isPrepared, mediaPlayerRef, sourceDurationMs) {
         snapshotFlow {
             VideoPlaybackSyncInput(
                 isPlaying = latestIsPlaying,
@@ -432,12 +448,19 @@ fun VideoLayerSurface(
             val useCurve = input.speedMode == ClipSpeedMode.GRAPH
             val isTimeRemap = useCurve && input.speedCurve.isTimeRemap
             val normT = (relUs.toDouble() / input.durationUs.toDouble()).coerceIn(0.0, 1.0)
-            val desiredMs = if (useCurve) {
-                (ClipSpeedCurveService.evaluateFrameProgress(input.speedCurve, normT) * maxMs.toDouble())
-                    .toLong()
-                    .coerceIn(0L, maxMs)
+            val remapSample = if (isTimeRemap) {
+                ClipSpeedCurveService.evaluateTimeRemapState(input.speedCurve, normT)
             } else {
-                ((relUs * input.speedMultiplier) / 1000L)
+                null
+            }
+            val desiredMs = when {
+                remapSample != null -> (remapSample.sourceProgress * maxMs.toDouble())
+                    .roundToLong()
+                    .coerceIn(0L, maxMs)
+                useCurve -> (ClipSpeedCurveService.evaluateFrameProgress(input.speedCurve, normT) * maxMs.toDouble())
+                    .roundToLong()
+                    .coerceIn(0L, maxMs)
+                else -> ((relUs * input.speedMultiplier) / 1000L)
                     .toLong()
                     .coerceIn(0L, maxMs)
             }
@@ -449,6 +472,7 @@ fun VideoLayerSurface(
             }
 
             if (!input.isPlaying) {
+                seekState.pendingHandoffSeek = false
                 if (mp != null && isPrepared) {
                     if (runCatching { mp.isPlaying }.getOrDefault(false)) {
                         runCatching { mp.pause() }
@@ -457,7 +481,6 @@ fun VideoLayerSurface(
                     seekState.lastAppliedSpeed = -1f
                 }
                 if (isTimeRemap) {
-                    // Exact closest frame for paused Time-Remap scrubbing & parameter edits
                     useOverlayFrame = true
                     seekState.wasInOverlayMode = true
                     frameRequestFlow.value = desiredMs
@@ -475,71 +498,73 @@ fun VideoLayerSurface(
                         frameRequestFlow.value = desiredMs
                     }
                 }
-            } else if (isTimeRemap) {
-                val slope = ClipSpeedCurveService.evaluateFrameSlope(input.speedCurve, normT)
-                when {
-                    // Freeze Frame: pause & hold exact decoded bitmap with muted audio and zero drift
-                    abs(slope) <= 0.03 -> {
-                        if (mp != null && isPrepared) {
-                            if (runCatching { mp.isPlaying }.getOrDefault(false)) {
-                                runCatching { mp.pause() }
-                            }
-                            applyAudioVolume(mp, 0f)
-                            seekState.lastAppliedSpeed = -1f
-                        }
-                        useOverlayFrame = true
-                        seekState.wasInOverlayMode = true
-                        frameRequestFlow.value = desiredMs
+            } else if (remapSample != null) {
+                // Pure mathematical routing from v(t) = dS/dτ; timeline clock always keeps advancing
+                val signedVelocity = remapSample.signedVelocity
+                if (signedVelocity >= MIN_MEDIA_PLAYER_FORWARD_SPEED && mp != null && isPrepared) {
+                    val targetSpeed = signedVelocity.toFloat().coerceIn(0.1f, 10f)
+                    val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+                    val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+                    val nowNanos = System.nanoTime()
+                    val handoffTimedOut = seekState.pendingHandoffSeek &&
+                        (nowNanos - seekState.handoffStartedNanos) > HANDOFF_SEEK_TIMEOUT_NANOS
+                    if (handoffTimedOut) {
+                        seekState.pendingHandoffSeek = false
                     }
-                    // Reverse Playback: pause forward MediaPlayer, mute audio, drive exact backward frames via reused retriever + LRU cache
-                    slope < -0.03 -> {
-                        if (mp != null && isPrepared) {
-                            if (runCatching { mp.isPlaying }.getOrDefault(false)) {
-                                runCatching { mp.pause() }
-                            }
+
+                    if (!playingNow || seekState.wasInOverlayMode || seekState.pendingHandoffSeek) {
+                        if (abs(actualMs - desiredMs) > 45L && !seekState.pendingHandoffSeek) {
+                            // Seek while paused & muted with overlay holding exact T(t) to prevent turnaround jump/flash
+                            if (playingNow) runCatching { mp.pause() }
                             applyAudioVolume(mp, 0f)
-                            seekState.lastAppliedSpeed = -1f
-                        }
-                        useOverlayFrame = true
-                        seekState.wasInOverlayMode = true
-                        frameRequestFlow.value = desiredMs
-                    }
-                    // Forward Playback: hand off smoothly to hardware MediaPlayer at exact instantaneous speed
-                    else -> {
-                        val targetSpeed = ClipSpeedCurveService
-                            .evaluateSpeedAt(input.speedCurve, normT)
-                            .toFloat()
-                            .coerceIn(0.1f, 10f)
-                        if (mp != null && isPrepared) {
-                            val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
-                            applyAudioVolume(mp, effectiveVol)
-                            applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
-                            val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
-                            if (!playingNow || seekState.wasInOverlayMode) {
-                                if (abs(actualMs - desiredMs) > 45L) {
-                                    requestClosestSeek(mp, desiredMs, minDeltaMs = 16L)
-                                }
-                                if (!playingNow) {
-                                    runCatching { mp.start() }
-                                }
-                                firstFrameDrawn = true
-                                seekState.wasInOverlayMode = false
-                                useOverlayFrame = false
-                            } else if (!seekState.seekInFlight &&
-                                abs(actualMs - desiredMs) > 190L &&
-                                (System.nanoTime() - seekState.lastSeekReqNanos) > 200_000_000L
-                            ) {
-                                requestClosestSeek(mp, desiredMs, minDeltaMs = 35L)
-                            } else {
-                                useOverlayFrame = false
-                            }
-                        } else {
+                            seekState.pendingHandoffSeek = true
+                            seekState.handoffStartedNanos = nowNanos
                             useOverlayFrame = true
                             frameRequestFlow.value = desiredMs
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 12L)
+                        } else if (seekState.pendingHandoffSeek && abs(actualMs - desiredMs) > 55L) {
+                            useOverlayFrame = true
+                            frameRequestFlow.value = desiredMs
+                        } else {
+                            // MediaPlayer is aligned at T(t): hand off cleanly at exact velocity v(t)
+                            seekState.pendingHandoffSeek = false
+                            applyAudioVolume(mp, effectiveVol)
+                            applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
+                            if (!runCatching { mp.isPlaying }.getOrDefault(false)) {
+                                runCatching { mp.start() }
+                            }
+                            firstFrameDrawn = true
+                            seekState.wasInOverlayMode = false
+                            useOverlayFrame = false
                         }
+                    } else {
+                        applyAudioVolume(mp, effectiveVol)
+                        applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
+                        if (!seekState.seekInFlight &&
+                            abs(actualMs - desiredMs) > 140L &&
+                            (nowNanos - seekState.lastSeekReqNanos) > 160_000_000L
+                        ) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 28L)
+                        }
+                        useOverlayFrame = false
                     }
+                } else {
+                    // v(t) < 0 (reverse), v(t) == 0 (flat hold), or ultra-slow ascending below MediaPlayer floor:
+                    // drive exact frame T(t) through reused single-thread retriever with zero drift
+                    seekState.pendingHandoffSeek = false
+                    if (mp != null && isPrepared) {
+                        if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                            runCatching { mp.pause() }
+                        }
+                        applyAudioVolume(mp, 0f)
+                        seekState.lastAppliedSpeed = -1f
+                    }
+                    useOverlayFrame = true
+                    seekState.wasInOverlayMode = true
+                    frameRequestFlow.value = desiredMs
                 }
             } else {
+                seekState.pendingHandoffSeek = false
                 useOverlayFrame = false
                 seekState.wasInOverlayMode = false
                 if (mp != null && isPrepared) {

@@ -252,4 +252,117 @@ class ClipSpeedCurveServiceTest {
         assertEquals(0.25, ClipSpeedCurveService.evaluateFrameProgress(withPoint, 0.25), 0.02)
         assertEquals(0.75, ClipSpeedCurveService.evaluateFrameProgress(withPoint, 0.75), 0.02)
     }
+
+    @Test
+    fun timeRemapDerivative_matchesFiniteDifferenceAcrossAllFifteenPresets() {
+        val eps = 1e-4
+        val origDur = 4.0
+        for (preset in ClipSpeedCurveService.timeRemapPresets) {
+            val curve = ClipSpeedCurveService.presetCurve(preset)
+            val effDur = ClipSpeedCurveService.computeEffectiveDurationSec(origDur, curve)
+            val durRatio = effDur / origDur
+            val knotXs = curve.points.map { it.x.toDouble() }
+
+            for (i in 1..99) {
+                val t = i / 100.0
+                // Skip tiny neighborhoods around knots where C0 corners (e.g. Boomerang/Stutter apex) occur
+                if (knotXs.any { kotlin.math.abs(it - t) < 0.008 }) continue
+
+                val state = ClipSpeedCurveService.evaluateTimeRemapState(curve, t)
+                val pMinus = ClipSpeedCurveService.evaluateFrameProgress(curve, t - eps)
+                val pPlus = ClipSpeedCurveService.evaluateFrameProgress(curve, t + eps)
+                val numSlope = (pPlus - pMinus) / (2.0 * eps)
+                val numVel = numSlope / durRatio
+
+                assertEquals(
+                    "curveSlope mismatch for $preset at t=$t",
+                    numSlope,
+                    state.curveSlope,
+                    0.02
+                )
+                assertEquals(
+                    "signedVelocity mismatch for $preset at t=$t",
+                    numVel,
+                    state.signedVelocity,
+                    0.02
+                )
+                assertEquals(
+                    "sourceProgress mismatch for $preset at t=$t",
+                    ClipSpeedCurveService.evaluateFrameProgress(curve, t),
+                    state.sourceProgress,
+                    1e-9
+                )
+                assertEquals(
+                    "signedVelocity * durRatio must equal curveSlope for $preset at t=$t",
+                    state.curveSlope,
+                    state.signedVelocity * durRatio,
+                    1e-6
+                )
+            }
+        }
+    }
+
+    @Test
+    fun timeRemapDirectionAndSpeed_followExactCurveSignAndSlopeMagnitude() {
+        // Direct: strictly +1.0x forward everywhere
+        val direct = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.DIRECT)
+        for (i in 0..10) {
+            val v = ClipSpeedCurveService.evaluateSignedTimeVelocity(direct, i / 10.0)
+            assertEquals(1.0, v, 1e-4)
+        }
+
+        // Reverse: strictly -1.0x reverse everywhere
+        val reverse = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REVERSE)
+        for (i in 0..10) {
+            val v = ClipSpeedCurveService.evaluateSignedTimeVelocity(reverse, i / 10.0)
+            assertEquals(-1.0, v, 1e-4)
+        }
+
+        // Smooth reverse & Boomerang: strictly forward before peak, strictly reverse after peak
+        for (preset in listOf(ClipSpeedPreset.SMOOTH_REVERSE, ClipSpeedPreset.BOOMERANG)) {
+            val curve = ClipSpeedCurveService.presetCurve(preset)
+            assertTrue("$preset ascending half must have v > 0", ClipSpeedCurveService.evaluateSignedTimeVelocity(curve, 0.25) > 0.2)
+            assertTrue("$preset descending half must have v < 0", ClipSpeedCurveService.evaluateSignedTimeVelocity(curve, 0.75) < -0.2)
+        }
+
+        // Ping-pong (3 repeats = 6 alternating legs): + / - / + / - / + / -
+        val pp = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.PING_PONG, repeats = 3)
+        for (leg in 0 until 6) {
+            val midT = (leg + 0.5) / 6.0
+            val v = ClipSpeedCurveService.evaluateSignedTimeVelocity(pp, midT)
+            if (leg % 2 == 0) {
+                assertTrue("Ping-pong leg $leg must ascend (v > 0), got $v", v > 0.2)
+            } else {
+                assertTrue("Ping-pong leg $leg must descend (v < 0), got $v", v < -0.2)
+            }
+        }
+
+        // Rewind, Replay, Stutter must contain true negative reverse velocity AND positive forward velocity
+        for (preset in listOf(ClipSpeedPreset.REWIND, ClipSpeedPreset.REPLAY, ClipSpeedPreset.STUTTER)) {
+            val curve = ClipSpeedCurveService.presetCurve(preset)
+            val samples = (1..199).map { ClipSpeedCurveService.evaluateSignedTimeVelocity(curve, it / 200.0) }
+            assertTrue("$preset must have genuine forward v > 0", samples.any { it > 0.2 })
+            assertTrue("$preset must have genuine reverse v < 0", samples.any { it < -0.2 })
+        }
+
+        // Freeze frame: exact unclamped 0.0 inside flat hold, strictly forward before & after (never stuck)
+        val freeze = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.FREEZE_FRAME)
+        assertEquals(0.0, ClipSpeedCurveService.evaluateSignedTimeVelocity(freeze, 0.48), 1e-6)
+        assertTrue("Freeze must move forward before hold", ClipSpeedCurveService.evaluateSignedTimeVelocity(freeze, 0.18) > 0.1)
+        assertTrue("Freeze must resume forward after hold", ClipSpeedCurveService.evaluateSignedTimeVelocity(freeze, 0.82) > 0.1)
+
+        // Slope magnitude directly governs speed
+        val slowDown = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SLOW_DOWN)
+        assertTrue(
+            "Slow down early slope must be faster than late slope",
+            kotlin.math.abs(ClipSpeedCurveService.evaluateSignedTimeVelocity(slowDown, 0.12)) >
+                kotlin.math.abs(ClipSpeedCurveService.evaluateSignedTimeVelocity(slowDown, 0.85))
+        )
+        val speedUp = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SPEED_UP)
+        assertTrue(
+            "Speed up early slope must be slower than late slope",
+            kotlin.math.abs(ClipSpeedCurveService.evaluateSignedTimeVelocity(speedUp, 0.12)) <
+                kotlin.math.abs(ClipSpeedCurveService.evaluateSignedTimeVelocity(speedUp, 0.85))
+        )
+    }
 }
