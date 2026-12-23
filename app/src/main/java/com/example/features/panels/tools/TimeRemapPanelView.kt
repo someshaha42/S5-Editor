@@ -269,7 +269,8 @@ fun TimeRemapPanelView(
                             onValueChange = { nextTp ->
                                 val nextDurFactor = if (
                                     safePreset == ClipSpeedPreset.SMOOTH_REVERSE ||
-                                    safePreset == ClipSpeedPreset.BOOMERANG
+                                    safePreset == ClipSpeedPreset.BOOMERANG ||
+                                    safePreset == ClipSpeedPreset.PING_PONG
                                 ) {
                                     ClipSpeedCurveService.defaultDurationFactorFor(
                                         preset = safePreset,

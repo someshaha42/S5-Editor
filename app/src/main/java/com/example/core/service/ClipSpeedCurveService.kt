@@ -63,55 +63,43 @@ object ClipSpeedCurveService {
         ClipSpeedPreset.STUTTER
     )
 
-    fun controlsForTimePreset(preset: ClipSpeedPreset): List<com.example.core.model.TimeRemapControl> = when (preset) {
-        ClipSpeedPreset.DIRECT,
-        ClipSpeedPreset.REVERSE -> listOf(
-            com.example.core.model.TimeRemapControl.DURATION
-        )
-        ClipSpeedPreset.SMOOTH_REVERSE,
-        ClipSpeedPreset.SPEED_RAMP,
-        ClipSpeedPreset.SPEED_UP,
-        ClipSpeedPreset.TIME_BULLET_TIME,
-        ClipSpeedPreset.REPLAY -> listOf(
+    fun controlsForTimePreset(preset: ClipSpeedPreset): List<com.example.core.model.TimeRemapControl> {
+        val core = listOf(
             com.example.core.model.TimeRemapControl.DURATION,
             com.example.core.model.TimeRemapControl.SMOOTHNESS,
             com.example.core.model.TimeRemapControl.TURN_POINT
         )
-        ClipSpeedPreset.BOOMERANG,
-        ClipSpeedPreset.IMPACT -> listOf(
-            com.example.core.model.TimeRemapControl.DURATION,
-            com.example.core.model.TimeRemapControl.TURN_POINT
-        )
-        ClipSpeedPreset.PING_PONG,
-        ClipSpeedPreset.PULSE -> listOf(
-            com.example.core.model.TimeRemapControl.DURATION,
-            com.example.core.model.TimeRemapControl.REPEATS,
-            com.example.core.model.TimeRemapControl.SMOOTHNESS
-        )
-        ClipSpeedPreset.REWIND,
-        ClipSpeedPreset.SLOW_DOWN,
-        ClipSpeedPreset.FREEZE_FRAME -> listOf(
-            com.example.core.model.TimeRemapControl.DURATION,
-            com.example.core.model.TimeRemapControl.SMOOTHNESS
-        )
-        ClipSpeedPreset.STUTTER -> listOf(
-            com.example.core.model.TimeRemapControl.DURATION,
-            com.example.core.model.TimeRemapControl.REPEATS,
-            com.example.core.model.TimeRemapControl.TURN_POINT
-        )
-        else -> listOf(com.example.core.model.TimeRemapControl.DURATION)
+        return when (preset) {
+            ClipSpeedPreset.PING_PONG,
+            ClipSpeedPreset.PULSE,
+            ClipSpeedPreset.STUTTER -> core + com.example.core.model.TimeRemapControl.REPEATS
+            else -> core
+        }
     }
 
-    fun defaultSmoothnessFor(preset: ClipSpeedPreset): Float = 0.70f
+    fun defaultSmoothnessFor(preset: ClipSpeedPreset): Float = when (preset) {
+        ClipSpeedPreset.DIRECT,
+        ClipSpeedPreset.REVERSE,
+        ClipSpeedPreset.BOOMERANG,
+        ClipSpeedPreset.STUTTER -> 0.0f
+        else -> 0.70f
+    }
 
     fun defaultTurnPointFor(preset: ClipSpeedPreset): Float = when (preset) {
         ClipSpeedPreset.SMOOTH_REVERSE,
-        ClipSpeedPreset.BOOMERANG -> 1.0f
+        ClipSpeedPreset.BOOMERANG,
+        ClipSpeedPreset.PING_PONG -> 1.0f
         ClipSpeedPreset.REPLAY -> 0.70f
+        ClipSpeedPreset.SLOW_DOWN -> 0.25f
         ClipSpeedPreset.SPEED_UP -> 0.35f
+        ClipSpeedPreset.DIRECT,
+        ClipSpeedPreset.REVERSE,
+        ClipSpeedPreset.REWIND,
         ClipSpeedPreset.SPEED_RAMP,
+        ClipSpeedPreset.PULSE,
         ClipSpeedPreset.TIME_BULLET_TIME,
         ClipSpeedPreset.IMPACT,
+        ClipSpeedPreset.FREEZE_FRAME,
         ClipSpeedPreset.STUTTER -> 0.50f
         else -> 0.50f
     }
@@ -124,13 +112,14 @@ object ClipSpeedCurveService {
         turnPoint: Float = defaultTurnPointFor(preset)
     ): Float {
         val r = repeats.coerceIn(1, 10)
-        val tp = turnPoint.coerceIn(0.10f, 1.0f)
+        val tp = turnPoint.coerceIn(0.05f, 1.0f)
+        val peakScale = (0.10f + 0.90f * tp).coerceIn(0.15f, 1.0f)
         return when (preset) {
             ClipSpeedPreset.DIRECT -> 1.0f
             ClipSpeedPreset.REVERSE -> 1.0f
-            ClipSpeedPreset.SMOOTH_REVERSE -> (2.0f * (0.20f + 0.80f * tp)).coerceIn(0.3f, 3.0f)
-            ClipSpeedPreset.BOOMERANG -> (2.0f * (0.20f + 0.80f * tp)).coerceIn(0.3f, 3.0f)
-            ClipSpeedPreset.PING_PONG -> (2.0f * r).coerceIn(0.5f, 20.0f)
+            ClipSpeedPreset.SMOOTH_REVERSE -> (2.0f * peakScale).coerceIn(0.3f, 3.0f)
+            ClipSpeedPreset.BOOMERANG -> (2.0f * peakScale).coerceIn(0.3f, 3.0f)
+            ClipSpeedPreset.PING_PONG -> (2.0f * r * peakScale).coerceIn(0.5f, 20.0f)
             ClipSpeedPreset.REWIND -> 1.5f
             ClipSpeedPreset.SPEED_RAMP -> 1.6f
             ClipSpeedPreset.SLOW_DOWN -> 1.4f
@@ -263,38 +252,69 @@ object ClipSpeedCurveService {
             .coerceIn(0.10f, 20.0f)
 
         val points: List<ClipSpeedPoint> = when (target) {
-            ClipSpeedPreset.DIRECT -> listOf(
-                remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.25f, 0.25f, linked = false),
-                remapPt(ENDPOINT_END_ID, 1f, 1f, -0.25f, -0.25f, 0f, 0f, linked = false)
-            )
-            ClipSpeedPreset.REVERSE -> listOf(
-                remapPt(ENDPOINT_START_ID, 0f, 1f, 0f, 0f, 0.25f, -0.25f, linked = false),
-                remapPt(ENDPOINT_END_ID, 1f, 0f, -0.25f, 0.25f, 0f, 0f, linked = false)
-            )
+            ClipSpeedPreset.DIRECT -> {
+                // Default sm=0, tp=0.5 gives exact linear y = x (v = +1.0x everywhere).
+                // Turn point shifts midpoint timing; Smoothness blends linear segments into smooth Bezier curves.
+                val mx = tp.coerceIn(0.10f, 0.90f)
+                val seg1Dx = mx * 0.35f
+                val seg2Dx = (1f - mx) * 0.35f
+                val startDy = 0.50f * (seg1Dx / mx) * (1f - sm)
+                val endDy = -0.50f * (seg2Dx / (1f - mx)) * (1f - sm)
+                val avgSlope = ((0.50f / mx) + (0.50f / (1f - mx))) * 0.5f * sm
+                val midInDy = -(0.50f / mx) * seg1Dx * (1f - sm) - avgSlope * seg1Dx * 0.45f
+                val midOutDy = (0.50f / (1f - mx)) * seg2Dx * (1f - sm) + avgSlope * seg2Dx * 0.45f
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, seg1Dx, startDy, linked = false),
+                    remapPt("dr_mid", mx, 0.50f, -seg1Dx, midInDy.coerceIn(-0.45f, 0f), seg2Dx, midOutDy.coerceIn(0f, 0.45f), linked = sm > 0.01f || abs(mx - 0.50f) < 0.01f),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -seg2Dx, endDy, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.REVERSE -> {
+                // Default sm=0, tp=0.5 gives exact linear y = 1 - x (v = -1.0x everywhere).
+                // Turn point shifts midpoint timing; Smoothness blends linear segments into smooth Bezier curves.
+                val mx = tp.coerceIn(0.10f, 0.90f)
+                val seg1Dx = mx * 0.35f
+                val seg2Dx = (1f - mx) * 0.35f
+                val startDy = -0.50f * (seg1Dx / mx) * (1f - sm)
+                val endDy = 0.50f * (seg2Dx / (1f - mx)) * (1f - sm)
+                val avgSlope = ((0.50f / mx) + (0.50f / (1f - mx))) * 0.5f * sm
+                val midInDy = (0.50f / mx) * seg1Dx * (1f - sm) + avgSlope * seg1Dx * 0.45f
+                val midOutDy = -(0.50f / (1f - mx)) * seg2Dx * (1f - sm) - avgSlope * seg2Dx * 0.45f
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 1f, 0f, 0f, seg1Dx, startDy, linked = false),
+                    remapPt("rv_mid", mx, 0.50f, -seg1Dx, midInDy.coerceIn(0f, 0.45f), seg2Dx, midOutDy.coerceIn(-0.45f, 0f), linked = sm > 0.01f || abs(mx - 0.50f) < 0.01f),
+                    remapPt(ENDPOINT_END_ID, 1f, 0f, -seg2Dx, endDy, 0f, 0f, linked = false)
+                )
+            }
             ClipSpeedPreset.SMOOTH_REVERSE -> {
-                // Turn point controls how far through the clip the forward pass goes before reversing
-                val peakFrame = (0.20f + 0.80f * tp).coerceIn(0.20f, 1.0f)
+                // Turn point controls how far through the clip the forward pass goes before reversing (matches video: 55% -> ~2.2s, 100% -> ~3.9s)
+                val peakFrame = (0.10f + 0.90f * tp).coerceIn(0.15f, 1.0f)
                 val peakDx = 0.01f + 0.21f * sm
                 val endDy = 0.08f + 0.34f * sm
                 listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, endDy, linked = false),
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, endDy * peakFrame, linked = false),
                     remapPt("sr_peak", 0.50f, peakFrame, -peakDx, 0f, peakDx, 0f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, endDy, 0f, 0f, linked = false)
+                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, endDy * peakFrame, 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.BOOMERANG -> {
-                val peakFrame = (0.20f + 0.80f * tp).coerceIn(0.20f, 1.0f)
+                // Default sm=0 keeps signature sharp apex; Smoothness rounds peak & shoulders into a smooth arc
+                val peakFrame = (0.10f + 0.90f * tp).coerceIn(0.15f, 1.0f)
+                val peakDx = 0.02f + 0.19f * sm
+                val peakDy = -0.04f * (1f - sm)
+                val endDy = (0.28f * (1f - sm) + 0.42f * sm) * peakFrame
                 listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, 0.28f * peakFrame, linked = false),
-                    remapPt("bm_peak", 0.50f, peakFrame, -0.02f, -0.04f, 0.02f, -0.04f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, 0.28f * peakFrame, 0f, 0f, linked = false)
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, endDy, linked = false),
+                    remapPt("bm_peak", 0.50f, peakFrame, -peakDx, peakDy, peakDx, peakDy, linked = sm > 0.01f),
+                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, endDy, 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.PING_PONG -> {
                 val legs = rep * 2
                 val legW = 1f / legs.toFloat()
+                val peakFrame = (0.10f + 0.90f * tp).coerceIn(0.15f, 1.0f)
                 val peakTan = legW * (0.04f + 0.40f * sm)
-                val endTanDy = (0.15f + 0.35f * sm)
+                val endTanDy = (0.15f + 0.35f * sm) * peakFrame
                 buildList {
                     add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, legW * 0.32f, endTanDy, linked = false))
                     for (i in 1 until legs) {
@@ -304,7 +324,7 @@ object ClipSpeedCurveService {
                             remapPt(
                                 id = "pp_$i",
                                 x = x,
-                                frameProgress = if (isHigh) 1f else 0f,
+                                frameProgress = if (isHigh) peakFrame else 0f,
                                 inDx = -peakTan,
                                 inDy = 0f,
                                 outDx = peakTan,
@@ -317,12 +337,16 @@ object ClipSpeedCurveService {
                 }
             }
             ClipSpeedPreset.REWIND -> {
+                // Turn point shifts where the rewind dip occurs horizontally along the clip
+                val pivot = (0.28f + 0.54f * tp).coerceIn(0.28f, 0.82f)
+                val x1 = (pivot - 0.09f).coerceIn(0.18f, 0.72f)
+                val x2 = (pivot + 0.09f).coerceIn(x1 + 0.12f, 0.90f)
                 val tan = 0.01f + 0.12f * sm
                 listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.12f, 0.18f, linked = false),
-                    remapPt("rw_1", 0.46f, 0.74f, -tan, 0f, tan, 0f, linked = true),
-                    remapPt("rw_2", 0.64f, 0.22f, -tan * 0.8f, 0f, tan, 0f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.12f, -0.26f, 0f, 0f, linked = false)
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.26f, 0.18f * (0.3f + 0.7f * sm), linked = false),
+                    remapPt("rw_1", x1, 0.74f, -tan, 0f, tan, 0f, linked = true),
+                    remapPt("rw_2", x2, 0.22f, -tan * 0.8f, 0f, tan, 0f, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - x2) * 0.33f, -0.26f * (0.3f + 0.7f * sm), 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.SPEED_RAMP -> {
@@ -339,17 +363,19 @@ object ClipSpeedCurveService {
                 )
             }
             ClipSpeedPreset.SLOW_DOWN -> {
+                // Turn point shifts where the fast->slow bend sits (default tp=0.25 -> x1≈0.31)
+                val x1 = (0.14f + 0.64f * tp).coerceIn(0.14f, 0.78f)
                 val s = 0.02f + 0.20f * sm
                 listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.08f, 0.24f * (0.4f + 0.6f * sm), linked = false),
-                    remapPt("sd_1", 0.30f, 0.66f, -s * 0.55f, -0.09f * sm, s, 0.05f * sm, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.20f * (0.4f + 0.6f * sm), -0.05f * sm, 0f, 0f, linked = false)
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.27f, 0.24f * (0.4f + 0.6f * sm), linked = false),
+                    remapPt("sd_1", x1, 0.66f, -s * 0.55f, -0.09f * sm, s, 0.05f * sm, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - x1) * 0.28f * (0.4f + 0.6f * sm), -0.05f * sm, 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.SPEED_UP -> {
-                // Default turnPoint 0.35 -> pivot near 65% along timeline so first two thirds stay slow
+                // Default turnPoint 0.35 -> pivot near 70% along timeline so first two thirds stay slow
                 val x1 = (1f - tp * 0.85f).coerceIn(0.18f, 0.82f)
-                val y1 = (0.34f).coerceIn(0.12f, 0.60f)
+                val y1 = 0.34f
                 val s = 0.02f + 0.18f * sm
                 listOf(
                     remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.35f, 0.05f * sm, linked = false),
@@ -358,16 +384,18 @@ object ClipSpeedCurveService {
                 )
             }
             ClipSpeedPreset.PULSE -> {
+                // Turn point scales the pulse wave intensity/offset (default tp=0.50 -> exact 1.0x intensity)
                 val segs = rep * 2
                 val dx = 1f / segs.toFloat()
-                val amp = 0.025f + 0.055f * sm
+                val intensity = (0.30f + 1.40f * tp).coerceIn(0.30f, 1.70f)
+                val amp = (0.025f + 0.055f * sm) * intensity
                 buildList {
                     add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, dx * 0.45f, amp * 0.4f, linked = false))
                     for (i in 1 until segs) {
                         val x = i * dx
-                        val base = x
                         val isSlowTrough = (i % 2 == 1)
-                        val y = (base + if (isSlowTrough) -0.055f else 0.045f).coerceIn(0.02f, 0.98f)
+                        val rawOffset = (if (isSlowTrough) -0.055f else 0.045f) * intensity
+                        val y = (x + rawOffset).coerceIn(0.02f, 0.98f)
                         val dy = if (isSlowTrough) amp else amp * 0.35f
                         add(
                             remapPt(
@@ -401,11 +429,13 @@ object ClipSpeedCurveService {
                 val pivot = tp.coerceIn(0.22f, 0.78f)
                 val x1 = (pivot - 0.20f).coerceIn(0.10f, 0.46f)
                 val x2 = (pivot + 0.20f).coerceIn(x1 + 0.12f, 0.90f)
+                val s = 0.015f + 0.11f * sm
+                val endDy = 0.26f * (0.25f + 0.75f * sm)
                 listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.06f, 0.26f, linked = false),
-                    remapPt("im_1", x1, 0.48f, -0.05f, -0.06f, 0.04f, 0f, linked = false),
-                    remapPt("im_2", x2, 0.50f, -0.04f, 0f, 0.05f, 0.06f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.06f, -0.26f, 0f, 0f, linked = false)
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.06f, endDy, linked = false),
+                    remapPt("im_1", x1, 0.48f, -s, -0.06f * sm, s * 0.8f, 0f, linked = false),
+                    remapPt("im_2", x2, 0.50f, -s * 0.8f, 0f, s, 0.06f * sm, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.06f, -endDy, 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.REPLAY -> {
@@ -420,15 +450,21 @@ object ClipSpeedCurveService {
                 )
             }
             ClipSpeedPreset.FREEZE_FRAME -> {
+                // Turn point shifts which source frame is frozen and centers the hold window around it (default tp=0.50 -> 0.50 frame in [0.35, 0.60])
+                val holdY = (0.15f + 0.70f * tp).coerceIn(0.15f, 0.85f)
+                val centerX = (0.25f + 0.45f * tp).coerceIn(0.25f, 0.70f)
+                val x1 = (centerX - 0.125f).coerceIn(0.12f, 0.58f)
+                val x2 = (x1 + 0.25f).coerceIn(x1 + 0.12f, 0.88f)
                 val s = 0.01f + 0.10f * sm
                 listOf(
                     remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.10f, 0.02f * sm, linked = false),
-                    remapPt("ff_1", 0.35f, 0.50f, -s, 0f, 0.08f, 0f, linked = false),
-                    remapPt("ff_2", 0.60f, 0.50f, -0.08f, 0f, s, 0f, linked = false),
+                    remapPt("ff_1", x1, holdY, -s, 0f, 0.08f, 0f, linked = false),
+                    remapPt("ff_2", x2, holdY, -0.08f, 0f, s, 0f, linked = false),
                     remapPt(ENDPOINT_END_ID, 1f, 1f, -0.10f, -0.02f * sm, 0f, 0f, linked = false)
                 )
             }
             ClipSpeedPreset.STUTTER -> {
+                // Smoothness rounds sharp stutter steps (0% crisp robotic <-> 100% bouncy smooth waves)
                 val pivot = tp.coerceIn(0.20f, 0.80f)
                 val halfSpan = (0.04f * rep).coerceIn(0.05f, 0.22f)
                 val startX = (pivot - halfSpan).coerceIn(0.08f, 0.72f)
@@ -437,8 +473,10 @@ object ClipSpeedCurveService {
                 val stepX = (endX - startX) / nodes.toFloat()
                 val highY = pivot.coerceIn(0.20f, 0.85f)
                 val lowY = (highY - 0.075f).coerceIn(0.08f, 0.78f)
+                val tanDx = stepX * (0.10f + 0.34f * sm)
+                val tanDy = 0.02f * (1f - sm)
                 buildList {
-                    add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, startX * 0.35f, 0.10f, linked = false))
+                    add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, startX * 0.35f, 0.10f * (0.4f + 0.6f * sm), linked = false))
                     for (i in 0..nodes) {
                         val x = startX + i * stepX
                         val isHigh = (i % 2 == 0)
@@ -448,15 +486,15 @@ object ClipSpeedCurveService {
                                 id = "st_$i",
                                 x = x,
                                 frameProgress = y,
-                                inDx = -stepX * 0.3f,
-                                inDy = if (isHigh) -0.02f else 0.02f,
-                                outDx = stepX * 0.3f,
-                                outDy = if (isHigh) -0.02f else 0.02f,
-                                linked = false
+                                inDx = -tanDx,
+                                inDy = if (isHigh) -tanDy else tanDy,
+                                outDx = tanDx,
+                                outDy = if (isHigh) -tanDy else tanDy,
+                                linked = sm > 0.05f
                             )
                         )
                     }
-                    add(remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - endX) * 0.35f, -0.10f, 0f, 0f, linked = false))
+                    add(remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - endX) * 0.35f, -0.10f * (0.4f + 0.6f * sm), 0f, 0f, linked = false))
                 }
             }
             else -> listOf(

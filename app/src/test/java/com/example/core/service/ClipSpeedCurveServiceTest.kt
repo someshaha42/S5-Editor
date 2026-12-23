@@ -128,27 +128,44 @@ class ClipSpeedCurveServiceTest {
         assertEquals(6.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.PING_PONG, repeats = 3), 1e-4f)
         assertEquals(1.5f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.TIME_BULLET_TIME), 1e-4f)
 
-        // Exact per-preset controller matrix
-        assertEquals(
-            listOf(com.example.core.model.TimeRemapControl.DURATION),
-            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.DIRECT)
+        // Every single one of the 15 Time-Remap presets MUST expose Duration, Smoothness, and Turn point
+        val coreThree = listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.SMOOTHNESS,
+            com.example.core.model.TimeRemapControl.TURN_POINT
         )
-        assertEquals(
-            listOf(
-                com.example.core.model.TimeRemapControl.DURATION,
-                com.example.core.model.TimeRemapControl.REPEATS,
-                com.example.core.model.TimeRemapControl.SMOOTHNESS
-            ),
-            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.PING_PONG)
-        )
-        assertEquals(
-            listOf(
-                com.example.core.model.TimeRemapControl.DURATION,
-                com.example.core.model.TimeRemapControl.REPEATS,
-                com.example.core.model.TimeRemapControl.TURN_POINT
-            ),
-            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.STUTTER)
-        )
+        for (preset in expectedPresets) {
+            val controls = ClipSpeedCurveService.controlsForTimePreset(preset)
+            assertTrue("Preset $preset missing core 3 controllers: $controls", controls.containsAll(coreThree))
+            assertTrue("Core 3 controllers must appear first for $preset: $controls", controls.take(3) == coreThree)
+
+            // Smoothness (0% vs 100%) must genuinely change the curve shape on EVERY preset
+            val sm0 = ClipSpeedCurveService.buildTimeRemapCurve(preset, smoothness = 0.0f)
+            val sm1 = ClipSpeedCurveService.buildTimeRemapCurve(preset, smoothness = 1.0f)
+            val smDiff = (1..49).maxOf { i ->
+                val t = i / 50.0
+                kotlin.math.abs(
+                    ClipSpeedCurveService.evaluateFrameProgress(sm0, t) -
+                        ClipSpeedCurveService.evaluateFrameProgress(sm1, t)
+                )
+            }
+            assertTrue("Smoothness must reshape $preset (maxDiff=$smDiff)", smDiff > 0.005)
+
+            // Turn point (0.25 vs 0.90) must genuinely change the curve shape on EVERY preset
+            val tpLow = ClipSpeedCurveService.buildTimeRemapCurve(preset, turnPoint = 0.25f)
+            val tpHigh = ClipSpeedCurveService.buildTimeRemapCurve(preset, turnPoint = 0.90f)
+            val tpDiff = (1..49).maxOf { i ->
+                val t = i / 50.0
+                kotlin.math.abs(
+                    ClipSpeedCurveService.evaluateFrameProgress(tpLow, t) -
+                        ClipSpeedCurveService.evaluateFrameProgress(tpHigh, t)
+                )
+            }
+            assertTrue("Turn point must reshape $preset (maxDiff=$tpDiff)", tpDiff > 0.01)
+        }
+        assertEquals(coreThree, ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.DIRECT))
+        assertEquals(coreThree + com.example.core.model.TimeRemapControl.REPEATS, ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.PING_PONG))
+        assertEquals(coreThree + com.example.core.model.TimeRemapControl.REPEATS, ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.STUTTER))
 
         // Parametric Repeats rebuilds Ping-pong waves & duration (3 repeats -> 6 legs, 2 repeats -> 4 legs)
         val pp3 = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.PING_PONG, repeats = 3)
