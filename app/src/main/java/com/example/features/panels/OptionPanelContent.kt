@@ -51,6 +51,7 @@ import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedMode
+import com.example.core.model.ClipSpeedPreset
 import com.example.core.model.CropSettings
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.FilterSettings
@@ -105,6 +106,9 @@ fun OptionPanelSection(
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
     onSelectSpeedMode: (ClipSpeedMode) -> Unit = {},
     onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit = {},
+    onSelectSpeedPreset: (ClipSpeedPreset) -> Unit = {},
+    onResetActiveSpeedPreset: () -> Unit = {},
+    onRestoreSpeedCurveSnapshot: (ClipSpeedPreset, ClipSpeedCurveData) -> Unit = { _, c -> onUpdateSpeedCurve(c) },
     onTogglePlayback: () -> Unit = {},
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
     onSelectBackgroundTarget: (CanvasBackgroundTarget) -> Unit,
@@ -118,6 +122,7 @@ fun OptionPanelSection(
     onUpdateLineCurve: (LineCurveData) -> Unit = {},
     onUpdatePresetStyleCurve: (KeyframeGraphTab, BezierControlPoint) -> Unit = { _, _ -> },
     onUpdateGraphPlayheadX: (Float) -> Unit = {},
+    onResetCurveGraph: () -> Unit = {},
     onToggleGraphKeyframePoint: () -> Unit = {},
     onMoveGraphCustomPoint: (String, Float, Float) -> Unit = { _, _, _ -> },
     onSelectTransformTab: (TransformToolTab) -> Unit = {},
@@ -251,6 +256,17 @@ fun OptionPanelSection(
                         toleranceX = 0.045f
                     ) != null
                     IconButton(
+                        onClick = onResetCurveGraph,
+                        modifier = Modifier.testTag("graph_header_reset")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = stringResource(R.string.action_reset),
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = onToggleGraphKeyframePoint,
                         enabled = allowKeypoints,
                         modifier = Modifier
@@ -345,12 +361,17 @@ fun OptionPanelSection(
                         pitch = state.draftPitch,
                         speedMode = state.draftSpeedMode,
                         speedCurve = state.draftSpeedCurve,
+                        activeSpeedPreset = state.draftSpeedActivePreset,
+                        savedSpeedCurves = state.draftSavedSpeedCurves,
                         originalDurationSec = state.draftSpeedBaseDurationUs.coerceAtLeast(50_000L).toDouble() / 1_000_000.0,
                         isPlaying = state.playback.isPlaying,
                         onTogglePlayback = onTogglePlayback,
                         onUpdate = onUpdateSpeed,
                         onSelectMode = onSelectSpeedMode,
-                        onUpdateSpeedCurve = onUpdateSpeedCurve
+                        onUpdateSpeedCurve = onUpdateSpeedCurve,
+                        onSelectSpeedPreset = onSelectSpeedPreset,
+                        onResetActiveSpeedPreset = onResetActiveSpeedPreset,
+                        onRestoreSpeedCurveSnapshot = onRestoreSpeedCurveSnapshot
                     )
                     OptionPanelType.MASK -> MaskPanelBody(
                         mask = state.draftMask,

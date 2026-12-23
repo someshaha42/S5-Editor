@@ -14,6 +14,7 @@ import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasBackgroundTarget
 import com.example.core.model.CanvasExportBackground
 import com.example.core.model.ChangedProperty
+import com.example.core.model.ClipSpeedPreset
 import com.example.core.model.CropSettings
 import com.example.core.model.CurvePreset
 import com.example.core.model.DrawingEditorState
@@ -138,6 +139,8 @@ data class S5UiState(
     val draftSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
     val draftAppliedSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
     val draftSpeedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
+    val draftSpeedActivePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    val draftSavedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
     val draftSpeedBaseDurationUs: Long = 2_060_000L,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
     val canvasBackgroundTarget: CanvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
@@ -1352,7 +1355,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftPitch = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.audio?.pitchSemitones ?: 0f,
                 draftSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
                 draftAppliedSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftSpeedCurve = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) } ?: ClipSpeedCurveData(),
+                draftSpeedCurve = run {
+                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
+                    val activePreset = target?.activeSpeedPreset?.takeIf { it != ClipSpeedPreset.CUSTOM }
+                        ?: target?.speedCurve?.preset?.takeIf { it != ClipSpeedPreset.CUSTOM }
+                        ?: ClipSpeedPreset.NONE
+                    target?.savedSpeedCurves?.get(activePreset)?.let { c -> ClipSpeedCurveService.normalize(c) }
+                        ?: target?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) }
+                        ?: ClipSpeedCurveData()
+                },
+                draftSpeedActivePreset = run {
+                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
+                    target?.activeSpeedPreset?.takeIf { it != ClipSpeedPreset.CUSTOM }
+                        ?: target?.speedCurve?.preset?.takeIf { it != ClipSpeedPreset.CUSTOM }
+                        ?: ClipSpeedPreset.NONE
+                },
+                draftSavedSpeedCurves = run {
+                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
+                    target?.savedSpeedCurves
+                        ?.mapValues { (_, c) -> ClipSpeedCurveService.normalize(c) }
+                        .orEmpty()
+                },
                 draftSpeedBaseDurationUs = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.resolveBaseDurationUs() ?: 2_060_000L,
                 draftMask = (layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData(),
                 isMaskAutoFitting = false,
@@ -1726,7 +1749,67 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDraftSpeedCurve(curve: ClipSpeedCurveData) {
-        _uiState.update { it.copy(draftSpeedCurve = ClipSpeedCurveService.normalize(curve)) }
+        val norm = ClipSpeedCurveService.normalize(curve)
+        _uiState.update { state ->
+            val activePreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
+                ?: ClipSpeedPreset.NONE
+            state.copy(
+                draftSpeedCurve = norm,
+                draftSpeedActivePreset = activePreset,
+                draftSavedSpeedCurves = state.draftSavedSpeedCurves + (activePreset to norm)
+            )
+        }
+    }
+
+    fun selectSpeedCurvePreset(preset: ClipSpeedPreset) {
+        val targetPreset = preset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
+        _uiState.update { state ->
+            val prevPreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
+                ?: ClipSpeedPreset.NONE
+            if (prevPreset == targetPreset) return@update state
+            val updatedSaved = state.draftSavedSpeedCurves + (
+                prevPreset to ClipSpeedCurveService.normalize(state.draftSpeedCurve)
+            )
+            val nextCurve = updatedSaved[targetPreset]
+                ?.let { ClipSpeedCurveService.normalize(it) }
+                ?: ClipSpeedCurveService.presetCurve(targetPreset)
+            state.copy(
+                draftSpeedActivePreset = targetPreset,
+                draftSpeedCurve = nextCurve,
+                draftSavedSpeedCurves = updatedSaved
+            )
+        }
+    }
+
+    fun resetActiveSpeedPreset() {
+        _uiState.update { state ->
+            val activePreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
+                ?: ClipSpeedPreset.NONE
+            val defaultCurve = ClipSpeedCurveService.presetCurve(activePreset)
+            state.copy(
+                draftSpeedActivePreset = activePreset,
+                draftSpeedCurve = defaultCurve,
+                draftSavedSpeedCurves = state.draftSavedSpeedCurves - activePreset
+            )
+        }
+    }
+
+    fun restoreSpeedCurveSnapshot(preset: ClipSpeedPreset, curve: ClipSpeedCurveData) {
+        val targetPreset = preset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
+        val norm = ClipSpeedCurveService.normalize(curve)
+        _uiState.update { state ->
+            val defaultCurve = ClipSpeedCurveService.presetCurve(targetPreset)
+            val nextSaved = if (norm.points == defaultCurve.points && norm.isTimeRemap == defaultCurve.isTimeRemap) {
+                state.draftSavedSpeedCurves - targetPreset
+            } else {
+                state.draftSavedSpeedCurves + (targetPreset to norm)
+            }
+            state.copy(
+                draftSpeedActivePreset = targetPreset,
+                draftSpeedCurve = norm,
+                draftSavedSpeedCurves = nextSaved
+            )
+        }
     }
 
     // ---- Mask Option Panel ----
@@ -2049,6 +2132,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                         speedMultiplier = effectiveMultiplier,
                                         speedMode = appliedMode,
                                         speedCurve = normalizedCurve,
+                                        activeSpeedPreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
+                                            ?: ClipSpeedPreset.NONE,
+                                        savedSpeedCurves = state.draftSavedSpeedCurves + (
+                                            (state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
+                                                ?: ClipSpeedPreset.NONE) to normalizedCurve
+                                        ),
                                         audio = it.audio.copy(
                                             keepPitch = state.draftKeepPitch,
                                             pitchSemitones = if (state.draftKeepPitch) 0f else state.draftPitch
@@ -2194,11 +2283,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             else -> KeyframeGraphTab.BEZIER
         }
         val basePresetMap = GraphEditorState.defaultPresetStyleHandlesMap()
+        val persistedPresetMap = origInterp.presetStyleHandles.mapValues { (tab, handle) ->
+            val sanitized = KeyframeGraphService.sanitizePresetStyleCurve(
+                PresetStyleCurveData(style = tab, handleX = handle.x, handleY = handle.y)
+            )
+            BezierControlPoint(sanitized.handleX, sanitized.handleY)
+        }
         val initialPresetMap = if (origInterp.mode == InterpolationMode.PRESET_STYLE_CURVE) {
             val sanitized = KeyframeGraphService.sanitizePresetStyleCurve(origInterp.presetCurve)
-            basePresetMap + (sanitized.style to BezierControlPoint(sanitized.handleX, sanitized.handleY))
+            basePresetMap + persistedPresetMap + (sanitized.style to BezierControlPoint(sanitized.handleX, sanitized.handleY))
         } else {
-            basePresetMap
+            basePresetMap + persistedPresetMap
         }
         val curve = origInterp.curve
         val preset = origInterp.curvePreset
@@ -2517,6 +2612,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             bounceCurve = graph.draftBounce,
             stepCurve = graph.draftStep,
             presetCurve = activePresetCurve,
+            presetStyleHandles = graph.draftPresetStyleHandles,
             linePoints = graph.linePoints,
             bezierPoints = graph.bezierPoints,
             bouncePoints = graph.bouncePoints,

@@ -91,25 +91,31 @@ fun SpeedPanelBody(
     pitch: Float,
     speedMode: ClipSpeedMode,
     speedCurve: ClipSpeedCurveData,
+    activeSpeedPreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    savedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
     originalDurationSec: Double,
     isPlaying: Boolean = false,
     onTogglePlayback: () -> Unit = {},
     onUpdate: (Float, Boolean, Float) -> Unit,
     onSelectMode: (ClipSpeedMode) -> Unit,
-    onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit
+    onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit,
+    onSelectSpeedPreset: (ClipSpeedPreset) -> Unit = {},
+    onResetActiveSpeedPreset: () -> Unit = {},
+    onRestoreSpeedCurveSnapshot: (ClipSpeedPreset, ClipSpeedCurveData) -> Unit = { _, c -> onUpdateSpeedCurve(c) }
 ) {
     val safeSpeed = speed.coerceIn(0.1f, 10.0f)
     val safePitch = pitch.coerceIn(-12f, 12f)
     val safeCurve = remember(speedCurve) { ClipSpeedCurveService.normalize(speedCurve) }
+    val safeActivePreset = activeSpeedPreset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
 
     var playheadX by remember { mutableFloatStateOf(0.5f) }
-    val curveUndoStack = remember { mutableStateListOf<ClipSpeedCurveData>() }
-    val curveRedoStack = remember { mutableStateListOf<ClipSpeedCurveData>() }
+    val curveUndoStack = remember { mutableStateListOf<Pair<ClipSpeedPreset, ClipSpeedCurveData>>() }
+    val curveRedoStack = remember { mutableStateListOf<Pair<ClipSpeedPreset, ClipSpeedCurveData>>() }
 
     val recordUndoSnapshot: (ClipSpeedCurveData) -> Unit = { prev ->
-        val norm = ClipSpeedCurveService.normalize(prev)
-        if (curveUndoStack.lastOrNull() != norm) {
-            curveUndoStack.add(norm)
+        val entry = safeActivePreset to ClipSpeedCurveService.normalize(prev)
+        if (curveUndoStack.lastOrNull() != entry) {
+            curveUndoStack.add(entry)
             if (curveUndoStack.size > 40) curveUndoStack.removeAt(0)
             curveRedoStack.clear()
         }
@@ -212,9 +218,9 @@ fun SpeedPanelBody(
                         IconButton(
                             onClick = {
                                 if (curveUndoStack.isNotEmpty()) {
-                                    val previous = curveUndoStack.removeAt(curveUndoStack.lastIndex)
-                                    curveRedoStack.add(safeCurve)
-                                    onUpdateSpeedCurve(previous)
+                                    val (prevPreset, previous) = curveUndoStack.removeAt(curveUndoStack.lastIndex)
+                                    curveRedoStack.add(safeActivePreset to safeCurve)
+                                    onRestoreSpeedCurveSnapshot(prevPreset, previous)
                                 }
                             },
                             enabled = curveUndoStack.isNotEmpty(),
@@ -232,9 +238,9 @@ fun SpeedPanelBody(
                         IconButton(
                             onClick = {
                                 if (curveRedoStack.isNotEmpty()) {
-                                    val next = curveRedoStack.removeAt(curveRedoStack.lastIndex)
-                                    curveUndoStack.add(safeCurve)
-                                    onUpdateSpeedCurve(next)
+                                    val (nextPreset, next) = curveRedoStack.removeAt(curveRedoStack.lastIndex)
+                                    curveUndoStack.add(safeActivePreset to safeCurve)
+                                    onRestoreSpeedCurveSnapshot(nextPreset, next)
                                 }
                             },
                             enabled = curveRedoStack.isNotEmpty(),
@@ -290,9 +296,12 @@ fun SpeedPanelBody(
                 ClipSpeedMode.GRAPH -> {
                     ClipSpeedGraphView(
                         curve = safeCurve,
+                        activePreset = safeActivePreset,
+                        savedCurves = savedSpeedCurves,
                         playheadX = playheadX,
                         onPlayheadXChange = { playheadX = it },
                         onUpdateCurve = onUpdateSpeedCurve,
+                        onSelectPreset = onSelectSpeedPreset,
                         onRecordUndoSnapshot = recordUndoSnapshot,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -416,10 +425,13 @@ fun SpeedPanelBody(
                     when (speedMode) {
                         ClipSpeedMode.SPEED -> onUpdate(1.0f, keepPitch, safePitch)
                         ClipSpeedMode.GRAPH -> {
-                            val resetCurve = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.NONE)
-                            if (safeCurve != resetCurve) {
+                            val resetCurve = ClipSpeedCurveService.presetCurve(safeActivePreset)
+                            if (safeCurve.points != resetCurve.points ||
+                                safeCurve.isTimeRemap != resetCurve.isTimeRemap ||
+                                savedSpeedCurves.containsKey(safeActivePreset)
+                            ) {
                                 recordUndoSnapshot(safeCurve)
-                                onUpdateSpeedCurve(resetCurve)
+                                onResetActiveSpeedPreset()
                             }
                         }
                         ClipSpeedMode.PINCH -> onUpdate(safeSpeed, true, 0f)

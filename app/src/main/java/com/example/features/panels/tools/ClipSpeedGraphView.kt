@@ -99,9 +99,12 @@ private enum class SpeedGraphDragTarget {
 @Composable
 fun ClipSpeedGraphView(
     curve: ClipSpeedCurveData,
+    activePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    savedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
     playheadX: Float,
     onPlayheadXChange: (Float) -> Unit,
     onUpdateCurve: (ClipSpeedCurveData) -> Unit,
+    onSelectPreset: (ClipSpeedPreset) -> Unit = {},
     onRecordUndoSnapshot: (ClipSpeedCurveData) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -611,21 +614,22 @@ fun ClipSpeedGraphView(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             allPresets.forEach { preset ->
-                val isSelected = safeCurve.preset == preset
-                val presetData = remember(preset) {
-                    ClipSpeedCurveService.presetCurve(preset)
+                val isSelected = activePreset == preset
+                val presetData = remember(preset, savedCurves) {
+                    savedCurves[preset]?.let { ClipSpeedCurveService.normalize(it) }
+                        ?: ClipSpeedCurveService.presetCurve(preset)
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
-                            if (safeCurve.preset != preset || safeCurve.points != presetData.points) {
+                            if (activePreset != preset) {
                                 onRecordUndoSnapshot(safeCurve)
                                 // Auto-select an interior diamond node on multi-point presets so handles appear immediately
                                 selectedPointId = presetData.points.getOrNull(presetData.points.size / 2)?.id
                                 activeDragTarget = null
-                                onUpdateCurve(presetData)
+                                onSelectPreset(preset)
                             }
                         }
                         .testTag("speed_preset_${preset.name.lowercase(Locale.US)}"),
