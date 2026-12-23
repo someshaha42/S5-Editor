@@ -83,6 +83,8 @@ import com.example.R
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
 import com.example.core.model.CanvasExportBackground
+import com.example.core.model.ClipSpeedCurveData
+import com.example.core.model.ClipSpeedMode
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.DrawingLayerData
 import com.example.core.model.DrawingRulerState
@@ -158,6 +160,12 @@ fun CanvasPreviewSection(
     draftMask: LayerMaskData? = null,
     onUpdateDraftMask: (LayerMaskData) -> Unit = {},
     draftShadowEffects: LayerShadowBundle? = null,
+    draftSpeedTargetLayerId: String? = null,
+    draftSpeedMode: ClipSpeedMode? = null,
+    draftSpeedMultiplier: Float? = null,
+    draftSpeedCurve: ClipSpeedCurveData? = null,
+    draftKeepPitch: Boolean? = null,
+    draftPitchSemitones: Float? = null,
     drawingState: DrawingEditorState? = null,
     onDrawingCommitStroke: (DrawingStroke) -> Unit = {},
     onDrawingCommitMaskStroke: (DrawingStroke) -> Unit = {},
@@ -386,10 +394,28 @@ fun CanvasPreviewSection(
                             } else {
                                 null
                             }
-                            val displayLayer = if (liveTextOverride != null) {
+                            val baseLayerWithText = if (liveTextOverride != null) {
                                 layer.copy(textStyle = liveTextOverride)
                             } else {
                                 layer
+                            }
+                            val displayLayer = if (
+                                activeOptionPanel == OptionPanelType.SPEED &&
+                                layer.id == draftSpeedTargetLayerId &&
+                                draftSpeedCurve != null &&
+                                draftSpeedMode != null
+                            ) {
+                                baseLayerWithText.copy(
+                                    speedMode = draftSpeedMode,
+                                    speedMultiplier = draftSpeedMultiplier ?: baseLayerWithText.speedMultiplier,
+                                    speedCurve = draftSpeedCurve,
+                                    audio = baseLayerWithText.audio.copy(
+                                        keepPitch = draftKeepPitch ?: baseLayerWithText.audio.keepPitch,
+                                        pitchSemitones = draftPitchSemitones ?: baseLayerWithText.audio.pitchSemitones
+                                    )
+                                )
+                            } else {
+                                baseLayerWithText
                             }
 
                             val effectiveShadow = if (

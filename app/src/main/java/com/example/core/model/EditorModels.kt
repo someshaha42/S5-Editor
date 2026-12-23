@@ -919,6 +919,11 @@ data class EditorLayer(
     val speedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
     val activeSpeedPreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
     val savedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
+    val speedCurveCategory: SpeedCurveCategory = SpeedCurveCategory.SPEED,
+    val speedRateActivePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    val speedRateCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
+    val timeRemapActivePreset: ClipSpeedPreset = ClipSpeedPreset.DIRECT,
+    val timeRemapCurve: ClipSpeedCurveData? = null,
     val baseDurationUs: Long? = null,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
@@ -952,6 +957,12 @@ enum class ClipSpeedMode {
     SPEED,
     GRAPH,
     PINCH
+}
+
+@Serializable
+enum class SpeedCurveCategory(val label: String) {
+    SPEED("Speed"),
+    TIME_REMAP("Time")
 }
 
 @Serializable

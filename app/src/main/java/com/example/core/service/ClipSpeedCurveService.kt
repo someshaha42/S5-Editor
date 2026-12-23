@@ -3,6 +3,7 @@ package com.example.core.service
 import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedPoint
 import com.example.core.model.ClipSpeedPreset
+import com.example.core.model.SpeedCurveCategory
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -32,6 +33,43 @@ object ClipSpeedCurveService {
     private const val LOG_MAX = 1.0  // log10(10.0)
     private const val LOG_SPAN = LOG_MAX - LOG_MIN
     private const val DURATION_SAMPLES = 256
+
+    val speedRatePresets: List<ClipSpeedPreset> = listOf(
+        ClipSpeedPreset.NONE,
+        ClipSpeedPreset.MONTAGE,
+        ClipSpeedPreset.HERO_TIME,
+        ClipSpeedPreset.BULLET_TIME,
+        ClipSpeedPreset.JUMP_CUT,
+        ClipSpeedPreset.FAST_IN,
+        ClipSpeedPreset.FAST_OUT
+    )
+
+    val timeRemapPresets: List<ClipSpeedPreset> = listOf(
+        ClipSpeedPreset.DIRECT,
+        ClipSpeedPreset.REVERSE,
+        ClipSpeedPreset.SMOOTH_REVERSE,
+        ClipSpeedPreset.BOOMERANG,
+        ClipSpeedPreset.PING_PONG,
+        ClipSpeedPreset.REWIND,
+        ClipSpeedPreset.SPEED_RAMP,
+        ClipSpeedPreset.SLOW_DOWN,
+        ClipSpeedPreset.SPEED_UP,
+        ClipSpeedPreset.PULSE,
+        ClipSpeedPreset.IMPACT,
+        ClipSpeedPreset.REPLAY,
+        ClipSpeedPreset.FREEZE_FRAME,
+        ClipSpeedPreset.STUTTER
+    )
+
+    fun presetsForCategory(category: SpeedCurveCategory): List<ClipSpeedPreset> = when (category) {
+        SpeedCurveCategory.SPEED -> speedRatePresets
+        SpeedCurveCategory.TIME_REMAP -> timeRemapPresets
+    }
+
+    fun sanitizePresetForCategory(preset: ClipSpeedPreset, category: SpeedCurveCategory): ClipSpeedPreset {
+        val allowed = presetsForCategory(category)
+        return if (preset in allowed) preset else allowed.first()
+    }
 
     val visiblePresets: List<ClipSpeedPreset> = listOf(
         // Existing speed-rate ramp presets
@@ -405,8 +443,20 @@ object ClipSpeedCurveService {
                 }
                 return norm.copy(points = updated, preset = ClipSpeedPreset.CUSTOM) to existing.id
             }
+            val slope = evaluateFrameSlope(norm, clampedX.toDouble()).coerceIn(-3.0, 3.0)
+            val tanDx = 0.05f
+            val tanDy = (slope * tanDx.toDouble()).toFloat().coerceIn(-0.25f, 0.25f)
             val id = "sp_${UUID.randomUUID().toString().take(8)}"
-            val newPt = remapPt(id = id, x = clampedX, frameProgress = fp, inDx = -0.05f, outDx = 0.05f, linked = true)
+            val newPt = remapPt(
+                id = id,
+                x = clampedX,
+                frameProgress = fp,
+                inDx = -tanDx,
+                inDy = -tanDy,
+                outDx = tanDx,
+                outDy = tanDy,
+                linked = true
+            )
             val added = (norm.points + newPt).sortedBy { it.x }
             return norm.copy(points = added, preset = ClipSpeedPreset.CUSTOM) to id
         }
@@ -636,7 +686,12 @@ object ClipSpeedCurveService {
             p1.x.toDouble(), y1,
             t
         )
-        return rawY.coerceIn(0.0, 1.0) to slope
+        val effectiveSlope = if ((rawY <= 0.0 && slope < 0.0) || (rawY >= 1.0 && slope > 0.0)) {
+            0.0
+        } else {
+            slope
+        }
+        return rawY.coerceIn(0.0, 1.0) to effectiveSlope
     }
 
     /**

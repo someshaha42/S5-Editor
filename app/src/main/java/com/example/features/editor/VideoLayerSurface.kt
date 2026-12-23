@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -30,12 +31,28 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedMode
 import com.example.core.model.EditorLayer
 import com.example.core.service.ClipSpeedCurveService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.pow
+
+private data class VideoPlaybackSyncInput(
+    val isPlaying: Boolean,
+    val currentTimeUs: Long,
+    val startTimeUs: Long,
+    val durationUs: Long,
+    val speedMode: ClipSpeedMode,
+    val speedCurve: ClipSpeedCurveData,
+    val speedMultiplier: Float,
+    val volume: Float,
+    val isMuted: Boolean,
+    val keepPitch: Boolean,
+    val pitchSemitones: Float
+)
 
 /**
  * Lightweight in-memory video thumbnail cache backed by [MediaMetadataRetriever].
@@ -104,7 +121,8 @@ object VideoThumbnailCache {
 /**
  * Hardware-accelerated video layer rendered onto a [TextureView] so Compose [graphicsLayer]
  * transforms (move, zoom, rotate, flip, opacity, clipping) apply seamlessly without SurfaceView holes.
- * Plays real video frames + embedded audio synchronized with the editor timeline.
+ * Plays real video frames + embedded audio synchronized with the editor timeline, supporting
+ * Speed curves, Time Remap curves, smooth reverse playback, freeze frame holds, and pitch control.
  */
 @Composable
 fun VideoLayerSurface(
@@ -128,6 +146,9 @@ fun VideoLayerSurface(
     val latestSpeedCurve by rememberUpdatedState(layer.speedCurve)
     val latestDurationUs by rememberUpdatedState(layer.durationUs.coerceAtLeast(50_000L))
     val latestVolume by rememberUpdatedState(layer.audio.volume.coerceIn(0f, 1f))
+    val latestIsMuted by rememberUpdatedState(layer.audio.isMuted)
+    val latestKeepPitch by rememberUpdatedState(layer.audio.keepPitch)
+    val latestPitchSemitones by rememberUpdatedState(layer.audio.pitchSemitones)
     val latestStartTimeUs by rememberUpdatedState(layer.startTimeUs)
 
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
@@ -138,6 +159,17 @@ fun VideoLayerSurface(
     var videoHeight by remember { mutableStateOf(0) }
     var firstFrameDrawn by remember { mutableStateOf(false) }
     var fallbackPoster by remember(uriString) { mutableStateOf<Bitmap?>(VideoThumbnailCache.get("$uriString@0")) }
+
+    val seekState = remember(uriString, surfaceRef) {
+        object {
+            @Volatile var seekInFlight = false
+            var lastSeekReqMs = -1L
+            var lastSeekReqNanos = 0L
+            var lastAppliedSpeed = -1f
+            var lastAppliedPitch = -1f
+            var lastVolume = -1f
+        }
+    }
 
     // Load a crisp poster frame immediately while MediaPlayer prepares
     LaunchedEffect(uriString) {
@@ -166,6 +198,51 @@ fun VideoLayerSurface(
             setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
         }
         view.setTransform(matrix)
+    }
+
+    fun requestClosestSeek(mp: MediaPlayer, targetMs: Long, minDeltaMs: Long) {
+        val now = System.nanoTime()
+        if (seekState.seekInFlight && (now - seekState.lastSeekReqNanos) < 160_000_000L) return
+        if (seekState.lastSeekReqMs >= 0L &&
+            abs(targetMs - seekState.lastSeekReqMs) < minDeltaMs &&
+            (now - seekState.lastSeekReqNanos) < 180_000_000L
+        ) {
+            return
+        }
+        seekState.seekInFlight = true
+        seekState.lastSeekReqMs = targetMs
+        seekState.lastSeekReqNanos = now
+        runCatching {
+            mp.seekTo(targetMs, MediaPlayer.SEEK_CLOSEST)
+        }.onFailure {
+            runCatching { mp.seekTo(targetMs.toInt()) }.onFailure {
+                seekState.seekInFlight = false
+            }
+        }
+    }
+
+    fun applyAudioVolume(mp: MediaPlayer, volume: Float) {
+        if (abs(volume - seekState.lastVolume) > 0.01f) {
+            runCatching { mp.setVolume(volume, volume) }
+            seekState.lastVolume = volume
+        }
+    }
+
+    fun applyPlaybackParamsIfNeeded(mp: MediaPlayer, speed: Float, pitch: Float) {
+        val clampedSpeed = speed.coerceIn(0.1f, 10f)
+        val clampedPitch = pitch.coerceIn(0.25f, 4f)
+        if (abs(clampedSpeed - seekState.lastAppliedSpeed) > 0.02f ||
+            abs(clampedPitch - seekState.lastAppliedPitch) > 0.01f
+        ) {
+            runCatching {
+                mp.playbackParams = PlaybackParams().apply {
+                    this.speed = clampedSpeed
+                    this.pitch = clampedPitch
+                }
+                seekState.lastAppliedSpeed = clampedSpeed
+                seekState.lastAppliedPitch = clampedPitch
+            }
+        }
     }
 
     // Create & release MediaPlayer cleanly per layer URI
@@ -201,28 +278,26 @@ fun VideoLayerSurface(
             }
             player.setOnPreparedListener { mp ->
                 isPrepared = true
-                val vol = latestVolume
-                mp.setVolume(vol, vol)
-                val targetMs = (((latestCurrentTimeUs - latestStartTimeUs).coerceAtLeast(0L) * latestSpeed) / 1000L).toInt()
-                    .coerceIn(0, mp.duration.coerceAtLeast(0))
-                runCatching {
-                    mp.seekTo(targetMs.toLong(), MediaPlayer.SEEK_CLOSEST)
-                }.onFailure {
-                    runCatching { mp.seekTo(targetMs) }
+                val maxMs = mp.duration.coerceAtLeast(0).toLong()
+                val relUs = (latestCurrentTimeUs - latestStartTimeUs).coerceAtLeast(0L)
+                val normT = (relUs.toDouble() / latestDurationUs.toDouble()).coerceIn(0.0, 1.0)
+                val targetMs = if (latestSpeedMode == ClipSpeedMode.GRAPH) {
+                    (ClipSpeedCurveService.evaluateFrameProgress(latestSpeedCurve, normT) * maxMs.toDouble())
+                        .toLong()
+                        .coerceIn(0L, maxMs)
+                } else {
+                    ((relUs * latestSpeed) / 1000L).toLong().coerceIn(0L, maxMs)
                 }
-                if (latestIsPlaying) {
-                    runCatching {
-                        val params = PlaybackParams().apply { speed = latestSpeed }
-                        mp.playbackParams = params
-                    }
-                    runCatching { mp.start() }
-                    firstFrameDrawn = true
-                }
+                val vol = if (latestIsMuted) 0f else latestVolume
+                applyAudioVolume(mp, vol)
+                requestClosestSeek(mp, targetMs, minDeltaMs = 0L)
             }
             player.setOnSeekCompleteListener {
+                seekState.seekInFlight = false
                 firstFrameDrawn = true
             }
             player.setOnErrorListener { _, _, _ ->
+                seekState.seekInFlight = false
                 isPrepared = false
                 true
             }
@@ -233,6 +308,7 @@ fun VideoLayerSurface(
 
         onDispose {
             isPrepared = false
+            seekState.seekInFlight = false
             mediaPlayerRef = null
             runCatching {
                 if (player.isPlaying) player.stop()
@@ -241,73 +317,129 @@ fun VideoLayerSurface(
         }
     }
 
-    // Sync volume & playback speed dynamically
-    LaunchedEffect(isPrepared, latestVolume, latestSpeed, isPlaying) {
+    // Sequential non-cancelling playback & time-remap synchronization engine
+    LaunchedEffect(isPrepared, mediaPlayerRef) {
         val mp = mediaPlayerRef ?: return@LaunchedEffect
         if (!isPrepared) return@LaunchedEffect
-        runCatching { mp.setVolume(latestVolume, latestVolume) }
-        if (isPlaying) {
-            runCatching {
-                val params = PlaybackParams().apply { speed = latestSpeed }
-                mp.playbackParams = params
+
+        snapshotFlow {
+            VideoPlaybackSyncInput(
+                isPlaying = latestIsPlaying,
+                currentTimeUs = latestCurrentTimeUs,
+                startTimeUs = latestStartTimeUs,
+                durationUs = latestDurationUs,
+                speedMode = latestSpeedMode,
+                speedCurve = latestSpeedCurve,
+                speedMultiplier = latestSpeed,
+                volume = latestVolume,
+                isMuted = latestIsMuted,
+                keepPitch = latestKeepPitch,
+                pitchSemitones = latestPitchSemitones
+            )
+        }.collect { input ->
+            val maxMs = mp.duration.coerceAtLeast(0).toLong()
+            val relUs = (input.currentTimeUs - input.startTimeUs).coerceAtLeast(0L)
+            val useCurve = input.speedMode == ClipSpeedMode.GRAPH
+            val normT = (relUs.toDouble() / input.durationUs.toDouble()).coerceIn(0.0, 1.0)
+            val desiredMs = if (useCurve) {
+                (ClipSpeedCurveService.evaluateFrameProgress(input.speedCurve, normT) * maxMs.toDouble())
+                    .toLong()
+                    .coerceIn(0L, maxMs)
+            } else {
+                ((relUs * input.speedMultiplier) / 1000L)
+                    .toLong()
+                    .coerceIn(0L, maxMs)
             }
-        }
-    }
+            val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+            val effectiveVol = if (input.isMuted) 0f else input.volume.coerceIn(0f, 1f)
+            val effectivePitch = if (input.keepPitch) {
+                1.0f
+            } else {
+                2.0f.pow(input.pitchSemitones / 12.0f).coerceIn(0.25f, 4.0f)
+            }
 
-    // Sync play/pause & timeline position (supports regular speed AND full speed/time-remap curves)
-    LaunchedEffect(isPrepared, isPlaying, currentTimeUs, layer.startTimeUs, layer.durationUs, layer.speedMode, layer.speedCurve) {
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
-        val maxMs = mp.duration.coerceAtLeast(0).toLong()
-        val relUs = (currentTimeUs - layer.startTimeUs).coerceAtLeast(0L)
-        val useCurve = latestSpeedMode == ClipSpeedMode.GRAPH
-        val normT = (relUs.toDouble() / latestDurationUs.toDouble()).coerceIn(0.0, 1.0)
-        val desiredMs = if (useCurve) {
-            (ClipSpeedCurveService.evaluateFrameProgress(latestSpeedCurve, normT) * maxMs.toDouble())
-                .toLong()
-                .coerceIn(0L, maxMs)
-        } else {
-            ((relUs * latestSpeed) / 1000L)
-                .toLong()
-                .coerceIn(0L, maxMs)
-        }
-        val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
-
-        if (isPlaying) {
-            if (useCurve && latestSpeedCurve.isTimeRemap) {
-                val slope = ClipSpeedCurveService.evaluateFrameSlope(latestSpeedCurve, normT)
-                val targetSpeed = ClipSpeedCurveService.evaluateSpeedAt(latestSpeedCurve, normT).toFloat().coerceIn(0.1f, 10f)
-                if (slope <= 0.02 || abs(actualMs - desiredMs) > 120L) {
-                    runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
-                } else {
-                    runCatching {
-                        val params = PlaybackParams().apply { speed = targetSpeed }
-                        mp.playbackParams = params
+            if (!input.isPlaying) {
+                if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    runCatching { mp.pause() }
+                }
+                applyAudioVolume(mp, 0f)
+                seekState.lastAppliedSpeed = -1f
+                if (abs(actualMs - desiredMs) > 25L ||
+                    (seekState.lastSeekReqMs != desiredMs && abs(desiredMs - seekState.lastSeekReqMs) >= 16L)
+                ) {
+                    requestClosestSeek(mp, desiredMs, minDeltaMs = 16L)
+                }
+            } else if (useCurve && input.speedCurve.isTimeRemap) {
+                val slope = ClipSpeedCurveService.evaluateFrameSlope(input.speedCurve, normT)
+                when {
+                    // Freeze Frame: pause & hold exact frame cleanly with muted audio and zero creep
+                    abs(slope) <= 0.025 -> {
+                        if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                            runCatching { mp.pause() }
+                        }
+                        applyAudioVolume(mp, 0f)
+                        seekState.lastAppliedSpeed = -1f
+                        if (abs(actualMs - desiredMs) > 24L) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 16L)
+                        }
+                    }
+                    // Reverse Playback: pause forward decoder, mute audio, and step exact closest frames backward
+                    slope < -0.025 -> {
+                        if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                            runCatching { mp.pause() }
+                        }
+                        applyAudioVolume(mp, 0f)
+                        seekState.lastAppliedSpeed = -1f
+                        if (abs(actualMs - desiredMs) > 16L ||
+                            abs(desiredMs - seekState.lastSeekReqMs) >= 12L
+                        ) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 12L)
+                        }
+                    }
+                    // Forward Playback: play smoothly with instantaneous curve speed, audio & drift guard
+                    else -> {
+                        val targetSpeed = ClipSpeedCurveService
+                            .evaluateSpeedAt(input.speedCurve, normT)
+                            .toFloat()
+                            .coerceIn(0.1f, 10f)
+                        applyAudioVolume(mp, effectiveVol)
+                        applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
+                        val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+                        if (!playingNow) {
+                            if (abs(actualMs - desiredMs) > 55L) {
+                                requestClosestSeek(mp, desiredMs, minDeltaMs = 20L)
+                            }
+                            runCatching { mp.start() }
+                            firstFrameDrawn = true
+                        } else if (!seekState.seekInFlight &&
+                            abs(actualMs - desiredMs) > 200L &&
+                            (System.nanoTime() - seekState.lastSeekReqNanos) > 220_000_000L
+                        ) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 40L)
+                        }
                     }
                 }
-            } else if (useCurve) {
-                val instSpeed = ClipSpeedCurveService.evaluateSpeedAt(latestSpeedCurve, normT).toFloat().coerceIn(0.1f, 10f)
-                runCatching {
-                    val params = PlaybackParams().apply { speed = instSpeed }
-                    mp.playbackParams = params
+            } else {
+                val targetSpeed = if (useCurve) {
+                    ClipSpeedCurveService.evaluateSpeedAt(input.speedCurve, normT).toFloat().coerceIn(0.1f, 10f)
+                } else {
+                    input.speedMultiplier.coerceIn(0.1f, 10f)
                 }
-                if (abs(actualMs - desiredMs) > 220L) {
-                    runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
+                applyAudioVolume(mp, effectiveVol)
+                applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
+                val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+                if (!playingNow) {
+                    if (abs(actualMs - desiredMs) > 55L) {
+                        requestClosestSeek(mp, desiredMs, minDeltaMs = 20L)
+                    }
+                    runCatching { mp.start() }
+                    firstFrameDrawn = true
+                } else if (!seekState.seekInFlight &&
+                    abs(actualMs - desiredMs) > 240L &&
+                    (System.nanoTime() - seekState.lastSeekReqNanos) > 240_000_000L
+                ) {
+                    requestClosestSeek(mp, desiredMs, minDeltaMs = 40L)
                 }
-            } else if (abs(actualMs - desiredMs) > 280L) {
-                runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST_SYNC) }
-            }
-            if (!runCatching { mp.isPlaying }.getOrDefault(false)) {
-                runCatching { mp.start() }
-                firstFrameDrawn = true
-            }
-        } else {
-            if (runCatching { mp.isPlaying }.getOrDefault(false)) {
-                runCatching { mp.pause() }
-            }
-            if (abs(actualMs - desiredMs) > 45L) {
-                runCatching { mp.seekTo(desiredMs, MediaPlayer.SEEK_CLOSEST) }
-                    .onFailure { runCatching { mp.seekTo(desiredMs.toInt()) } }
             }
         }
     }

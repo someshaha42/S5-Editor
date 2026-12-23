@@ -147,4 +147,62 @@ class ClipSpeedCurveServiceTest {
         val peakedDur = ClipSpeedCurveService.computeEffectiveDurationSec(4.0, peaked)
         assertTrue("Moving mid node to peak increases total travel & duration: $peakedDur", peakedDur > 4.0)
     }
+
+    @Test
+    fun speedAndTimeCategories_areDisjointAndCoverAllVisiblePresets() {
+        val speedSet = ClipSpeedCurveService.speedRatePresets.toSet()
+        val timeSet = ClipSpeedCurveService.timeRemapPresets.toSet()
+        assertTrue("Speed and Time preset sets must not overlap", speedSet.intersect(timeSet).isEmpty())
+
+        for (p in speedSet) {
+            assertEquals(false, ClipSpeedCurveService.presetCurve(p).isTimeRemap)
+        }
+        for (p in timeSet) {
+            assertEquals(true, ClipSpeedCurveService.presetCurve(p).isTimeRemap)
+        }
+
+        // Sanitizing an incompatible preset falls back to the category default cleanly
+        assertEquals(
+            ClipSpeedPreset.NONE,
+            ClipSpeedCurveService.sanitizePresetForCategory(
+                ClipSpeedPreset.BOOMERANG,
+                com.example.core.model.SpeedCurveCategory.SPEED
+            )
+        )
+        assertEquals(
+            ClipSpeedPreset.DIRECT,
+            ClipSpeedCurveService.sanitizePresetForCategory(
+                ClipSpeedPreset.MONTAGE,
+                com.example.core.model.SpeedCurveCategory.TIME_REMAP
+            )
+        )
+    }
+
+    @Test
+    fun freezeFrameAndReverseSegments_holdExactFrameAndClampCleanly() {
+        val freeze = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.FREEZE_FRAME)
+        // Inside frozen range [0.35, 0.60], progress stays locked at 0.50 with zero slope
+        val samples = listOf(0.36, 0.42, 0.48, 0.54, 0.59)
+        for (t in samples) {
+            assertEquals(0.50, ClipSpeedCurveService.evaluateFrameProgress(freeze, t), 1e-4)
+            assertEquals(0.0, ClipSpeedCurveService.evaluateFrameSlope(freeze, t), 1e-4)
+        }
+
+        // Reverse curve stays monotonically decreasing and strictly within [0, 1]
+        val rev = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REVERSE)
+        var prev = 1.01
+        for (i in 0..50) {
+            val t = i.toDouble() / 50.0
+            val p = ClipSpeedCurveService.evaluateFrameProgress(rev, t)
+            assertTrue("Frame progress must be inside [0, 1]: $p", p in 0.0..1.0)
+            assertTrue("Reverse must monotonically decrease: prev=$prev cur=$p", p <= prev + 1e-6)
+            prev = p
+        }
+
+        // Adding intermediate point on Direct curve preserves straight slope smoothly
+        val direct = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.DIRECT)
+        val (withPoint, _) = ClipSpeedCurveService.addOrUpdatePoint(direct, 0.5f, 1.0f)
+        assertEquals(0.25, ClipSpeedCurveService.evaluateFrameProgress(withPoint, 0.25), 0.02)
+        assertEquals(0.75, ClipSpeedCurveService.evaluateFrameProgress(withPoint, 0.75), 0.02)
+    }
 }

@@ -26,11 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,13 +37,11 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -64,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedMode
 import com.example.core.model.ClipSpeedPreset
+import com.example.core.model.SpeedCurveCategory
 import com.example.core.service.ClipSpeedCurveService
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
@@ -77,11 +72,12 @@ private val PITCH_STOPS = floatArrayOf(-12f, -9f, -6f, -3f, 0f, 3f, 6f, 9f, 12f)
 private val PITCH_LABELS = listOf("-12", "-9", "-6", "-3", "0", "+3", "+6", "+9", "+12")
 
 /**
- * Redesigned Speed Option Panel matching the reference video aesthetic:
+ * Speed Option Panel:
  *  - Dark matte surface, crisp white active pill tabs, bright pink/magenta accents
  *  - Three bottom tabs: [Regular] [Curve] [Pinch]
- *  - Regular: Live duration badge + play toggle + horizontal scrolling tick ruler (0.1x..10.0x)
- *  - Curve: Live duration badge + play toggle + Undo/Redo + log-scale graph & vertical preset strip + O+/O-
+ *  - Regular: Live duration badge + horizontal scrolling tick ruler (0.1x..10.0x)
+ *  - Curve: Live duration badge + [Speed | Time] dual-mode switch + interactive graph & preset strip + O+/O-
+ *    (Undo/Redo is driven directly by the canvas-bottom Control Bar above the panel)
  *  - Pinch: Auto Pinch (Keep Pitch) toggle — hides controller when ON; shows matching ruler slider when OFF
  */
 @Composable
@@ -90,36 +86,27 @@ fun SpeedPanelBody(
     keepPitch: Boolean,
     pitch: Float,
     speedMode: ClipSpeedMode,
+    curveCategory: SpeedCurveCategory = SpeedCurveCategory.SPEED,
     speedCurve: ClipSpeedCurveData,
     activeSpeedPreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
     savedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
     originalDurationSec: Double,
-    isPlaying: Boolean = false,
-    onTogglePlayback: () -> Unit = {},
     onUpdate: (Float, Boolean, Float) -> Unit,
     onSelectMode: (ClipSpeedMode) -> Unit,
+    onSelectCurveCategory: (SpeedCurveCategory) -> Unit = {},
     onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit,
     onSelectSpeedPreset: (ClipSpeedPreset) -> Unit = {},
     onResetActiveSpeedPreset: () -> Unit = {},
-    onRestoreSpeedCurveSnapshot: (ClipSpeedPreset, ClipSpeedCurveData) -> Unit = { _, c -> onUpdateSpeedCurve(c) }
+    onBeginCurveEdit: () -> Unit = {}
 ) {
     val safeSpeed = speed.coerceIn(0.1f, 10.0f)
     val safePitch = pitch.coerceIn(-12f, 12f)
     val safeCurve = remember(speedCurve) { ClipSpeedCurveService.normalize(speedCurve) }
-    val safeActivePreset = activeSpeedPreset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
+    val safeActivePreset = remember(activeSpeedPreset, curveCategory) {
+        ClipSpeedCurveService.sanitizePresetForCategory(activeSpeedPreset, curveCategory)
+    }
 
     var playheadX by remember { mutableFloatStateOf(0.5f) }
-    val curveUndoStack = remember { mutableStateListOf<Pair<ClipSpeedPreset, ClipSpeedCurveData>>() }
-    val curveRedoStack = remember { mutableStateListOf<Pair<ClipSpeedPreset, ClipSpeedCurveData>>() }
-
-    val recordUndoSnapshot: (ClipSpeedCurveData) -> Unit = { prev ->
-        val entry = safeActivePreset to ClipSpeedCurveService.normalize(prev)
-        if (curveUndoStack.lastOrNull() != entry) {
-            curveUndoStack.add(entry)
-            if (curveUndoStack.size > 40) curveUndoStack.removeAt(0)
-            curveRedoStack.clear()
-        }
-    }
 
     val pointAtPlayhead = remember(safeCurve, playheadX) {
         ClipSpeedCurveService.findIntermediatePointNear(safeCurve, playheadX, toleranceX = 0.045f)
@@ -142,16 +129,16 @@ fun SpeedPanelBody(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top status bar: OrigDur -> NewDur | Play/Pause | Undo/Redo (on Curve tab)
+        // Top status bar: OrigDur -> NewDur on left | [Speed | Time] mode tabs on right (Curve tab)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Duration readout
+            // Left: Duration readout (or Pinch label)
             Box(
-                modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (speedMode != ClipSpeedMode.PINCH) {
@@ -195,67 +182,30 @@ fun SpeedPanelBody(
                 }
             }
 
-            // Center: Play / Pause toggle button
-            IconButton(
-                onClick = onTogglePlayback,
-                modifier = Modifier.testTag("speed_play_toggle")
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause preview" else "Play preview",
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
-            // Right: Undo / Redo for Curve tab (keeps center Play perfectly centered)
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                if (speedMode == ClipSpeedMode.GRAPH) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                if (curveUndoStack.isNotEmpty()) {
-                                    val (prevPreset, previous) = curveUndoStack.removeAt(curveUndoStack.lastIndex)
-                                    curveRedoStack.add(safeActivePreset to safeCurve)
-                                    onRestoreSpeedCurveSnapshot(prevPreset, previous)
-                                }
-                            },
-                            enabled = curveUndoStack.isNotEmpty(),
-                            modifier = Modifier
-                                .alpha(if (curveUndoStack.isNotEmpty()) 1f else 0.35f)
-                                .testTag("speed_graph_undo")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Undo,
-                                contentDescription = "Undo curve change",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (curveRedoStack.isNotEmpty()) {
-                                    val (nextPreset, next) = curveRedoStack.removeAt(curveRedoStack.lastIndex)
-                                    curveUndoStack.add(safeActivePreset to safeCurve)
-                                    onRestoreSpeedCurveSnapshot(nextPreset, next)
-                                }
-                            },
-                            enabled = curveRedoStack.isNotEmpty(),
-                            modifier = Modifier
-                                .alpha(if (curveRedoStack.isNotEmpty()) 1f else 0.35f)
-                                .testTag("speed_graph_redo")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Redo,
-                                contentDescription = "Redo curve change",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+            // Right: Dual-mode [Speed | Time] switch when Curve tab is active
+            if (speedMode == ClipSpeedMode.GRAPH) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(SpeedPanelSurface)
+                        .border(1.dp, SpeedPanelBorder, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .testTag("speed_curve_category_tabs"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    SpeedCurveCategoryPill(
+                        label = SpeedCurveCategory.SPEED.label,
+                        selected = curveCategory == SpeedCurveCategory.SPEED,
+                        onClick = { onSelectCurveCategory(SpeedCurveCategory.SPEED) },
+                        testTag = "speed_curve_tab_speed"
+                    )
+                    SpeedCurveCategoryPill(
+                        label = SpeedCurveCategory.TIME_REMAP.label,
+                        selected = curveCategory == SpeedCurveCategory.TIME_REMAP,
+                        onClick = { onSelectCurveCategory(SpeedCurveCategory.TIME_REMAP) },
+                        testTag = "speed_curve_tab_time"
+                    )
                 }
             }
         }
@@ -296,13 +246,14 @@ fun SpeedPanelBody(
                 ClipSpeedMode.GRAPH -> {
                     ClipSpeedGraphView(
                         curve = safeCurve,
+                        category = curveCategory,
                         activePreset = safeActivePreset,
                         savedCurves = savedSpeedCurves,
                         playheadX = playheadX,
                         onPlayheadXChange = { playheadX = it },
                         onUpdateCurve = onUpdateSpeedCurve,
                         onSelectPreset = onSelectSpeedPreset,
-                        onRecordUndoSnapshot = recordUndoSnapshot,
+                        onBeginCurveEdit = onBeginCurveEdit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -424,16 +375,7 @@ fun SpeedPanelBody(
                 onClick = {
                     when (speedMode) {
                         ClipSpeedMode.SPEED -> onUpdate(1.0f, keepPitch, safePitch)
-                        ClipSpeedMode.GRAPH -> {
-                            val resetCurve = ClipSpeedCurveService.presetCurve(safeActivePreset)
-                            if (safeCurve.points != resetCurve.points ||
-                                safeCurve.isTimeRemap != resetCurve.isTimeRemap ||
-                                savedSpeedCurves.containsKey(safeActivePreset)
-                            ) {
-                                recordUndoSnapshot(safeCurve)
-                                onResetActiveSpeedPreset()
-                            }
-                        }
+                        ClipSpeedMode.GRAPH -> onResetActiveSpeedPreset()
                         ClipSpeedMode.PINCH -> onUpdate(safeSpeed, true, 0f)
                     }
                 },
@@ -479,7 +421,7 @@ fun SpeedPanelBody(
                         val target = ClipSpeedCurveService.findIntermediatePointNear(
                             safeCurve, playheadX, toleranceX = 0.045f
                         )
-                        recordUndoSnapshot(safeCurve)
+                        onBeginCurveEdit()
                         if (target != null) {
                             onUpdateSpeedCurve(ClipSpeedCurveService.deletePoint(safeCurve, target.id))
                         } else {
@@ -536,6 +478,39 @@ fun SpeedPanelBody(
             } else {
                 Spacer(modifier = Modifier.width(48.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeedCurveCategoryPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) Color.White else Color.Transparent)
+                .padding(horizontal = 13.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) SpeedPanelBg else Color(0xFFD5D9E2),
+                fontFamily = InterFont,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.5.sp,
+                maxLines = 1
+            )
         }
     }
 }

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedPoint
 import com.example.core.model.ClipSpeedPreset
+import com.example.core.model.SpeedCurveCategory
 import com.example.core.service.ClipSpeedCurveService
 import com.example.ui.theme.InterFont
 import java.util.Locale
@@ -99,26 +100,31 @@ private enum class SpeedGraphDragTarget {
 @Composable
 fun ClipSpeedGraphView(
     curve: ClipSpeedCurveData,
+    category: SpeedCurveCategory = SpeedCurveCategory.SPEED,
     activePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
     savedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
     playheadX: Float,
     onPlayheadXChange: (Float) -> Unit,
     onUpdateCurve: (ClipSpeedCurveData) -> Unit,
     onSelectPreset: (ClipSpeedPreset) -> Unit = {},
-    onRecordUndoSnapshot: (ClipSpeedCurveData) -> Unit,
+    onBeginCurveEdit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeCurve = remember(curve) { ClipSpeedCurveService.normalize(curve) }
     val latestCurve by rememberUpdatedState(safeCurve)
     val latestOnUpdate by rememberUpdatedState(onUpdateCurve)
     val latestOnPlayhead by rememberUpdatedState(onPlayheadXChange)
-    val latestOnUndoSnapshot by rememberUpdatedState(onRecordUndoSnapshot)
+    val latestOnBeginEdit by rememberUpdatedState(onBeginCurveEdit)
 
-    var selectedPointId by remember { mutableStateOf<String?>(null) }
-    var activeDragTarget by remember { mutableStateOf<SpeedGraphDragTarget?>(null) }
+    var selectedPointId by remember(category) {
+        mutableStateOf(
+            if (safeCurve.points.size > 2) safeCurve.points[safeCurve.points.size / 2].id else null
+        )
+    }
+    var activeDragTarget by remember(category) { mutableStateOf<SpeedGraphDragTarget?>(null) }
 
-    val allPresets = remember {
-        listOf(ClipSpeedPreset.NONE) + ClipSpeedCurveService.visiblePresets
+    val allPresets = remember(category) {
+        ClipSpeedCurveService.presetsForCategory(category)
     }
 
     Row(
@@ -241,7 +247,7 @@ fun ClipSpeedGraphView(
                                         val pt = cNow.points.firstOrNull { it.id == targetId }
                                         if (pt != null) {
                                             if (!recordedSnapshot) {
-                                                latestOnUndoSnapshot(cNow)
+                                                latestOnBeginEdit()
                                                 recordedSnapshot = true
                                             }
                                             val px = padLeft + pt.x * w
@@ -263,7 +269,7 @@ fun ClipSpeedGraphView(
                                     SpeedGraphDragTarget.POINT -> if (targetId != null) {
                                         val cNow = latestCurve
                                         if (!recordedSnapshot) {
-                                            latestOnUndoSnapshot(cNow)
+                                            latestOnBeginEdit()
                                             recordedSnapshot = true
                                         }
                                         val nextCurve = if (cNow.isTimeRemap) {
@@ -625,7 +631,6 @@ fun ClipSpeedGraphView(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             if (activePreset != preset) {
-                                onRecordUndoSnapshot(safeCurve)
                                 // Auto-select an interior diamond node on multi-point presets so handles appear immediately
                                 selectedPointId = presetData.points.getOrNull(presetData.points.size / 2)?.id
                                 activeDragTarget = null

@@ -63,6 +63,7 @@ import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
 import com.example.core.model.ClipSpeedCurveData
 import com.example.core.model.ClipSpeedMode
+import com.example.core.model.SpeedCurveCategory
 import com.example.core.service.AutomaticKeyframeService
 import com.example.core.service.BezierCurveService
 import com.example.core.service.ClipSpeedCurveService
@@ -76,6 +77,7 @@ import com.example.core.service.MaskAutoFitService
 import com.example.core.service.OneFingerPositionService
 import com.example.core.service.PlaybackClockService
 import com.example.core.service.SelectionService
+import com.example.core.service.SpeedCurveHistoryService
 import com.example.core.service.SpeedGraphCalculationService
 import com.example.core.service.TimelineTrackingService
 import com.example.core.service.TransformStateService
@@ -140,9 +142,15 @@ data class S5UiState(
     val draftPitch: Float = 0f,
     val draftSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
     val draftAppliedSpeedMode: ClipSpeedMode = ClipSpeedMode.SPEED,
+    val draftSpeedCurveCategory: SpeedCurveCategory = SpeedCurveCategory.SPEED,
     val draftSpeedCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
     val draftSpeedActivePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    val draftSpeedRatePreset: ClipSpeedPreset = ClipSpeedPreset.NONE,
+    val draftSpeedRateCurve: ClipSpeedCurveData = ClipSpeedCurveData(),
+    val draftTimeRemapPreset: ClipSpeedPreset = ClipSpeedPreset.DIRECT,
+    val draftTimeRemapCurve: ClipSpeedCurveData = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.DIRECT),
     val draftSavedSpeedCurves: Map<ClipSpeedPreset, ClipSpeedCurveData> = emptyMap(),
+    val draftSpeedTargetLayerId: String? = null,
     val draftSpeedBaseDurationUs: Long = 2_060_000L,
     val draftCanvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
     val canvasBackgroundTarget: CanvasBackgroundTarget = CanvasBackgroundTarget.BACKGROUND,
@@ -176,6 +184,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = ProjectRepository(application)
     private val historyService = KeyframeHistoryService(maxSteps = 50)
     private val graphHistoryService = GraphHistoryService()
+    private val speedCurveHistoryService = SpeedCurveHistoryService()
     val transformStateService = TransformStateService()
 
     private val _uiState = MutableStateFlow(S5UiState())
@@ -1286,6 +1295,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     undoDrawingStroke()
                     refreshHistoryFlags()
                 }
+                OptionPanelType.SPEED -> {
+                    if (state.draftSpeedMode != ClipSpeedMode.GRAPH) return
+                    val category = state.draftSpeedCurveCategory
+                    val restored = speedCurveHistoryService.undo(
+                        category = category,
+                        currentPreset = state.draftSpeedActivePreset,
+                        currentCurve = state.draftSpeedCurve,
+                        currentSavedCurves = state.draftSavedSpeedCurves
+                    ) ?: return
+                    applySpeedCurveSnapshot(category, restored)
+                    refreshHistoryFlags()
+                }
                 else -> Unit
             }
             return
@@ -1312,6 +1333,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     redoDrawingStroke()
                     refreshHistoryFlags()
                 }
+                OptionPanelType.SPEED -> {
+                    if (state.draftSpeedMode != ClipSpeedMode.GRAPH) return
+                    val category = state.draftSpeedCurveCategory
+                    val restored = speedCurveHistoryService.redo(
+                        category = category,
+                        currentPreset = state.draftSpeedActivePreset,
+                        currentCurve = state.draftSpeedCurve,
+                        currentSavedCurves = state.draftSavedSpeedCurves
+                    ) ?: return
+                    applySpeedCurveSnapshot(category, restored)
+                    refreshHistoryFlags()
+                }
                 else -> Unit
             }
             return
@@ -1332,6 +1365,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         graphHistoryService.canUndo to graphHistoryService.canRedo
                     OptionPanelType.DRAWING ->
                         state.drawingEditor.undoStack.isNotEmpty() to state.drawingEditor.redoStack.isNotEmpty()
+                    OptionPanelType.SPEED ->
+                        if (state.draftSpeedMode == ClipSpeedMode.GRAPH) {
+                            speedCurveHistoryService.canUndo(state.draftSpeedCurveCategory) to
+                                speedCurveHistoryService.canRedo(state.draftSpeedCurveCategory)
+                        } else {
+                            false to false
+                        }
                     else -> false to false
                 }
             } else {
@@ -1375,6 +1415,66 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             visibleNonAudio.firstOrNull { it.id == currentState.selectedLayerId }
                 ?: visibleNonAudio.maxByOrNull { it.trackIndex }
         }
+        if (panel == OptionPanelType.SPEED) {
+            speedCurveHistoryService.clear()
+        }
+        val speedTarget = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
+        val initSpeedCategory = when {
+            speedTarget == null -> SpeedCurveCategory.SPEED
+            speedTarget.speedMode == ClipSpeedMode.GRAPH && speedTarget.speedCurve.isTimeRemap -> SpeedCurveCategory.TIME_REMAP
+            else -> speedTarget.speedCurveCategory
+        }
+        val initSavedSpeedCurves = speedTarget?.savedSpeedCurves
+            ?.mapValues { (_, c) -> ClipSpeedCurveService.normalize(c) }
+            .orEmpty()
+        val initSpeedRatePreset = ClipSpeedCurveService.sanitizePresetForCategory(
+            preset = when {
+                speedTarget == null -> ClipSpeedPreset.NONE
+                !speedTarget.speedCurve.isTimeRemap && speedTarget.activeSpeedPreset in ClipSpeedCurveService.speedRatePresets ->
+                    speedTarget.activeSpeedPreset
+                else -> speedTarget.speedRateActivePreset
+            },
+            category = SpeedCurveCategory.SPEED
+        )
+        val initSpeedRateCurve = run {
+            val raw = when {
+                speedTarget == null -> ClipSpeedCurveData()
+                !speedTarget.speedCurve.isTimeRemap && speedTarget.speedMode == ClipSpeedMode.GRAPH -> speedTarget.speedCurve
+                else -> initSavedSpeedCurves[initSpeedRatePreset] ?: speedTarget.speedRateCurve
+            }
+            val norm = ClipSpeedCurveService.normalize(raw)
+            if (!norm.isTimeRemap) norm else ClipSpeedCurveService.presetCurve(initSpeedRatePreset)
+        }
+        val initTimeRemapPreset = ClipSpeedCurveService.sanitizePresetForCategory(
+            preset = when {
+                speedTarget == null -> ClipSpeedPreset.DIRECT
+                speedTarget.speedCurve.isTimeRemap && speedTarget.activeSpeedPreset in ClipSpeedCurveService.timeRemapPresets ->
+                    speedTarget.activeSpeedPreset
+                else -> speedTarget.timeRemapActivePreset
+            },
+            category = SpeedCurveCategory.TIME_REMAP
+        )
+        val initTimeRemapCurve = run {
+            val raw = when {
+                speedTarget == null -> ClipSpeedCurveService.presetCurve(initTimeRemapPreset)
+                speedTarget.speedCurve.isTimeRemap -> speedTarget.speedCurve
+                else -> initSavedSpeedCurves[initTimeRemapPreset]
+                    ?: speedTarget.timeRemapCurve
+                    ?: ClipSpeedCurveService.presetCurve(initTimeRemapPreset)
+            }
+            val norm = ClipSpeedCurveService.normalize(raw)
+            if (norm.isTimeRemap) norm else ClipSpeedCurveService.presetCurve(initTimeRemapPreset)
+        }
+        val initActiveSpeedPreset = if (initSpeedCategory == SpeedCurveCategory.TIME_REMAP) {
+            initTimeRemapPreset
+        } else {
+            initSpeedRatePreset
+        }
+        val initActiveSpeedCurve = if (initSpeedCategory == SpeedCurveCategory.TIME_REMAP) {
+            initTimeRemapCurve
+        } else {
+            initSpeedRateCurve
+        }
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.OPTION_PANEL,
@@ -1398,33 +1498,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 },
                 focusTextInputTrigger = if (panel == OptionPanelType.TEXT) it.focusTextInputTrigger + 1 else it.focusTextInputTrigger,
                 draftVolume = layer?.audio?.volume ?: 1f,
-                draftSpeed = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMultiplier ?: 1f,
-                draftKeepPitch = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.audio?.keepPitch ?: true,
-                draftPitch = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.audio?.pitchSemitones ?: 0f,
-                draftSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftAppliedSpeedMode = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.speedMode?.takeIf { it != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
-                draftSpeedCurve = run {
-                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
-                    val activePreset = target?.activeSpeedPreset?.takeIf { it != ClipSpeedPreset.CUSTOM }
-                        ?: target?.speedCurve?.preset?.takeIf { it != ClipSpeedPreset.CUSTOM }
-                        ?: ClipSpeedPreset.NONE
-                    target?.savedSpeedCurves?.get(activePreset)?.let { c -> ClipSpeedCurveService.normalize(c) }
-                        ?: target?.speedCurve?.let { c -> ClipSpeedCurveService.normalize(c) }
-                        ?: ClipSpeedCurveData()
-                },
-                draftSpeedActivePreset = run {
-                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
-                    target?.activeSpeedPreset?.takeIf { it != ClipSpeedPreset.CUSTOM }
-                        ?: target?.speedCurve?.preset?.takeIf { it != ClipSpeedPreset.CUSTOM }
-                        ?: ClipSpeedPreset.NONE
-                },
-                draftSavedSpeedCurves = run {
-                    val target = layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO }
-                    target?.savedSpeedCurves
-                        ?.mapValues { (_, c) -> ClipSpeedCurveService.normalize(c) }
-                        .orEmpty()
-                },
-                draftSpeedBaseDurationUs = (layer ?: activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.resolveBaseDurationUs() ?: 2_060_000L,
+                draftSpeed = speedTarget?.speedMultiplier ?: 1f,
+                draftKeepPitch = speedTarget?.audio?.keepPitch ?: true,
+                draftPitch = speedTarget?.audio?.pitchSemitones ?: 0f,
+                draftSpeedMode = speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftAppliedSpeedMode = speedTarget?.speedMode?.takeIf { m -> m != ClipSpeedMode.PINCH } ?: ClipSpeedMode.SPEED,
+                draftSpeedCurveCategory = initSpeedCategory,
+                draftSpeedCurve = initActiveSpeedCurve,
+                draftSpeedActivePreset = initActiveSpeedPreset,
+                draftSpeedRatePreset = initSpeedRatePreset,
+                draftSpeedRateCurve = initSpeedRateCurve,
+                draftTimeRemapPreset = initTimeRemapPreset,
+                draftTimeRemapCurve = initTimeRemapCurve,
+                draftSavedSpeedCurves = initSavedSpeedCurves,
+                draftSpeedTargetLayerId = speedTarget?.id,
+                draftSpeedBaseDurationUs = speedTarget?.resolveBaseDurationUs() ?: 2_060_000L,
                 draftMask = ((layer ?: currentState.activeProject?.layers?.firstOrNull { it.type != LayerType.AUDIO })?.mask ?: LayerMaskData()).onOpenMaskPanel(),
                 isMaskAutoFitting = false,
                 maskAutoFitMessage = null,
@@ -1453,6 +1541,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             )
         }
+        refreshHistoryFlags()
     }
 
     fun openTextEditorForLayer(layerId: String) {
@@ -1853,27 +1942,81 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftAppliedSpeedMode = if (mode == ClipSpeedMode.PINCH) state.draftAppliedSpeedMode else mode
             )
         }
+        refreshHistoryFlags()
+    }
+
+    fun selectSpeedCurveCategory(category: SpeedCurveCategory) {
+        _uiState.update { state ->
+            if (state.draftSpeedCurveCategory == category) return@update state
+            val prevCat = state.draftSpeedCurveCategory
+            val prevNorm = ClipSpeedCurveService.normalize(state.draftSpeedCurve)
+            val prevPreset = ClipSpeedCurveService.sanitizePresetForCategory(state.draftSpeedActivePreset, prevCat)
+            val savedWithPrev = state.draftSavedSpeedCurves + (prevPreset to prevNorm)
+
+            val savedRatePreset = if (prevCat == SpeedCurveCategory.SPEED) prevPreset else state.draftSpeedRatePreset
+            val savedRateCurve = if (prevCat == SpeedCurveCategory.SPEED) prevNorm else state.draftSpeedRateCurve
+            val savedRemapPreset = if (prevCat == SpeedCurveCategory.TIME_REMAP) prevPreset else state.draftTimeRemapPreset
+            val savedRemapCurve = if (prevCat == SpeedCurveCategory.TIME_REMAP) prevNorm else state.draftTimeRemapCurve
+
+            val nextPreset = if (category == SpeedCurveCategory.SPEED) savedRatePreset else savedRemapPreset
+            val nextCurve = if (category == SpeedCurveCategory.SPEED) savedRateCurve else savedRemapCurve
+
+            state.copy(
+                draftSpeedCurveCategory = category,
+                draftSpeedActivePreset = nextPreset,
+                draftSpeedCurve = ClipSpeedCurveService.normalize(nextCurve),
+                draftSpeedRatePreset = savedRatePreset,
+                draftSpeedRateCurve = ClipSpeedCurveService.normalize(savedRateCurve),
+                draftTimeRemapPreset = savedRemapPreset,
+                draftTimeRemapCurve = ClipSpeedCurveService.normalize(savedRemapCurve),
+                draftSavedSpeedCurves = savedWithPrev
+            )
+        }
+        refreshHistoryFlags()
+    }
+
+    fun beginSpeedCurveEditSnapshot() {
+        val state = _uiState.value
+        if (state.activeOptionPanel != OptionPanelType.SPEED || state.draftSpeedMode != ClipSpeedMode.GRAPH) return
+        speedCurveHistoryService.pushSnapshot(
+            category = state.draftSpeedCurveCategory,
+            preset = state.draftSpeedActivePreset,
+            curve = state.draftSpeedCurve,
+            savedCurves = state.draftSavedSpeedCurves
+        )
+        refreshHistoryFlags()
     }
 
     fun updateDraftSpeedCurve(curve: ClipSpeedCurveData) {
         val norm = ClipSpeedCurveService.normalize(curve)
         _uiState.update { state ->
-            val activePreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
-                ?: ClipSpeedPreset.NONE
+            val category = state.draftSpeedCurveCategory
+            val activePreset = ClipSpeedCurveService.sanitizePresetForCategory(state.draftSpeedActivePreset, category)
             state.copy(
                 draftSpeedCurve = norm,
                 draftSpeedActivePreset = activePreset,
+                draftSpeedRatePreset = if (category == SpeedCurveCategory.SPEED) activePreset else state.draftSpeedRatePreset,
+                draftSpeedRateCurve = if (category == SpeedCurveCategory.SPEED) norm else state.draftSpeedRateCurve,
+                draftTimeRemapPreset = if (category == SpeedCurveCategory.TIME_REMAP) activePreset else state.draftTimeRemapPreset,
+                draftTimeRemapCurve = if (category == SpeedCurveCategory.TIME_REMAP) norm else state.draftTimeRemapCurve,
                 draftSavedSpeedCurves = state.draftSavedSpeedCurves + (activePreset to norm)
             )
         }
     }
 
     fun selectSpeedCurvePreset(preset: ClipSpeedPreset) {
-        val targetPreset = preset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
+        val stateNow = _uiState.value
+        val category = stateNow.draftSpeedCurveCategory
+        val targetPreset = ClipSpeedCurveService.sanitizePresetForCategory(preset, category)
+        val prevPreset = ClipSpeedCurveService.sanitizePresetForCategory(stateNow.draftSpeedActivePreset, category)
+        if (prevPreset == targetPreset) return
+        speedCurveHistoryService.pushSnapshot(
+            category = category,
+            preset = prevPreset,
+            curve = stateNow.draftSpeedCurve,
+            savedCurves = stateNow.draftSavedSpeedCurves
+        )
         _uiState.update { state ->
-            val prevPreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
-                ?: ClipSpeedPreset.NONE
-            if (prevPreset == targetPreset) return@update state
             val updatedSaved = state.draftSavedSpeedCurves + (
                 prevPreset to ClipSpeedCurveService.normalize(state.draftSpeedCurve)
             )
@@ -1883,38 +2026,66 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             state.copy(
                 draftSpeedActivePreset = targetPreset,
                 draftSpeedCurve = nextCurve,
+                draftSpeedRatePreset = if (category == SpeedCurveCategory.SPEED) targetPreset else state.draftSpeedRatePreset,
+                draftSpeedRateCurve = if (category == SpeedCurveCategory.SPEED) nextCurve else state.draftSpeedRateCurve,
+                draftTimeRemapPreset = if (category == SpeedCurveCategory.TIME_REMAP) targetPreset else state.draftTimeRemapPreset,
+                draftTimeRemapCurve = if (category == SpeedCurveCategory.TIME_REMAP) nextCurve else state.draftTimeRemapCurve,
                 draftSavedSpeedCurves = updatedSaved
             )
         }
+        refreshHistoryFlags()
     }
 
     fun resetActiveSpeedPreset() {
+        val stateNow = _uiState.value
+        val category = stateNow.draftSpeedCurveCategory
+        val activePreset = ClipSpeedCurveService.sanitizePresetForCategory(stateNow.draftSpeedActivePreset, category)
+        val defaultCurve = ClipSpeedCurveService.presetCurve(activePreset)
+        val currentNorm = ClipSpeedCurveService.normalize(stateNow.draftSpeedCurve)
+        if (currentNorm.points == defaultCurve.points &&
+            currentNorm.isTimeRemap == defaultCurve.isTimeRemap &&
+            !stateNow.draftSavedSpeedCurves.containsKey(activePreset)
+        ) {
+            return
+        }
+        speedCurveHistoryService.pushSnapshot(
+            category = category,
+            preset = activePreset,
+            curve = currentNorm,
+            savedCurves = stateNow.draftSavedSpeedCurves
+        )
         _uiState.update { state ->
-            val activePreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
-                ?: ClipSpeedPreset.NONE
-            val defaultCurve = ClipSpeedCurveService.presetCurve(activePreset)
             state.copy(
                 draftSpeedActivePreset = activePreset,
                 draftSpeedCurve = defaultCurve,
+                draftSpeedRatePreset = if (category == SpeedCurveCategory.SPEED) activePreset else state.draftSpeedRatePreset,
+                draftSpeedRateCurve = if (category == SpeedCurveCategory.SPEED) defaultCurve else state.draftSpeedRateCurve,
+                draftTimeRemapPreset = if (category == SpeedCurveCategory.TIME_REMAP) activePreset else state.draftTimeRemapPreset,
+                draftTimeRemapCurve = if (category == SpeedCurveCategory.TIME_REMAP) defaultCurve else state.draftTimeRemapCurve,
                 draftSavedSpeedCurves = state.draftSavedSpeedCurves - activePreset
             )
         }
+        refreshHistoryFlags()
     }
 
-    fun restoreSpeedCurveSnapshot(preset: ClipSpeedPreset, curve: ClipSpeedCurveData) {
-        val targetPreset = preset.takeIf { it != ClipSpeedPreset.CUSTOM } ?: ClipSpeedPreset.NONE
-        val norm = ClipSpeedCurveService.normalize(curve)
+    private fun applySpeedCurveSnapshot(
+        category: SpeedCurveCategory,
+        snapshot: SpeedCurveHistoryService.Snapshot
+    ) {
+        val allowed = ClipSpeedCurveService.presetsForCategory(category).toSet()
+        val norm = ClipSpeedCurveService.normalize(snapshot.curve)
+        val targetPreset = ClipSpeedCurveService.sanitizePresetForCategory(snapshot.preset, category)
         _uiState.update { state ->
-            val defaultCurve = ClipSpeedCurveService.presetCurve(targetPreset)
-            val nextSaved = if (norm.points == defaultCurve.points && norm.isTimeRemap == defaultCurve.isTimeRemap) {
-                state.draftSavedSpeedCurves - targetPreset
-            } else {
-                state.draftSavedSpeedCurves + (targetPreset to norm)
-            }
+            val otherCategorySaved = state.draftSavedSpeedCurves.filterKeys { it !in allowed }
             state.copy(
+                draftSpeedCurveCategory = category,
                 draftSpeedActivePreset = targetPreset,
                 draftSpeedCurve = norm,
-                draftSavedSpeedCurves = nextSaved
+                draftSpeedRatePreset = if (category == SpeedCurveCategory.SPEED) targetPreset else state.draftSpeedRatePreset,
+                draftSpeedRateCurve = if (category == SpeedCurveCategory.SPEED) norm else state.draftSpeedRateCurve,
+                draftTimeRemapPreset = if (category == SpeedCurveCategory.TIME_REMAP) targetPreset else state.draftTimeRemapPreset,
+                draftTimeRemapCurve = if (category == SpeedCurveCategory.TIME_REMAP) norm else state.draftTimeRemapCurve,
+                draftSavedSpeedCurves = otherCategorySaved + snapshot.savedCategoryCurves
             )
         }
     }
@@ -2350,11 +2521,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                         speedMultiplier = effectiveMultiplier,
                                         speedMode = appliedMode,
                                         speedCurve = normalizedCurve,
-                                        activeSpeedPreset = state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
-                                            ?: ClipSpeedPreset.NONE,
+                                        activeSpeedPreset = ClipSpeedCurveService.sanitizePresetForCategory(
+                                            state.draftSpeedActivePreset,
+                                            state.draftSpeedCurveCategory
+                                        ),
+                                        speedCurveCategory = state.draftSpeedCurveCategory,
+                                        speedRateActivePreset = state.draftSpeedRatePreset,
+                                        speedRateCurve = ClipSpeedCurveService.normalize(state.draftSpeedRateCurve),
+                                        timeRemapActivePreset = state.draftTimeRemapPreset,
+                                        timeRemapCurve = ClipSpeedCurveService.normalize(state.draftTimeRemapCurve),
                                         savedSpeedCurves = state.draftSavedSpeedCurves + (
-                                            (state.draftSpeedActivePreset.takeIf { it != ClipSpeedPreset.CUSTOM }
-                                                ?: ClipSpeedPreset.NONE) to normalizedCurve
+                                            ClipSpeedCurveService.sanitizePresetForCategory(
+                                                state.draftSpeedActivePreset,
+                                                state.draftSpeedCurveCategory
+                                            ) to normalizedCurve
                                         ),
                                         audio = it.audio.copy(
                                             keepPitch = state.draftKeepPitch,
@@ -2466,6 +2646,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         if (panel == OptionPanelType.CURVE_GRAPH) {
             graphHistoryService.clear()
+        }
+        if (panel == OptionPanelType.SPEED) {
+            speedCurveHistoryService.clear()
         }
 
         _uiState.update {

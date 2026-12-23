@@ -63,6 +63,7 @@ import com.example.core.model.LayerMaskShape
 import com.example.core.model.LineCurveData
 import com.example.core.model.OptionPanelType
 import com.example.core.model.ShadowToolTab
+import com.example.core.model.SpeedCurveCategory
 import com.example.core.model.StepCurveData
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.TransformMoveAxis
@@ -105,11 +106,11 @@ fun OptionPanelSection(
     onUpdateVolume: (Float) -> Unit,
     onUpdateSpeed: (Float, Boolean, Float) -> Unit,
     onSelectSpeedMode: (ClipSpeedMode) -> Unit = {},
+    onSelectSpeedCurveCategory: (SpeedCurveCategory) -> Unit = {},
     onUpdateSpeedCurve: (ClipSpeedCurveData) -> Unit = {},
     onSelectSpeedPreset: (ClipSpeedPreset) -> Unit = {},
     onResetActiveSpeedPreset: () -> Unit = {},
-    onRestoreSpeedCurveSnapshot: (ClipSpeedPreset, ClipSpeedCurveData) -> Unit = { _, c -> onUpdateSpeedCurve(c) },
-    onTogglePlayback: () -> Unit = {},
+    onBeginSpeedCurveEdit: () -> Unit = {},
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
     onSelectBackgroundTarget: (CanvasBackgroundTarget) -> Unit,
     onToggleEyedropper: () -> Unit,
@@ -362,18 +363,18 @@ fun OptionPanelSection(
                         keepPitch = state.draftKeepPitch,
                         pitch = state.draftPitch,
                         speedMode = state.draftSpeedMode,
+                        curveCategory = state.draftSpeedCurveCategory,
                         speedCurve = state.draftSpeedCurve,
                         activeSpeedPreset = state.draftSpeedActivePreset,
                         savedSpeedCurves = state.draftSavedSpeedCurves,
                         originalDurationSec = state.draftSpeedBaseDurationUs.coerceAtLeast(50_000L).toDouble() / 1_000_000.0,
-                        isPlaying = state.playback.isPlaying,
-                        onTogglePlayback = onTogglePlayback,
                         onUpdate = onUpdateSpeed,
                         onSelectMode = onSelectSpeedMode,
+                        onSelectCurveCategory = onSelectSpeedCurveCategory,
                         onUpdateSpeedCurve = onUpdateSpeedCurve,
                         onSelectSpeedPreset = onSelectSpeedPreset,
                         onResetActiveSpeedPreset = onResetActiveSpeedPreset,
-                        onRestoreSpeedCurveSnapshot = onRestoreSpeedCurveSnapshot
+                        onBeginCurveEdit = onBeginSpeedCurveEdit
                     )
                     OptionPanelType.MASK -> MaskPanelBody(
                         mask = state.draftMask,
