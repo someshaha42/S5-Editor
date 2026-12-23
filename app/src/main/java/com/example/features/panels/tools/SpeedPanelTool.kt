@@ -244,18 +244,33 @@ fun SpeedPanelBody(
                 }
 
                 ClipSpeedMode.GRAPH -> {
-                    ClipSpeedGraphView(
-                        curve = safeCurve,
-                        category = curveCategory,
-                        activePreset = safeActivePreset,
-                        savedCurves = savedSpeedCurves,
-                        playheadX = playheadX,
-                        onPlayheadXChange = { playheadX = it },
-                        onUpdateCurve = onUpdateSpeedCurve,
-                        onSelectPreset = onSelectSpeedPreset,
-                        onBeginCurveEdit = onBeginCurveEdit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (curveCategory == SpeedCurveCategory.TIME_REMAP) {
+                        TimeRemapPanelView(
+                            curve = safeCurve,
+                            activePreset = safeActivePreset,
+                            savedCurves = savedSpeedCurves,
+                            originalDurationSec = originalDurationSec,
+                            playheadX = playheadX,
+                            onPlayheadXChange = { playheadX = it },
+                            onUpdateCurve = onUpdateSpeedCurve,
+                            onSelectPreset = onSelectSpeedPreset,
+                            onBeginCurveEdit = onBeginCurveEdit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        ClipSpeedGraphView(
+                            curve = safeCurve,
+                            category = curveCategory,
+                            activePreset = safeActivePreset,
+                            savedCurves = savedSpeedCurves,
+                            playheadX = playheadX,
+                            onPlayheadXChange = { playheadX = it },
+                            onUpdateCurve = onUpdateSpeedCurve,
+                            onSelectPreset = onSelectSpeedPreset,
+                            onBeginCurveEdit = onBeginCurveEdit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 ClipSpeedMode.PINCH -> {

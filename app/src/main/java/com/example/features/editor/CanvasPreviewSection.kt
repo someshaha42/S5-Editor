@@ -104,6 +104,7 @@ import com.example.core.model.TextCaseMode
 import com.example.core.model.TextStyleSettings
 import com.example.core.model.TransformSource
 import com.example.core.model.TransformState
+import com.example.core.service.ClipSpeedCurveService
 import com.example.core.service.SelectionService
 import com.example.core.service.TransformStateService
 import com.example.features.drawing.DrawingCanvasEngine
@@ -189,9 +190,38 @@ fun CanvasPreviewSection(
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val liveTransformsState = transformStateService.liveTransforms.collectAsStateWithLifecycle()
 
-    val visibleLayers = remember(project.layers, currentTimeUs) {
+    val previewSpeedDurationUs: Long? = remember(
+        activeOptionPanel,
+        draftSpeedTargetLayerId,
+        draftSpeedMode,
+        draftSpeedMultiplier,
+        draftSpeedCurve,
         project.layers
-            .filter { !it.isHidden && it.type != LayerType.AUDIO && currentTimeUs in it.startTimeUs..it.endTimeUs }
+    ) {
+        if (activeOptionPanel != OptionPanelType.SPEED || draftSpeedTargetLayerId == null || draftSpeedMode == null) {
+            null
+        } else {
+            val target = project.layers.firstOrNull { it.id == draftSpeedTargetLayerId } ?: return@remember null
+            val baseDurUs = target.resolveBaseDurationUs()
+            if (draftSpeedMode == ClipSpeedMode.GRAPH && draftSpeedCurve != null) {
+                ClipSpeedCurveService.computeEffectiveDurationUs(baseDurUs, draftSpeedCurve)
+            } else {
+                val mult = (draftSpeedMultiplier ?: target.speedMultiplier).coerceIn(0.1f, 10f).toDouble()
+                (baseDurUs.toDouble() / mult).toLong().coerceAtLeast(50_000L)
+            }
+        }
+    }
+
+    val visibleLayers = remember(project.layers, currentTimeUs, draftSpeedTargetLayerId, previewSpeedDurationUs) {
+        project.layers
+            .filter { layer ->
+                val endUs = if (layer.id == draftSpeedTargetLayerId && previewSpeedDurationUs != null) {
+                    layer.startTimeUs + previewSpeedDurationUs
+                } else {
+                    layer.endTimeUs
+                }
+                !layer.isHidden && layer.type != LayerType.AUDIO && currentTimeUs in layer.startTimeUs..endUs
+            }
             .sortedBy { it.trackIndex }
     }
 
@@ -405,9 +435,15 @@ fun CanvasPreviewSection(
                                 draftSpeedCurve != null &&
                                 draftSpeedMode != null
                             ) {
+                                val nextDurUs = previewSpeedDurationUs ?: baseLayerWithText.durationUs
+                                val baseDurUs = baseLayerWithText.resolveBaseDurationUs()
+                                val nextMult = (baseDurUs.toDouble() / nextDurUs.toDouble())
+                                    .toFloat()
+                                    .coerceIn(0.1f, 10f)
                                 baseLayerWithText.copy(
+                                    durationUs = nextDurUs,
                                     speedMode = draftSpeedMode,
-                                    speedMultiplier = draftSpeedMultiplier ?: baseLayerWithText.speedMultiplier,
+                                    speedMultiplier = if (draftSpeedMode == ClipSpeedMode.GRAPH) nextMult else (draftSpeedMultiplier ?: nextMult),
                                     speedCurve = draftSpeedCurve,
                                     audio = baseLayerWithText.audio.copy(
                                         keepPitch = draftKeepPitch ?: baseLayerWithText.audio.keepPitch,

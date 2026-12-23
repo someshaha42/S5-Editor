@@ -89,8 +89,8 @@ class ClipSpeedCurveServiceTest {
     }
 
     @Test
-    fun videoTimeRemapPresets_allIncludedAndChangeTotalDuration() {
-        val baseDur = 4.0
+    fun videoTimeRemapPresets_allFifteenMatchVideoWithParametricControllers() {
+        val baseDur = 2.0
         val expectedPresets = listOf(
             ClipSpeedPreset.DIRECT,
             ClipSpeedPreset.REVERSE,
@@ -102,28 +102,75 @@ class ClipSpeedCurveServiceTest {
             ClipSpeedPreset.SLOW_DOWN,
             ClipSpeedPreset.SPEED_UP,
             ClipSpeedPreset.PULSE,
+            ClipSpeedPreset.TIME_BULLET_TIME,
             ClipSpeedPreset.IMPACT,
             ClipSpeedPreset.REPLAY,
             ClipSpeedPreset.FREEZE_FRAME,
             ClipSpeedPreset.STUTTER
         )
+        assertEquals(expectedPresets, ClipSpeedCurveService.timeRemapPresets)
         for (preset in expectedPresets) {
             assertTrue("Preset missing from visiblePresets: $preset", preset in ClipSpeedCurveService.visiblePresets)
             val curve = ClipSpeedCurveService.presetCurve(preset)
             assertTrue("Expected time-remap mode for $preset", curve.isTimeRemap)
+            assertEquals(preset, curve.sourceTimePreset)
+            val controls = ClipSpeedCurveService.controlsForTimePreset(preset)
+            assertTrue("Every time preset must include Duration", com.example.core.model.TimeRemapControl.DURATION in controls)
             val eff = ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, curve)
             assertTrue("Invalid duration for $preset: $eff", eff.isFinite() && eff > 0.05)
         }
 
-        val speedUpDur = ClipSpeedCurveService.computeEffectiveDurationSec(
-            baseDur, ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SPEED_UP)
-        )
-        val slowDownDur = ClipSpeedCurveService.computeEffectiveDurationSec(
-            baseDur, ClipSpeedCurveService.presetCurve(ClipSpeedPreset.SLOW_DOWN)
-        )
-        assertTrue("Speed up should shorten total clip duration", speedUpDur < baseDur)
-        assertTrue("Slow down should lengthen total clip duration", slowDownDur > baseDur)
+        // Exact video badges / duration factors
+        assertEquals(1.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.DIRECT), 1e-4f)
+        assertEquals(1.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.REVERSE), 1e-4f)
+        assertEquals(2.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.SMOOTH_REVERSE), 1e-4f)
+        assertEquals(2.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.BOOMERANG), 1e-4f)
+        assertEquals(6.0f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.PING_PONG, repeats = 3), 1e-4f)
+        assertEquals(1.5f, ClipSpeedCurveService.badgeFactorFor(ClipSpeedPreset.TIME_BULLET_TIME), 1e-4f)
 
+        // Exact per-preset controller matrix
+        assertEquals(
+            listOf(com.example.core.model.TimeRemapControl.DURATION),
+            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.DIRECT)
+        )
+        assertEquals(
+            listOf(
+                com.example.core.model.TimeRemapControl.DURATION,
+                com.example.core.model.TimeRemapControl.REPEATS,
+                com.example.core.model.TimeRemapControl.SMOOTHNESS
+            ),
+            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.PING_PONG)
+        )
+        assertEquals(
+            listOf(
+                com.example.core.model.TimeRemapControl.DURATION,
+                com.example.core.model.TimeRemapControl.REPEATS,
+                com.example.core.model.TimeRemapControl.TURN_POINT
+            ),
+            ClipSpeedCurveService.controlsForTimePreset(ClipSpeedPreset.STUTTER)
+        )
+
+        // Parametric Repeats rebuilds Ping-pong waves & duration (3 repeats -> 6 legs, 2 repeats -> 4 legs)
+        val pp3 = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.PING_PONG, repeats = 3)
+        val pp2 = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.PING_PONG, repeats = 2)
+        assertEquals(7, pp3.points.size)
+        assertEquals(5, pp2.points.size)
+        assertTrue(
+            "Reducing repeats must shorten Ping-pong duration",
+            ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, pp2) <
+                ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, pp3)
+        )
+
+        // Parametric Turn point shortens Smooth reverse duration like reference video (100% -> ~4.0s, 57% -> ~2.6s)
+        val sr100 = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.SMOOTH_REVERSE, turnPoint = 1.0f)
+        val sr57 = ClipSpeedCurveService.buildTimeRemapCurve(ClipSpeedPreset.SMOOTH_REVERSE, turnPoint = 0.57f)
+        assertTrue(
+            "Lowering turn point must shorten Smooth reverse duration",
+            ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, sr57) <
+                ClipSpeedCurveService.computeEffectiveDurationSec(baseDur, sr100)
+        )
+
+        // Reverse slope must be strictly negative from 1.0 -> 0.0
         val revCurve = ClipSpeedCurveService.presetCurve(ClipSpeedPreset.REVERSE)
         assertTrue("Reverse slope must be negative", ClipSpeedCurveService.evaluateFrameSlope(revCurve, 0.5) < -0.5)
         assertEquals(1.0, ClipSpeedCurveService.evaluateFrameProgress(revCurve, 0.0), 1e-4)

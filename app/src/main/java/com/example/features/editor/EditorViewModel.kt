@@ -1157,7 +1157,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun scrubTo(timeUs: Long) {
         val state = _uiState.value
         val project = state.activeProject ?: return
-        val clamped = timeUs.coerceIn(0L, project.endingPointUs)
+        val maxDurUs = effectivePlaybackDurationUs(state, project)
+        val clamped = timeUs.coerceIn(0L, maxDurUs)
         val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(state.timelineZoomPxPerSec)
         val selectedTrack = project.keyframeTracks[state.selectedLayerId]
         val activeKf = TimelineTrackingService.findKeyframeAt(selectedTrack, clamped, touchToleranceUs)
@@ -1165,7 +1166,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 playback = it.playback.copy(
                     currentTimeUs = clamped,
-                    durationUs = project.endingPointUs
+                    durationUs = maxDurUs
                 ),
                 activeKeyframeId = activeKf?.id
             )
@@ -1181,10 +1182,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun effectivePlaybackDurationUs(state: S5UiState, project: EditorProject): Long {
+        if (state.activeOptionPanel != OptionPanelType.SPEED || state.draftSpeedTargetLayerId == null) {
+            return project.endingPointUs
+        }
+        val target = project.layers.firstOrNull { it.id == state.draftSpeedTargetLayerId }
+            ?: return project.endingPointUs
+        val baseDurUs = target.resolveBaseDurationUs()
+        val previewDurUs = if (state.draftAppliedSpeedMode == ClipSpeedMode.GRAPH) {
+            ClipSpeedCurveService.computeEffectiveDurationUs(baseDurUs, state.draftSpeedCurve)
+        } else {
+            val mult = state.draftSpeed.coerceIn(0.1f, 10f).toDouble()
+            (baseDurUs.toDouble() / mult).toLong().coerceAtLeast(50_000L)
+        }
+        val previewEndUs = target.startTimeUs + previewDurUs
+        val otherMaxEndUs = project.layers
+            .filter { it.id != target.id }
+            .maxOfOrNull { it.endTimeUs } ?: 0L
+        return maxOf(previewEndUs, otherMaxEndUs).coerceAtLeast(1_000_000L)
+    }
+
     private fun startPlayback() {
-        val project = _uiState.value.activeProject ?: return
-        val duration = project.endingPointUs
-        val currentTime = _uiState.value.playback.currentTimeUs
+        val curState = _uiState.value
+        val project = curState.activeProject ?: return
+        val duration = effectivePlaybackDurationUs(curState, project)
+        val currentTime = curState.playback.currentTimeUs
         if (currentTime >= duration) {
             // Stay paused right at the ending point instead of jumping back to 00:00
             scrubTo(duration)
@@ -1218,7 +1240,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (frameNanos <= lastPlaybackFrameNanos) return
         lastPlaybackFrameNanos = frameNanos
 
-        val endUs = currentProject.endingPointUs
+        val endUs = effectivePlaybackDurationUs(curState, currentProject)
         val exactTimeUs = PlaybackClockService.computeAbsoluteTimeUs(
             startTimelineUs = playbackStartTimelineUs,
             startFrameNanos = playbackStartFrameNanos,
@@ -2044,6 +2066,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val currentNorm = ClipSpeedCurveService.normalize(stateNow.draftSpeedCurve)
         if (currentNorm.points == defaultCurve.points &&
             currentNorm.isTimeRemap == defaultCurve.isTimeRemap &&
+            kotlin.math.abs(currentNorm.durationFactor - defaultCurve.durationFactor) < 1e-4f &&
+            kotlin.math.abs(currentNorm.smoothness - defaultCurve.smoothness) < 1e-4f &&
+            kotlin.math.abs(currentNorm.turnPoint - defaultCurve.turnPoint) < 1e-4f &&
+            currentNorm.repeats == defaultCurve.repeats &&
             !stateNow.draftSavedSpeedCurves.containsKey(activePreset)
         ) {
             return

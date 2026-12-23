@@ -976,7 +976,7 @@ enum class ClipSpeedPreset(val label: String) {
     FAST_OUT("Fast Out"),
     DIRECT("Direct"),
     REVERSE("Reverse"),
-    SMOOTH_REVERSE("Smooth rev"),
+    SMOOTH_REVERSE("Smooth reverse"),
     BOOMERANG("Boomerang"),
     PING_PONG("Ping-pong"),
     REWIND("Rewind"),
@@ -984,11 +984,20 @@ enum class ClipSpeedPreset(val label: String) {
     SLOW_DOWN("Slow down"),
     SPEED_UP("Speed up"),
     PULSE("Pulse"),
+    TIME_BULLET_TIME("Bullet time"),
     IMPACT("Impact"),
     REPLAY("Replay"),
-    FREEZE_FRAME("Freeze"),
+    FREEZE_FRAME("Freeze frame"),
     STUTTER("Stutter"),
     CUSTOM("Custom")
+}
+
+@Serializable
+enum class TimeRemapControl {
+    DURATION,
+    REPEATS,
+    SMOOTHNESS,
+    TURN_POINT
 }
 
 @Serializable
@@ -1017,7 +1026,15 @@ data class ClipSpeedCurveData(
     val preset: ClipSpeedPreset = ClipSpeedPreset.NONE,
     val isTimeRemap: Boolean = false,
     val durationFactor: Float = 1.0f,
-    val baseTravel: Float = 1.0f
+    val baseTravel: Float = 1.0f,
+    /** Active parametric Time-Remap preset id (preserved even when user drags a control point). */
+    val sourceTimePreset: ClipSpeedPreset? = null,
+    /** Normalized smoothness [0..1] (0%..100%) for parametric Time-Remap presets. */
+    val smoothness: Float = 0.70f,
+    /** Normalized turn point [0..1] (0%..100%) for parametric Time-Remap presets. */
+    val turnPoint: Float = 0.50f,
+    /** Repeat cycle count (1..10) for Ping-pong, Pulse, and Stutter. */
+    val repeats: Int = 3
 )
 
 @Serializable

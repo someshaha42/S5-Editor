@@ -55,11 +55,99 @@ object ClipSpeedCurveService {
         ClipSpeedPreset.SLOW_DOWN,
         ClipSpeedPreset.SPEED_UP,
         ClipSpeedPreset.PULSE,
+        ClipSpeedPreset.TIME_BULLET_TIME,
         ClipSpeedPreset.IMPACT,
         ClipSpeedPreset.REPLAY,
         ClipSpeedPreset.FREEZE_FRAME,
         ClipSpeedPreset.STUTTER
     )
+
+    fun controlsForTimePreset(preset: ClipSpeedPreset): List<com.example.core.model.TimeRemapControl> = when (preset) {
+        ClipSpeedPreset.DIRECT,
+        ClipSpeedPreset.REVERSE -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION
+        )
+        ClipSpeedPreset.SMOOTH_REVERSE,
+        ClipSpeedPreset.SPEED_RAMP,
+        ClipSpeedPreset.SPEED_UP,
+        ClipSpeedPreset.TIME_BULLET_TIME,
+        ClipSpeedPreset.REPLAY -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.SMOOTHNESS,
+            com.example.core.model.TimeRemapControl.TURN_POINT
+        )
+        ClipSpeedPreset.BOOMERANG,
+        ClipSpeedPreset.IMPACT -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.TURN_POINT
+        )
+        ClipSpeedPreset.PING_PONG,
+        ClipSpeedPreset.PULSE -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.REPEATS,
+            com.example.core.model.TimeRemapControl.SMOOTHNESS
+        )
+        ClipSpeedPreset.REWIND,
+        ClipSpeedPreset.SLOW_DOWN,
+        ClipSpeedPreset.FREEZE_FRAME -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.SMOOTHNESS
+        )
+        ClipSpeedPreset.STUTTER -> listOf(
+            com.example.core.model.TimeRemapControl.DURATION,
+            com.example.core.model.TimeRemapControl.REPEATS,
+            com.example.core.model.TimeRemapControl.TURN_POINT
+        )
+        else -> listOf(com.example.core.model.TimeRemapControl.DURATION)
+    }
+
+    fun defaultSmoothnessFor(preset: ClipSpeedPreset): Float = 0.70f
+
+    fun defaultTurnPointFor(preset: ClipSpeedPreset): Float = when (preset) {
+        ClipSpeedPreset.SMOOTH_REVERSE,
+        ClipSpeedPreset.BOOMERANG -> 1.0f
+        ClipSpeedPreset.REPLAY -> 0.70f
+        ClipSpeedPreset.SPEED_UP -> 0.35f
+        ClipSpeedPreset.SPEED_RAMP,
+        ClipSpeedPreset.TIME_BULLET_TIME,
+        ClipSpeedPreset.IMPACT,
+        ClipSpeedPreset.STUTTER -> 0.50f
+        else -> 0.50f
+    }
+
+    fun defaultRepeatsFor(preset: ClipSpeedPreset): Int = 3
+
+    fun defaultDurationFactorFor(
+        preset: ClipSpeedPreset,
+        repeats: Int = defaultRepeatsFor(preset),
+        turnPoint: Float = defaultTurnPointFor(preset)
+    ): Float {
+        val r = repeats.coerceIn(1, 10)
+        val tp = turnPoint.coerceIn(0.10f, 1.0f)
+        return when (preset) {
+            ClipSpeedPreset.DIRECT -> 1.0f
+            ClipSpeedPreset.REVERSE -> 1.0f
+            ClipSpeedPreset.SMOOTH_REVERSE -> (2.0f * (0.20f + 0.80f * tp)).coerceIn(0.3f, 3.0f)
+            ClipSpeedPreset.BOOMERANG -> (2.0f * (0.20f + 0.80f * tp)).coerceIn(0.3f, 3.0f)
+            ClipSpeedPreset.PING_PONG -> (2.0f * r).coerceIn(0.5f, 20.0f)
+            ClipSpeedPreset.REWIND -> 1.5f
+            ClipSpeedPreset.SPEED_RAMP -> 1.6f
+            ClipSpeedPreset.SLOW_DOWN -> 1.4f
+            ClipSpeedPreset.SPEED_UP -> 1.4f
+            ClipSpeedPreset.PULSE -> 1.3f + (r - 3) * 0.15f
+            ClipSpeedPreset.TIME_BULLET_TIME -> 1.5f
+            ClipSpeedPreset.IMPACT -> 1.3f
+            ClipSpeedPreset.REPLAY -> 1.5f
+            ClipSpeedPreset.FREEZE_FRAME -> 1.5f
+            ClipSpeedPreset.STUTTER -> 1.3f + (r - 3) * 0.15f
+            else -> 1.0f
+        }.coerceIn(0.15f, 20.0f)
+    }
+
+    fun badgeFactorFor(preset: ClipSpeedPreset, repeats: Int = defaultRepeatsFor(preset)): Float = when (preset) {
+        ClipSpeedPreset.PING_PONG -> (2 * repeats.coerceIn(1, 10)).toFloat()
+        else -> defaultDurationFactorFor(preset, repeats = repeats, turnPoint = defaultTurnPointFor(preset))
+    }
 
     fun presetsForCategory(category: SpeedCurveCategory): List<ClipSpeedPreset> = when (category) {
         SpeedCurveCategory.SPEED -> speedRatePresets
@@ -71,30 +159,7 @@ object ClipSpeedCurveService {
         return if (preset in allowed) preset else allowed.first()
     }
 
-    val visiblePresets: List<ClipSpeedPreset> = listOf(
-        // Existing speed-rate ramp presets
-        ClipSpeedPreset.MONTAGE,
-        ClipSpeedPreset.HERO_TIME,
-        ClipSpeedPreset.BULLET_TIME,
-        ClipSpeedPreset.JUMP_CUT,
-        ClipSpeedPreset.FAST_IN,
-        ClipSpeedPreset.FAST_OUT,
-        // Time-remap curve presets matching the uploaded reference video
-        ClipSpeedPreset.DIRECT,
-        ClipSpeedPreset.REVERSE,
-        ClipSpeedPreset.SMOOTH_REVERSE,
-        ClipSpeedPreset.BOOMERANG,
-        ClipSpeedPreset.PING_PONG,
-        ClipSpeedPreset.REWIND,
-        ClipSpeedPreset.SPEED_RAMP,
-        ClipSpeedPreset.SLOW_DOWN,
-        ClipSpeedPreset.SPEED_UP,
-        ClipSpeedPreset.PULSE,
-        ClipSpeedPreset.IMPACT,
-        ClipSpeedPreset.REPLAY,
-        ClipSpeedPreset.FREEZE_FRAME,
-        ClipSpeedPreset.STUTTER
-    )
+    val visiblePresets: List<ClipSpeedPreset> = speedRatePresets.drop(1) + timeRemapPresets
 
     fun speedToYNorm(speed: Double): Double {
         val safe = if (speed.isFinite()) speed.coerceIn(MIN_SPEED, MAX_SPEED) else DEFAULT_SPEED
@@ -155,20 +220,264 @@ object ClipSpeedCurveService {
     private fun makeRemapCurve(
         preset: ClipSpeedPreset,
         points: List<ClipSpeedPoint>,
-        durationFactor: Float
+        durationFactor: Float,
+        smoothness: Float = defaultSmoothnessFor(preset),
+        turnPoint: Float = defaultTurnPointFor(preset),
+        repeats: Int = defaultRepeatsFor(preset)
     ): ClipSpeedCurveData {
         val seed = ClipSpeedCurveData(
             points = points,
             preset = preset,
             isTimeRemap = true,
-            durationFactor = durationFactor,
-            baseTravel = 1.0f
+            durationFactor = durationFactor.coerceIn(0.10f, 20.0f),
+            baseTravel = 1.0f,
+            sourceTimePreset = preset,
+            smoothness = smoothness.coerceIn(0f, 1f),
+            turnPoint = turnPoint.coerceIn(0f, 1f),
+            repeats = repeats.coerceIn(1, 10)
         )
         val travel = computeTravelLength(seed).toFloat().coerceAtLeast(0.05f)
         return seed.copy(baseTravel = travel)
     }
 
+    /**
+     * Rebuilds any of the 15 exact Time-Remap presets from its parametric controller values:
+     * - [durationFactor]: output duration ratio relative to original 1.0x clip length
+     * - [smoothness]: 0f..1f (0% sharp corners .. 100% smooth Bezier arcs)
+     * - [turnPoint]: 0f..1f (0%..100% pivot / turnaround position)
+     * - [repeats]: 1..10 (cycle count for Ping-pong, Pulse, and Stutter)
+     */
+    fun buildTimeRemapCurve(
+        preset: ClipSpeedPreset,
+        smoothness: Float = defaultSmoothnessFor(preset),
+        turnPoint: Float = defaultTurnPointFor(preset),
+        repeats: Int = defaultRepeatsFor(preset),
+        durationFactor: Float? = null
+    ): ClipSpeedCurveData {
+        val target = if (preset in timeRemapPresets) preset else ClipSpeedPreset.DIRECT
+        val sm = smoothness.coerceIn(0f, 1f)
+        val tp = turnPoint.coerceIn(0.05f, 1.0f)
+        val rep = repeats.coerceIn(1, 10)
+        val dur = (durationFactor ?: defaultDurationFactorFor(target, repeats = rep, turnPoint = tp))
+            .coerceIn(0.10f, 20.0f)
+
+        val points: List<ClipSpeedPoint> = when (target) {
+            ClipSpeedPreset.DIRECT -> listOf(
+                remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.25f, 0.25f, linked = false),
+                remapPt(ENDPOINT_END_ID, 1f, 1f, -0.25f, -0.25f, 0f, 0f, linked = false)
+            )
+            ClipSpeedPreset.REVERSE -> listOf(
+                remapPt(ENDPOINT_START_ID, 0f, 1f, 0f, 0f, 0.25f, -0.25f, linked = false),
+                remapPt(ENDPOINT_END_ID, 1f, 0f, -0.25f, 0.25f, 0f, 0f, linked = false)
+            )
+            ClipSpeedPreset.SMOOTH_REVERSE -> {
+                // Turn point controls how far through the clip the forward pass goes before reversing
+                val peakFrame = (0.20f + 0.80f * tp).coerceIn(0.20f, 1.0f)
+                val peakDx = 0.01f + 0.21f * sm
+                val endDy = 0.08f + 0.34f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, endDy, linked = false),
+                    remapPt("sr_peak", 0.50f, peakFrame, -peakDx, 0f, peakDx, 0f, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, endDy, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.BOOMERANG -> {
+                val peakFrame = (0.20f + 0.80f * tp).coerceIn(0.20f, 1.0f)
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, 0.28f * peakFrame, linked = false),
+                    remapPt("bm_peak", 0.50f, peakFrame, -0.02f, -0.04f, 0.02f, -0.04f, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, 0.28f * peakFrame, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.PING_PONG -> {
+                val legs = rep * 2
+                val legW = 1f / legs.toFloat()
+                val peakTan = legW * (0.04f + 0.40f * sm)
+                val endTanDy = (0.15f + 0.35f * sm)
+                buildList {
+                    add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, legW * 0.32f, endTanDy, linked = false))
+                    for (i in 1 until legs) {
+                        val isHigh = (i % 2 == 1)
+                        val x = i * legW
+                        add(
+                            remapPt(
+                                id = "pp_$i",
+                                x = x,
+                                frameProgress = if (isHigh) 1f else 0f,
+                                inDx = -peakTan,
+                                inDy = 0f,
+                                outDx = peakTan,
+                                outDy = 0f,
+                                linked = true
+                            )
+                        )
+                    }
+                    add(remapPt(ENDPOINT_END_ID, 1f, 0f, -legW * 0.32f, endTanDy, 0f, 0f, linked = false))
+                }
+            }
+            ClipSpeedPreset.REWIND -> {
+                val tan = 0.01f + 0.12f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.12f, 0.18f, linked = false),
+                    remapPt("rw_1", 0.46f, 0.74f, -tan, 0f, tan, 0f, linked = true),
+                    remapPt("rw_2", 0.64f, 0.22f, -tan * 0.8f, 0f, tan, 0f, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.12f, -0.26f, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.SPEED_RAMP -> {
+                val pivot = tp.coerceIn(0.22f, 0.78f)
+                val halfSlow = 0.24f
+                val x1 = (pivot - halfSlow).coerceIn(0.10f, 0.48f)
+                val x2 = (pivot + halfSlow).coerceIn(x1 + 0.12f, 0.90f)
+                val s = 0.02f + 0.16f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.5f, 0.26f * sm, linked = false),
+                    remapPt("srp_1", x1, 0.42f, -s * 0.6f, -0.10f * sm, s, 0.04f, linked = true),
+                    remapPt("srp_2", x2, 0.64f, -s, -0.04f, s * 0.6f, 0.10f * sm, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - x2) * 0.5f, -0.24f * sm, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.SLOW_DOWN -> {
+                val s = 0.02f + 0.20f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.08f, 0.24f * (0.4f + 0.6f * sm), linked = false),
+                    remapPt("sd_1", 0.30f, 0.66f, -s * 0.55f, -0.09f * sm, s, 0.05f * sm, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.20f * (0.4f + 0.6f * sm), -0.05f * sm, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.SPEED_UP -> {
+                // Default turnPoint 0.35 -> pivot near 65% along timeline so first two thirds stay slow
+                val x1 = (1f - tp * 0.85f).coerceIn(0.18f, 0.82f)
+                val y1 = (0.34f).coerceIn(0.12f, 0.60f)
+                val s = 0.02f + 0.18f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.35f, 0.05f * sm, linked = false),
+                    remapPt("su_1", x1, y1, -s, -0.06f * sm, s * 0.55f, 0.10f * sm, linked = true),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - x1) * 0.35f, -0.26f * (0.4f + 0.6f * sm), 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.PULSE -> {
+                val segs = rep * 2
+                val dx = 1f / segs.toFloat()
+                val amp = 0.025f + 0.055f * sm
+                buildList {
+                    add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, dx * 0.45f, amp * 0.4f, linked = false))
+                    for (i in 1 until segs) {
+                        val x = i * dx
+                        val base = x
+                        val isSlowTrough = (i % 2 == 1)
+                        val y = (base + if (isSlowTrough) -0.055f else 0.045f).coerceIn(0.02f, 0.98f)
+                        val dy = if (isSlowTrough) amp else amp * 0.35f
+                        add(
+                            remapPt(
+                                id = "pl_$i",
+                                x = x,
+                                frameProgress = y,
+                                inDx = -dx * 0.35f,
+                                inDy = -dy,
+                                outDx = dx * 0.35f,
+                                outDy = dy,
+                                linked = true
+                            )
+                        )
+                    }
+                    add(remapPt(ENDPOINT_END_ID, 1f, 1f, -dx * 0.45f, -amp * 0.4f, 0f, 0f, linked = false))
+                }
+            }
+            ClipSpeedPreset.TIME_BULLET_TIME -> {
+                val pivot = tp.coerceIn(0.24f, 0.76f)
+                val x1 = (pivot - 0.18f).coerceIn(0.10f, 0.46f)
+                val x2 = (pivot + 0.18f).coerceIn(x1 + 0.12f, 0.90f)
+                val s = 0.02f + 0.14f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, x1 * 0.45f, 0.28f * sm, linked = false),
+                    remapPt("bt_1", x1, 0.45f, -s * 0.55f, -0.08f * sm, s * 0.7f, 0.02f * sm, linked = false),
+                    remapPt("bt_2", x2, 0.55f, -s * 0.7f, -0.02f * sm, s * 0.55f, 0.08f * sm, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - x2) * 0.45f, -0.28f * sm, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.IMPACT -> {
+                val pivot = tp.coerceIn(0.22f, 0.78f)
+                val x1 = (pivot - 0.20f).coerceIn(0.10f, 0.46f)
+                val x2 = (pivot + 0.20f).coerceIn(x1 + 0.12f, 0.90f)
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.06f, 0.26f, linked = false),
+                    remapPt("im_1", x1, 0.48f, -0.05f, -0.06f, 0.04f, 0f, linked = false),
+                    remapPt("im_2", x2, 0.50f, -0.04f, 0f, 0.05f, 0.06f, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.06f, -0.26f, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.REPLAY -> {
+                val dipPeak = tp.coerceIn(0.28f, 0.92f)
+                val dipLow = (dipPeak - 0.24f).coerceIn(0.04f, dipPeak - 0.08f)
+                val s = 0.01f + 0.09f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.10f, 0.22f * sm, linked = false),
+                    remapPt("rp_1", 0.36f, dipPeak, -s, 0f, s * 0.35f, 0f, linked = true),
+                    remapPt("rp_2", 0.46f, dipLow, -s * 0.35f, 0f, s * 1.1f, 0f, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.14f, -0.05f * sm, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.FREEZE_FRAME -> {
+                val s = 0.01f + 0.10f * sm
+                listOf(
+                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.10f, 0.02f * sm, linked = false),
+                    remapPt("ff_1", 0.35f, 0.50f, -s, 0f, 0.08f, 0f, linked = false),
+                    remapPt("ff_2", 0.60f, 0.50f, -0.08f, 0f, s, 0f, linked = false),
+                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.10f, -0.02f * sm, 0f, 0f, linked = false)
+                )
+            }
+            ClipSpeedPreset.STUTTER -> {
+                val pivot = tp.coerceIn(0.20f, 0.80f)
+                val halfSpan = (0.04f * rep).coerceIn(0.05f, 0.22f)
+                val startX = (pivot - halfSpan).coerceIn(0.08f, 0.72f)
+                val endX = (pivot + halfSpan).coerceIn(startX + 0.08f, 0.92f)
+                val nodes = rep * 2
+                val stepX = (endX - startX) / nodes.toFloat()
+                val highY = pivot.coerceIn(0.20f, 0.85f)
+                val lowY = (highY - 0.075f).coerceIn(0.08f, 0.78f)
+                buildList {
+                    add(remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, startX * 0.35f, 0.10f, linked = false))
+                    for (i in 0..nodes) {
+                        val x = startX + i * stepX
+                        val isHigh = (i % 2 == 0)
+                        val y = if (isHigh) highY else lowY
+                        add(
+                            remapPt(
+                                id = "st_$i",
+                                x = x,
+                                frameProgress = y,
+                                inDx = -stepX * 0.3f,
+                                inDy = if (isHigh) -0.02f else 0.02f,
+                                outDx = stepX * 0.3f,
+                                outDy = if (isHigh) -0.02f else 0.02f,
+                                linked = false
+                            )
+                        )
+                    }
+                    add(remapPt(ENDPOINT_END_ID, 1f, 1f, -(1f - endX) * 0.35f, -0.10f, 0f, 0f, linked = false))
+                }
+            }
+            else -> listOf(
+                remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.25f, 0.25f, linked = false),
+                remapPt(ENDPOINT_END_ID, 1f, 1f, -0.25f, -0.25f, 0f, 0f, linked = false)
+            )
+        }
+
+        return makeRemapCurve(
+            preset = target,
+            points = points,
+            durationFactor = dur,
+            smoothness = sm,
+            turnPoint = tp,
+            repeats = rep
+        )
+    }
+
     fun presetCurve(preset: ClipSpeedPreset): ClipSpeedCurveData {
+        if (preset in timeRemapPresets) {
+            return buildTimeRemapCurve(preset)
+        }
         return when (preset) {
             ClipSpeedPreset.NONE, ClipSpeedPreset.CUSTOM -> ClipSpeedCurveData(
                 points = listOf(
@@ -236,149 +545,7 @@ object ClipSpeedCurveService {
                 ),
                 preset = preset
             )
-
-            // ---- Time-Remap Curve Presets matching the reference video ----
-            ClipSpeedPreset.DIRECT -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.0f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.25f, 0.25f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.25f, -0.25f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.REVERSE -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.0f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 1f, 0f, 0f, 0.25f, -0.25f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.25f, 0.25f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.SMOOTH_REVERSE -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.6f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.12f, 0.36f, linked = false),
-                    remapPt("sr_peak", 0.50f, 1f, -0.18f, 0f, 0.18f, 0f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.12f, 0.36f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.BOOMERANG -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.5f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.14f, 0.28f, linked = false),
-                    remapPt("bm_peak", 0.50f, 1f, -0.12f, -0.24f, 0.12f, -0.24f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.14f, 0.28f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.PING_PONG -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 2.0f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.05f, 0.28f, linked = false),
-                    remapPt("pp_1", 0.167f, 1f, -0.06f, 0f, 0.06f, 0f, linked = true),
-                    remapPt("pp_2", 0.333f, 0f, -0.06f, 0f, 0.06f, 0f, linked = true),
-                    remapPt("pp_3", 0.500f, 1f, -0.06f, 0f, 0.06f, 0f, linked = true),
-                    remapPt("pp_4", 0.667f, 0f, -0.06f, 0f, 0.06f, 0f, linked = true),
-                    remapPt("pp_5", 0.833f, 1f, -0.06f, 0f, 0.06f, 0f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 0f, -0.05f, 0.28f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.REWIND -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.4f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.12f, 0.18f, linked = false),
-                    remapPt("rw_1", 0.48f, 0.72f, -0.11f, 0f, 0.10f, 0f, linked = true),
-                    remapPt("rw_2", 0.65f, 0.24f, -0.08f, 0f, 0.11f, 0f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.12f, -0.26f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.SPEED_RAMP -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 0.70f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.09f, 0.24f, linked = false),
-                    remapPt("srp_1", 0.20f, 0.42f, -0.08f, -0.08f, 0.16f, 0.08f, linked = true),
-                    remapPt("srp_2", 0.75f, 0.66f, -0.16f, -0.05f, 0.10f, 0.09f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.08f, -0.20f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.SLOW_DOWN -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.55f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.09f, 0.26f, linked = false),
-                    remapPt("sd_1", 0.30f, 0.64f, -0.10f, -0.08f, 0.18f, 0.06f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.20f, -0.06f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.SPEED_UP -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 0.55f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.20f, 0.06f, linked = false),
-                    remapPt("su_1", 0.70f, 0.36f, -0.16f, -0.06f, 0.10f, 0.10f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.09f, -0.26f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.PULSE -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 0.75f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.07f, 0.03f, linked = false),
-                    remapPt("pl_1", 0.17f, 0.12f, -0.05f, -0.06f, 0.05f, 0.06f, linked = true),
-                    remapPt("pl_2", 0.33f, 0.34f, -0.05f, -0.02f, 0.05f, 0.02f, linked = true),
-                    remapPt("pl_3", 0.50f, 0.48f, -0.05f, -0.06f, 0.05f, 0.06f, linked = true),
-                    remapPt("pl_4", 0.67f, 0.70f, -0.05f, -0.02f, 0.05f, 0.02f, linked = true),
-                    remapPt("pl_5", 0.84f, 0.86f, -0.05f, -0.06f, 0.05f, 0.06f, linked = true),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.07f, -0.03f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.IMPACT -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.35f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.08f, 0.24f, linked = false),
-                    remapPt("im_1", 0.25f, 0.47f, -0.08f, -0.08f, 0.16f, 0.02f, linked = false),
-                    remapPt("im_2", 0.75f, 0.55f, -0.16f, -0.02f, 0.08f, 0.08f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.08f, -0.24f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.REPLAY -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.50f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.10f, 0.22f, linked = false),
-                    remapPt("rp_1", 0.35f, 0.70f, -0.08f, 0f, 0.03f, 0f, linked = true),
-                    remapPt("rp_2", 0.44f, 0.48f, -0.03f, 0f, 0.12f, 0f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.14f, -0.04f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.FREEZE_FRAME -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.45f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.10f, 0.02f, linked = false),
-                    remapPt("ff_1", 0.35f, 0.50f, -0.11f, 0f, 0.10f, 0f, linked = false),
-                    remapPt("ff_2", 0.60f, 0.50f, -0.10f, 0f, 0.11f, 0f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.10f, -0.02f, 0f, 0f, linked = false)
-                )
-            )
-            ClipSpeedPreset.STUTTER -> makeRemapCurve(
-                preset = preset,
-                durationFactor = 1.35f,
-                points = listOf(
-                    remapPt(ENDPOINT_START_ID, 0f, 0f, 0f, 0f, 0.08f, 0.10f, linked = false),
-                    remapPt("st_1", 0.40f, 0.50f, -0.08f, -0.10f, 0.015f, -0.015f, linked = false),
-                    remapPt("st_2", 0.45f, 0.44f, -0.015f, 0.015f, 0.015f, 0.015f, linked = false),
-                    remapPt("st_3", 0.50f, 0.50f, -0.015f, -0.015f, 0.015f, -0.015f, linked = false),
-                    remapPt("st_4", 0.55f, 0.44f, -0.015f, 0.015f, 0.015f, 0.015f, linked = false),
-                    remapPt("st_5", 0.60f, 0.50f, -0.015f, -0.015f, 0.08f, 0.10f, linked = false),
-                    remapPt(ENDPOINT_END_ID, 1f, 1f, -0.08f, -0.10f, 0f, 0f, linked = false)
-                )
-            )
+            else -> buildTimeRemapCurve(ClipSpeedPreset.DIRECT)
         }
     }
 
@@ -404,10 +571,14 @@ object ClipSpeedCurveService {
             .toMutableList()
         sorted[0] = sorted[0].copy(x = 0f)
         sorted[sorted.lastIndex] = sorted[sorted.lastIndex].copy(x = 1f)
+        val maxFactor = if (curve.isTimeRemap) 20f else 10f
         return curve.copy(
             points = sorted,
-            durationFactor = if (curve.durationFactor.isFinite()) curve.durationFactor.coerceIn(0.1f, 10f) else 1f,
-            baseTravel = if (curve.baseTravel.isFinite()) curve.baseTravel.coerceAtLeast(0.05f) else 1f
+            durationFactor = if (curve.durationFactor.isFinite()) curve.durationFactor.coerceIn(0.1f, maxFactor) else 1f,
+            baseTravel = if (curve.baseTravel.isFinite()) curve.baseTravel.coerceAtLeast(0.05f) else 1f,
+            smoothness = if (curve.smoothness.isFinite()) curve.smoothness.coerceIn(0f, 1f) else 0.70f,
+            turnPoint = if (curve.turnPoint.isFinite()) curve.turnPoint.coerceIn(0f, 1f) else 0.50f,
+            repeats = curve.repeats.coerceIn(1, 10)
         )
     }
 
@@ -842,7 +1013,7 @@ object ClipSpeedCurveService {
         val baseTravel = norm.baseTravel.toDouble().coerceAtLeast(0.05)
         val curTravel = computeTravelLength(norm).coerceAtLeast(0.05)
         val travelScale = (curTravel / baseTravel).coerceIn(0.25, 4.0)
-        return (norm.durationFactor.toDouble() * travelScale).coerceIn(MIN_SPEED, MAX_SPEED)
+        return (norm.durationFactor.toDouble() * travelScale).coerceIn(MIN_SPEED, 20.0)
     }
 
     /**

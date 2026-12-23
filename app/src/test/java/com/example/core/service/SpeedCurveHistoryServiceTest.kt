@@ -104,4 +104,44 @@ class SpeedCurveHistoryServiceTest {
         assertFalse(history.canUndo(SpeedCurveCategory.SPEED))
         assertFalse(history.canRedo(SpeedCurveCategory.TIME_REMAP))
     }
+
+    @Test
+    fun undoRedo_restoresParametricTimeRemapControllers() {
+        val history = SpeedCurveHistoryService()
+        val initial = ClipSpeedCurveService.buildTimeRemapCurve(
+            preset = ClipSpeedPreset.PING_PONG,
+            smoothness = 0.70f,
+            repeats = 3
+        )
+        val edited = ClipSpeedCurveService.buildTimeRemapCurve(
+            preset = ClipSpeedPreset.PING_PONG,
+            smoothness = 0.30f,
+            repeats = 5
+        )
+        history.pushSnapshot(
+            category = SpeedCurveCategory.TIME_REMAP,
+            preset = ClipSpeedPreset.PING_PONG,
+            curve = initial,
+            savedCurves = emptyMap()
+        )
+        val undone = history.undo(
+            category = SpeedCurveCategory.TIME_REMAP,
+            currentPreset = ClipSpeedPreset.PING_PONG,
+            currentCurve = edited,
+            currentSavedCurves = mapOf(ClipSpeedPreset.PING_PONG to edited)
+        )
+        assertNotNull(undone)
+        assertEquals(3, undone!!.curve.repeats)
+        assertEquals(0.70f, undone.curve.smoothness, 1e-4f)
+
+        val redone = history.redo(
+            category = SpeedCurveCategory.TIME_REMAP,
+            currentPreset = undone.preset,
+            currentCurve = undone.curve,
+            currentSavedCurves = undone.savedCategoryCurves
+        )
+        assertNotNull(redone)
+        assertEquals(5, redone!!.curve.repeats)
+        assertEquals(0.30f, redone.curve.smoothness, 1e-4f)
+    }
 }
