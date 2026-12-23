@@ -125,6 +125,7 @@ fun OptionPanelSection(
     onResetCurveGraph: () -> Unit = {},
     onToggleGraphKeyframePoint: () -> Unit = {},
     onMoveGraphCustomPoint: (String, Float, Float) -> Unit = { _, _, _ -> },
+    onBeginGraphEdit: () -> Unit = {},
     onSelectTransformTab: (TransformToolTab) -> Unit = {},
     onSelectTransformMoveAxis: (TransformMoveAxis) -> Unit = {},
     onSelectTransformRotationAxis: (TransformRotationAxis) -> Unit = {},
@@ -353,7 +354,8 @@ fun OptionPanelSection(
                         onUpdateLine = onUpdateLineCurve,
                         onUpdatePresetStyle = onUpdatePresetStyleCurve,
                         onUpdatePlayheadX = onUpdateGraphPlayheadX,
-                        onMoveCustomPoint = onMoveGraphCustomPoint
+                        onMoveCustomPoint = onMoveGraphCustomPoint,
+                        onBeginGraphEdit = onBeginGraphEdit
                     )
                     OptionPanelType.SPEED -> SpeedPanelBody(
                         speed = state.draftSpeed,

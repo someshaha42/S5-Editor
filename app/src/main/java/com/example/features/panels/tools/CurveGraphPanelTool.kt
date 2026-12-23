@@ -107,6 +107,7 @@ fun CurveGraphPanelBody(
     onUpdatePresetStyle: (KeyframeGraphTab, BezierControlPoint) -> Unit = { _, _ -> },
     onUpdatePlayheadX: (Float) -> Unit = {},
     onMoveCustomPoint: (String, Float, Float) -> Unit = { _, _, _ -> },
+    onBeginGraphEdit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val latestState by rememberUpdatedState(state)
@@ -117,10 +118,12 @@ fun CurveGraphPanelBody(
     val latestUpdatePresetStyle by rememberUpdatedState(onUpdatePresetStyle)
     val latestUpdatePlayhead by rememberUpdatedState(onUpdatePlayheadX)
     val latestMoveCustomPoint by rememberUpdatedState(onMoveCustomPoint)
+    val latestOnBeginGraphEdit by rememberUpdatedState(onBeginGraphEdit)
 
     // 0 = none, 1 = primary/p1/stepCount, 2 = secondary/p2/ramp, 3 = playhead slider, 4 = custom point
     var activeHandle by remember(state.activeTab) { mutableIntStateOf(0) }
     var activeCustomPointId by remember(state.activeTab) { mutableStateOf<String?>(null) }
+    var hasPushedDragSnapshot by remember(state.activeTab) { mutableStateOf(false) }
     var presetDragStartTouch by remember(state.activeTab) { mutableStateOf(Offset.Zero) }
     var presetDragStartHandle by remember(state.activeTab) { mutableStateOf(Offset.Zero) }
 
@@ -143,6 +146,7 @@ fun CurveGraphPanelBody(
                 .pointerInput(state.activeTab) {
                     detectDragGestures(
                         onDragStart = { startOffset ->
+                            hasPushedDragSnapshot = false
                             val st = latestState
                             val padX = 20.dp.toPx()
                             val padY = presetBoxPadYDp(st.activeTab).dp.toPx()
@@ -279,14 +283,20 @@ fun CurveGraphPanelBody(
                         onDragEnd = {
                             activeHandle = 0
                             activeCustomPointId = null
+                            hasPushedDragSnapshot = false
                         },
                         onDragCancel = {
                             activeHandle = 0
                             activeCustomPointId = null
+                            hasPushedDragSnapshot = false
                         }
                     ) { change, _ ->
                         change.consume()
                         if (activeHandle == 0) return@detectDragGestures
+                        if (activeHandle != 3 && !hasPushedDragSnapshot) {
+                            hasPushedDragSnapshot = true
+                            latestOnBeginGraphEdit()
+                        }
 
                         val st = latestState
                         val padX = 20.dp.toPx()

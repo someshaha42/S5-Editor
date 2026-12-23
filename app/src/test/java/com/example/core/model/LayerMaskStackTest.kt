@@ -8,7 +8,7 @@ import org.junit.Test
 class LayerMaskStackTest {
 
     @Test
-    fun legacySingleMask_migratesCleanlyToCommittedMasks() {
+    fun legacySingleMask_migratesAndRemainsReadjustableOnReopen() {
         val legacy = LayerMaskData(
             shape = LayerMaskShape.CIRCLE,
             centerX = 0.42f,
@@ -19,20 +19,22 @@ class LayerMaskStackTest {
         )
 
         val opened = legacy.onOpenMaskPanel()
-        assertFalse(opened.canAdjustActiveMask())
+        assertTrue(opened.canAdjustActiveMask())
         assertTrue(opened.isShapeCommitted(LayerMaskShape.CIRCLE))
         assertEquals(1, opened.committedMasks().size)
 
-        val effective = opened.effectiveMasks()
+        // Slight tweak to the already-applied Circle syncs in-place inside stackedMasks
+        val tweaked = opened.copy(feather = 0.45f, centerX = 0.46f).withCommittedSynced()
+        val effective = tweaked.effectiveMasks()
         assertEquals(1, effective.size)
         assertEquals(LayerMaskShape.CIRCLE, effective[0].shape)
-        assertEquals(0.42f, effective[0].centerX, 1e-4f)
-        assertEquals(0.25f, effective[0].feather, 1e-4f)
+        assertEquals(0.46f, effective[0].centerX, 1e-4f)
+        assertEquals(0.45f, effective[0].feather, 1e-4f)
         assertTrue(effective[0].inverted)
     }
 
     @Test
-    fun switchingUnusedShapes_doesNotAccumulateBeforeSave() {
+    fun switchingUnusedShapes_doesNotAccumulateBeforeSave_andReturningToCommittedAllowsTweaks() {
         // Session 1: Circle committed and saved
         val circleItem = LayerMaskData.defaultItemFor(LayerMaskShape.CIRCLE).copy(
             centerX = 0.4f,
@@ -44,12 +46,12 @@ class LayerMaskStackTest {
             .commitPending()
 
         assertEquals(1, savedAfterSession1.committedMasks().size)
-        assertFalse(savedAfterSession1.canAdjustActiveMask())
 
-        // Session 2: re-open Mask panel -> Circle stays applied, locked (cannot re-adjust)
+        // Session 2: re-open Mask panel -> Circle stays applied AND controller is active for re-adjustment
         val session2 = savedAfterSession1.onOpenMaskPanel()
-        assertFalse(session2.canAdjustActiveMask())
+        assertTrue(session2.canAdjustActiveMask())
         assertEquals(LayerMaskShape.CIRCLE, session2.shape)
+        assertEquals(0.4f, session2.centerX, 1e-4f)
 
         // Tap Split (unused) -> Circle remains committed underneath, Split is adjustable pending
         val previewSplit = session2
@@ -75,16 +77,17 @@ class LayerMaskStackTest {
         )
         assertFalse(previewMirror.isShapeApplied(LayerMaskShape.SPLIT))
 
-        // Switch back to Circle (already committed) without saving -> drops Mirror preview, shows locked Circle
+        // Switch back to Circle (already committed) without saving -> drops Mirror preview, shows Circle adjustable at saved state
         val backToCircle = previewMirror
             .copy(stackedMasks = previewMirror.committedMasks(), hasPendingMask = false)
             .withActiveItem(previewMirror.committedMasks().first { it.shape == LayerMaskShape.CIRCLE }, pending = false)
-        assertFalse(backToCircle.canAdjustActiveMask())
+        assertTrue(backToCircle.canAdjustActiveMask())
         assertEquals(listOf(LayerMaskShape.CIRCLE), backToCircle.effectiveMasks().map { it.shape })
+        val adjustedCircle = backToCircle.copy(widthFrac = 0.82f).withCommittedSynced()
+        assertEquals(0.82f, adjustedCircle.effectiveMasks()[0].widthFrac, 1e-4f)
 
         // Now save Mirror after adjusting it -> both Circle and Mirror are committed sequentially
         val savedAfterSession2 = previewMirror.commitPending()
-        assertFalse(savedAfterSession2.canAdjustActiveMask())
         assertEquals(
             listOf(LayerMaskShape.CIRCLE, LayerMaskShape.MIRROR),
             savedAfterSession2.effectiveMasks().map { it.shape }
@@ -99,7 +102,7 @@ class LayerMaskStackTest {
         val opened = LayerMaskData(stackedMasks = listOf(circle, mirror)).onOpenMaskPanel()
         // Focus on Circle (committed)
         val focusedCircle = opened.withActiveItem(circle, pending = false)
-        assertFalse(focusedCircle.canAdjustActiveMask())
+        assertTrue(focusedCircle.canAdjustActiveMask())
 
         // Tap None while viewing Circle -> only Circle removed, Mirror stays
         val remaining = focusedCircle.committedMasks().filter { it.shape != focusedCircle.shape }

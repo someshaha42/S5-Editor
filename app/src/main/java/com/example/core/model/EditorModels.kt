@@ -561,14 +561,34 @@ data class LayerMaskData(
     }
 
     /**
-     * True only when the user is previewing/adjusting a NEW uncommitted mask shape
-     * (never true when viewing an already-committed mask or NONE).
+     * True whenever any mask shape is active (both newly selected pending masks AND
+     * already-committed masks being revisited for re-adjustment).
      */
-    fun canAdjustActiveMask(): Boolean = hasPendingMask && shape != LayerMaskShape.NONE
+    fun canAdjustActiveMask(): Boolean = shape != LayerMaskShape.NONE
+
+    /**
+     * When editing an already-committed mask (`hasPendingMask == false`), syncs its
+     * live adjustments into [stackedMasks] in-place without disturbing stack order.
+     */
+    fun withCommittedSynced(): LayerMaskData {
+        val committed = committedMasks()
+        if (hasPendingMask || shape == LayerMaskShape.NONE) {
+            return copy(stackedMasks = committed)
+        }
+        val activeItem = toMaskItem()
+        val idx = committed.indexOfFirst { it.shape == shape }
+        val updated = if (idx >= 0) {
+            committed.toMutableList().apply { set(idx, activeItem) }
+        } else {
+            committed + activeItem
+        }
+        return copy(stackedMasks = updated)
+    }
 
     /**
      * Prepares persisted [LayerMaskData] for opening the Mask panel:
-     * all previously saved masks are locked in [stackedMasks] with `hasPendingMask = false`.
+     * all previously saved masks are restored in [stackedMasks] with `hasPendingMask = false`
+     * and the last saved mask focused so its controller is immediately ready for tweaks.
      */
     fun onOpenMaskPanel(): LayerMaskData {
         val committed = committedMasks()
@@ -583,14 +603,15 @@ data class LayerMaskData(
      * Commits the pending mask (if any) onto [stackedMasks] on Save (✓).
      */
     fun commitPending(): LayerMaskData {
-        val committed = committedMasks()
-        val nextStack = if (hasPendingMask && shape != LayerMaskShape.NONE && committed.none { it.shape == shape }) {
-            committed + toMaskItem()
+        val synced = withCommittedSynced()
+        val committed = synced.committedMasks()
+        val nextStack = if (synced.hasPendingMask && synced.shape != LayerMaskShape.NONE && committed.none { it.shape == synced.shape }) {
+            committed + synced.toMaskItem()
         } else {
             committed
         }
         val focus = nextStack.lastOrNull() ?: defaultItemFor(LayerMaskShape.NONE)
-        return copy(
+        return synced.copy(
             stackedMasks = nextStack,
             hasPendingMask = false
         ).withActiveItem(focus, pending = false)
@@ -601,9 +622,10 @@ data class LayerMaskData(
      * all committed (saved) masks first, followed by the live pending preview mask (if any).
      */
     fun effectiveMasks(): List<LayerMaskData> {
-        val committed = committedMasks()
-        val combined = if (hasPendingMask && shape != LayerMaskShape.NONE && committed.none { it.shape == shape }) {
-            committed + toMaskItem()
+        val synced = withCommittedSynced()
+        val committed = synced.committedMasks()
+        val combined = if (synced.hasPendingMask && synced.shape != LayerMaskShape.NONE && committed.none { it.shape == synced.shape }) {
+            committed + synced.toMaskItem()
         } else {
             committed
         }

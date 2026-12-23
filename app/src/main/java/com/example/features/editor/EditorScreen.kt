@@ -612,6 +612,7 @@ fun EditorScreen(
                                     onResetCurveGraph = { viewModel.resetCurveGraph() },
                                     onToggleGraphKeyframePoint = { viewModel.toggleGraphKeyframePointAtPlayhead() },
                                     onMoveGraphCustomPoint = { id, x, y -> viewModel.moveGraphCustomPoint(id, x, y) },
+                                    onBeginGraphEdit = { viewModel.beginGraphEditSnapshot() },
                                     onSelectTransformTab = { viewModel.selectTransformTab(it) },
                                     onSelectTransformMoveAxis = { viewModel.selectTransformMoveAxis(it) },
                                     onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },

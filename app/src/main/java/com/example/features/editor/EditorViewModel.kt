@@ -66,6 +66,7 @@ import com.example.core.model.ClipSpeedMode
 import com.example.core.service.AutomaticKeyframeService
 import com.example.core.service.BezierCurveService
 import com.example.core.service.ClipSpeedCurveService
+import com.example.core.service.GraphHistoryService
 import com.example.core.service.KeyframeGraphService
 import com.example.core.service.KeyframeHistoryService
 import com.example.core.service.KeyframeInterpolationService
@@ -174,6 +175,7 @@ data class S5UiState(
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ProjectRepository(application)
     private val historyService = KeyframeHistoryService(maxSteps = 50)
+    private val graphHistoryService = GraphHistoryService()
     val transformStateService = TransformStateService()
 
     private val _uiState = MutableStateFlow(S5UiState())
@@ -1271,26 +1273,71 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Undo / Redo ----
 
     fun undo() {
-        val current = _uiState.value.activeProject ?: return
+        val state = _uiState.value
+        if (state.editorMode == EditorMode.OPTION_PANEL) {
+            when (state.activeOptionPanel) {
+                OptionPanelType.CURVE_GRAPH -> {
+                    val restored = graphHistoryService.undo(state.graphEditor) ?: return
+                    _uiState.update { it.copy(graphEditor = restored) }
+                    applyGraphDraftLive()
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.DRAWING -> {
+                    undoDrawingStroke()
+                    refreshHistoryFlags()
+                }
+                else -> Unit
+            }
+            return
+        }
+        val current = state.activeProject ?: return
         val restored = historyService.undo(current) ?: return
         replaceProject(restored)
-        syncLiveTransformsAt(restored, _uiState.value.playback.currentTimeUs)
+        syncLiveTransformsAt(restored, state.playback.currentTimeUs)
         refreshHistoryFlags()
         persistProjects()
     }
 
     fun redo() {
-        val current = _uiState.value.activeProject ?: return
+        val state = _uiState.value
+        if (state.editorMode == EditorMode.OPTION_PANEL) {
+            when (state.activeOptionPanel) {
+                OptionPanelType.CURVE_GRAPH -> {
+                    val restored = graphHistoryService.redo(state.graphEditor) ?: return
+                    _uiState.update { it.copy(graphEditor = restored) }
+                    applyGraphDraftLive()
+                    refreshHistoryFlags()
+                }
+                OptionPanelType.DRAWING -> {
+                    redoDrawingStroke()
+                    refreshHistoryFlags()
+                }
+                else -> Unit
+            }
+            return
+        }
+        val current = state.activeProject ?: return
         val restored = historyService.redo(current) ?: return
         replaceProject(restored)
-        syncLiveTransformsAt(restored, _uiState.value.playback.currentTimeUs)
+        syncLiveTransformsAt(restored, state.playback.currentTimeUs)
         refreshHistoryFlags()
         persistProjects()
     }
 
     private fun refreshHistoryFlags() {
-        _uiState.update {
-            it.copy(canUndo = historyService.canUndo, canRedo = historyService.canRedo)
+        _uiState.update { state ->
+            val (u, r) = if (state.editorMode == EditorMode.OPTION_PANEL) {
+                when (state.activeOptionPanel) {
+                    OptionPanelType.CURVE_GRAPH ->
+                        graphHistoryService.canUndo to graphHistoryService.canRedo
+                    OptionPanelType.DRAWING ->
+                        state.drawingEditor.undoStack.isNotEmpty() to state.drawingEditor.redoStack.isNotEmpty()
+                    else -> false to false
+                }
+            } else {
+                historyService.canUndo to historyService.canRedo
+            }
+            state.copy(canUndo = u, canRedo = r)
         }
     }
 
@@ -1452,6 +1499,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun selectDrawingStroke(strokeId: String?) {
@@ -1470,6 +1518,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun updateDrawingStrokeLive(updated: DrawingStroke) {
@@ -1498,6 +1547,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun commitDrawingMaskStroke(stroke: DrawingStroke) {
@@ -1525,6 +1575,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+        refreshHistoryFlags()
     }
 
     fun fillDrawingCanvas() {
@@ -1538,6 +1589,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun undoDrawingStroke() {
@@ -1552,6 +1604,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun redoDrawingStroke() {
@@ -1566,6 +1619,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun commitLayerMaskEraseStroke(stroke: MaskStroke) {
@@ -1873,19 +1927,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!current.canAdjustActiveMask()) {
                 state
             } else {
-                state.copy(
-                    draftMask = mask.copy(
-                        stackedMasks = current.committedMasks(),
-                        hasPendingMask = true
-                    )
-                )
+                val updated = mask.copy(
+                    stackedMasks = current.committedMasks(),
+                    hasPendingMask = current.hasPendingMask
+                ).withCommittedSynced()
+                state.copy(draftMask = updated)
             }
         }
     }
 
     fun selectMaskShape(shape: LayerMaskShape) {
         val state = _uiState.value
-        val current = state.draftMask
+        val current = state.draftMask.withCommittedSynced()
         val committed = current.committedMasks()
 
         if (shape == LayerMaskShape.NONE) {
@@ -1919,8 +1972,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         val existingCommitted = committed.firstOrNull { it.shape == shape }
         if (existingCommitted != null) {
-            // Re-entering a shape already saved/committed: show it exactly as saved,
-            // drop any unsaved pending preview, and lock out new adjustment options.
+            // Returning to an already-applied mask: keep it right at its saved adjustments,
+            // drop any unsaved pending preview, and keep its controller active for further tweaks!
             _uiState.update {
                 it.copy(
                     draftMask = current
@@ -1988,8 +2041,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         aspectRatio = projectRatio
                     ).copy(
                         stackedMasks = latest.draftMask.committedMasks(),
-                        hasPendingMask = true
-                    )
+                        hasPendingMask = latest.draftMask.hasPendingMask
+                    ).withCommittedSynced()
                     latest.copy(
                         draftMask = fitted,
                         isMaskAutoFitting = false,
@@ -2009,7 +2062,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.draftMask.canAdjustActiveMask()) {
                 state
             } else {
-                state.copy(draftMask = state.draftMask.copy(inverted = !state.draftMask.inverted))
+                state.copy(
+                    draftMask = state.draftMask
+                        .copy(inverted = !state.draftMask.inverted)
+                        .withCommittedSynced()
+                )
             }
         }
     }
@@ -2019,7 +2076,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.draftMask.canAdjustActiveMask()) {
                 state
             } else {
-                state.copy(draftMask = state.draftMask.copy(feather = fade.coerceIn(0f, 1f)))
+                state.copy(
+                    draftMask = state.draftMask
+                        .copy(feather = fade.coerceIn(0f, 1f))
+                        .withCommittedSynced()
+                )
             }
         }
     }
@@ -2029,7 +2090,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.draftMask.canAdjustActiveMask()) {
                 state
             } else {
-                state.copy(draftMask = state.draftMask.copy(borderWidth = width.coerceIn(0f, 100f)))
+                state.copy(
+                    draftMask = state.draftMask
+                        .copy(borderWidth = width.coerceIn(0f, 100f))
+                        .withCommittedSynced()
+                )
             }
         }
     }
@@ -2039,7 +2104,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.draftMask.canAdjustActiveMask()) {
                 state
             } else {
-                state.copy(draftMask = state.draftMask.copy(borderColorArgb = colorArgb))
+                state.copy(
+                    draftMask = state.draftMask
+                        .copy(borderColorArgb = colorArgb)
+                        .withCommittedSynced()
+                )
             }
         }
     }
@@ -2395,6 +2464,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        if (panel == OptionPanelType.CURVE_GRAPH) {
+            graphHistoryService.clear()
+        }
+
         _uiState.update {
             it.copy(
                 editorMode = EditorMode.NORMAL,
@@ -2404,9 +2477,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 draftBackgroundTargetLayerId = null
             )
         }
+        refreshHistoryFlags()
     }
 
     // ---- Curve Graph Editor (Bottom Option Panel: Bezier / Bounce / Step with live apply) ----
+
+    fun beginGraphEditSnapshot() {
+        if (_uiState.value.activeOptionPanel != OptionPanelType.CURVE_GRAPH) return
+        graphHistoryService.pushSnapshot(_uiState.value.graphEditor)
+        refreshHistoryFlags()
+    }
 
     fun openCurveGraphEditor() {
         if (_uiState.value.playback.isPlaying) stopPlayback()
@@ -2417,6 +2497,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         snapshotBeforeCurveGraph = project
+        graphHistoryService.clear()
         val track = project.keyframeTracks[layerId]
         val segmentPair = KeyframeInterpolationService.findActiveSegment(track, state.playback.currentTimeUs)
         val startKf = segmentPair?.first
@@ -2485,13 +2566,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshHistoryFlags()
     }
 
     fun selectCurveGraphTab(tab: KeyframeGraphTab) {
+        val current = _uiState.value.graphEditor
+        if (current.activeTab != tab) {
+            graphHistoryService.pushSnapshot(current)
+        }
         _uiState.update {
             it.copy(graphEditor = it.graphEditor.copy(activeTab = tab))
         }
         applyGraphDraftLive()
+        refreshHistoryFlags()
     }
 
     fun updateLineCurve(data: LineCurveData) {
@@ -2520,6 +2607,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val graph = _uiState.value.graphEditor
         val tab = graph.activeTab
         if (!tab.supportsSliderAndKeypoints) return
+        graphHistoryService.pushSnapshot(graph)
         val tabPoints = graph.pointsForTab(tab)
         val tabPlayhead = graph.playheadForTab(tab)
         val existing = KeyframeGraphService.findCustomPointNear(
@@ -2554,6 +2642,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         applyGraphDraftLive()
+        refreshHistoryFlags()
     }
 
     fun moveGraphCustomPoint(pointId: String, x: Float, y: Float) {
@@ -2669,6 +2758,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectCurvePreset(preset: CurvePreset) {
+        graphHistoryService.pushSnapshot(_uiState.value.graphEditor)
+        applyCurvePresetInternal(preset)
+        refreshHistoryFlags()
+    }
+
+    private fun applyCurvePresetInternal(preset: CurvePreset) {
         val curve = BezierCurveService.presetCurve(preset)
         _uiState.update {
             it.copy(
@@ -2684,7 +2779,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetCurveGraph() {
-        val tab = _uiState.value.graphEditor.activeTab
+        val current = _uiState.value.graphEditor
+        val tab = current.activeTab
+        graphHistoryService.pushSnapshot(current)
         when (tab) {
             KeyframeGraphTab.LINE -> {
                 _uiState.update {
@@ -2705,7 +2802,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             .withSelectedPointForTab(KeyframeGraphTab.BEZIER, null)
                     )
                 }
-                selectCurvePreset(CurvePreset.LINEAR)
+                applyCurvePresetInternal(CurvePreset.LINEAR)
             }
             KeyframeGraphTab.BOUNCE -> {
                 _uiState.update {
@@ -2731,6 +2828,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 updatePresetStyleCurve(tab, KeyframeGraphService.defaultPresetHandle(tab))
             }
         }
+        refreshHistoryFlags()
     }
 
     fun confirmCurveGraph() {
