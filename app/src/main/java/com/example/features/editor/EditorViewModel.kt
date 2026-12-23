@@ -28,6 +28,7 @@ import com.example.core.model.EditorSettings
 import com.example.core.model.EraserMaskData
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
+import com.example.core.model.MaskStroke
 import com.example.core.model.ExportHistoryEntry
 import com.example.core.model.ExportResolution
 import com.example.core.model.FilterSettings
@@ -1387,9 +1388,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 isEyedropperActive = false,
                 drawingEditor = if (panel == OptionPanelType.DRAWING) {
                     val existingDraw = if (layer?.type == LayerType.DRAWING) layer else null
+                    val targetLayer = layer ?: activeProject?.layers
+                        ?.filter { !it.isHidden && it.type != LayerType.AUDIO && currentState.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
+                        ?.maxByOrNull { it.trackIndex }
                     DrawingEditorState(
                         activeDrawingLayerId = existingDraw?.id,
-                        draftData = existingDraw?.drawingData ?: DrawingLayerData()
+                        draftData = existingDraw?.drawingData ?: DrawingLayerData(),
+                        maskTargetLayerId = targetLayer?.id,
+                        draftLayerEraserMask = targetLayer?.eraserMask ?: EraserMaskData(),
+                        maskBrushOn = true,
+                        maskHardness = 1f,
+                        maskSmoothing = 0f,
+                        isMaskEyedropperActive = false
                     )
                 } else {
                     it.drawingEditor
@@ -1558,14 +1568,57 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun commitLayerMaskEraseStroke(stroke: MaskStroke) {
+        if (stroke.points.isEmpty()) return
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            val nextMask = de.draftLayerEraserMask.copy(
+                enabled = true,
+                strokes = de.draftLayerEraserMask.strokes + stroke
+            )
+            state.copy(
+                drawingEditor = de.copy(
+                    draftLayerEraserMask = nextMask
+                )
+            )
+        }
+    }
+
+    fun onDrawingMaskEyedropperColorPicked(colorArgb: Long) {
+        val solidArgb = (colorArgb and 0x00FFFFFFL) or 0xFF000000L
+        _uiState.update { state ->
+            val de = state.drawingEditor
+            state.copy(
+                drawingEditor = de.copy(
+                    isMaskEyedropperActive = false,
+                    maskBrushOn = true,
+                    draftLayerEraserMask = de.draftLayerEraserMask.copy(
+                        enabled = true,
+                        colorEraseArgb = solidArgb
+                    )
+                )
+            )
+        }
+    }
+
     fun clearDrawingCanvas() {
         _uiState.update { state ->
             val de = state.drawingEditor
+            if (de.isMaskBrushActive) {
+                return@update state.copy(
+                    drawingEditor = de.copy(
+                        isMaskEyedropperActive = false,
+                        draftLayerEraserMask = EraserMaskData(enabled = false)
+                    )
+                )
+            }
             val hasContent = de.draftData.strokes.isNotEmpty() || de.draftData.fillColorArgb != null
             val nextUndo = if (hasContent) (de.undoStack + de.draftData).takeLast(40) else de.undoStack
             state.copy(
                 drawingEditor = DrawingEditorState(
                     activeDrawingLayerId = de.activeDrawingLayerId,
+                    maskTargetLayerId = de.maskTargetLayerId,
+                    draftLayerEraserMask = de.draftLayerEraserMask,
                     undoStack = nextUndo,
                     redoStack = if (hasContent) emptyList() else de.redoStack
                 )
@@ -2027,31 +2080,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val project = state.activeProject
                     val hasContent = de.draftData.strokes.isNotEmpty() || de.draftData.fillColorArgb != null
                     if (project != null) {
-                        val existingId = de.activeDrawingLayerId
-                        if (existingId != null && project.layers.any { it.id == existingId }) {
+                        val existingDrawId = de.activeDrawingLayerId
+                        val maskTargetId = de.maskTargetLayerId
+                        val maskTargetLayer = maskTargetId?.let { id -> project.layers.firstOrNull { it.id == id } }
+                        val hasMaskChange = maskTargetLayer != null && maskTargetLayer.eraserMask != de.draftLayerEraserMask
+
+                        if (existingDrawId != null && project.layers.any { it.id == existingDrawId }) {
                             updateActiveProject(pushUndo = true) { p ->
                                 p.copy(layers = p.layers.map {
-                                    if (it.id == existingId) it.copy(drawingData = de.draftData) else it
+                                    when (it.id) {
+                                        existingDrawId -> it.copy(
+                                            drawingData = de.draftData,
+                                            eraserMask = if (it.id == maskTargetId) de.draftLayerEraserMask else it.eraserMask
+                                        )
+                                        maskTargetId -> it.copy(eraserMask = de.draftLayerEraserMask)
+                                        else -> it
+                                    }
                                 })
                             }
-                            showToast("Drawing updated")
-                        } else if (hasContent) {
-                            val nextNum = project.layers.count { it.type == LayerType.DRAWING } + 1
-                            val newId = java.util.UUID.randomUUID().toString()
-                            val maxTrack = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
-                            val newLayer = EditorLayer(
-                                id = newId,
-                                name = "Drawing $nextNum",
-                                type = LayerType.DRAWING,
-                                startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
-                                durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(3_000_000L),
-                                trackIndex = maxTrack,
-                                drawingData = de.draftData,
-                                accentColorHex = 0xFFEF6C44L
-                            )
-                            updateActiveProject(pushUndo = true) { p -> p.copy(layers = p.layers + newLayer) }
-                            _uiState.update { it.copy(selectedLayerId = newId) }
-                            showToast("Drawing $nextNum added")
+                            showToast(if (hasMaskChange && !hasContent) "Mask applied" else "Drawing updated")
+                        } else {
+                            if (hasMaskChange && maskTargetId != null) {
+                                updateActiveProject(pushUndo = true) { p ->
+                                    p.copy(layers = p.layers.map {
+                                        if (it.id == maskTargetId) it.copy(eraserMask = de.draftLayerEraserMask) else it
+                                    })
+                                }
+                            }
+                            if (hasContent) {
+                                val nextNum = project.layers.count { it.type == LayerType.DRAWING } + 1
+                                val newId = java.util.UUID.randomUUID().toString()
+                                val maxTrack = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
+                                val newLayer = EditorLayer(
+                                    id = newId,
+                                    name = "Drawing $nextNum",
+                                    type = LayerType.DRAWING,
+                                    startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
+                                    durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(3_000_000L),
+                                    trackIndex = maxTrack,
+                                    drawingData = de.draftData,
+                                    accentColorHex = 0xFFEF6C44L
+                                )
+                                updateActiveProject(pushUndo = !hasMaskChange) { p -> p.copy(layers = p.layers + newLayer) }
+                                _uiState.update { it.copy(selectedLayerId = newId) }
+                                showToast("Drawing $nextNum added")
+                            } else if (hasMaskChange) {
+                                showToast("Mask applied")
+                            }
                         }
                     }
                 }

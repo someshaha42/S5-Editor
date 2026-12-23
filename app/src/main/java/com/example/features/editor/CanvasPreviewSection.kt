@@ -107,6 +107,9 @@ import com.example.core.service.TransformStateService
 import com.example.features.drawing.DrawingCanvasEngine
 import com.example.features.drawing.DrawingCanvasOverlay
 import com.example.features.panels.CanvasBackgroundSurface
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import com.example.core.model.EraserMaskData
+import com.example.core.model.MaskStroke
 import com.example.features.panels.findCanvasReferenceLayer
 import com.example.ui.theme.BebasNeueFont
 import com.example.ui.theme.InterFont
@@ -158,9 +161,11 @@ fun CanvasPreviewSection(
     drawingState: DrawingEditorState? = null,
     onDrawingCommitStroke: (DrawingStroke) -> Unit = {},
     onDrawingCommitMaskStroke: (DrawingStroke) -> Unit = {},
+    onDrawingCommitLayerEraseStroke: (MaskStroke) -> Unit = {},
     onDrawingEraseWholeStroke: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onDrawingFillCanvas: () -> Unit = {},
     onDrawingEyedropperColor: (Long) -> Unit = {},
+    onDrawingMaskEyedropperColor: (Long) -> Unit = {},
     onDrawingUpdateRuler: (DrawingRulerState) -> Unit = {},
     onDrawingSelectStroke: (String?) -> Unit = {},
     onDrawingPushUndoBeforeTransform: () -> Unit = {},
@@ -188,8 +193,12 @@ fun CanvasPreviewSection(
     var sampledPixelMap by remember { mutableStateOf<PixelMap?>(null) }
     var effectBackdropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var mediaLoadVersion by remember { mutableStateOf(0) }
+    var activeMaskEraseStroke by remember { mutableStateOf<MaskStroke?>(null) }
 
-    val needsEyedropperSample = isEyedropperActive || (activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isEyedropperActive == true)
+    val isMaskEyedropperOn = activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isMaskEyedropperActive == true
+    val needsEyedropperSample = isEyedropperActive ||
+        isMaskEyedropperOn ||
+        (activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isEyedropperActive == true)
     LaunchedEffect(needsEyedropperSample, canvasIntSize) {
         if (needsEyedropperSample && canvasIntSize.width > 0 && canvasIntSize.height > 0) {
             withFrameNanos { }
@@ -404,6 +413,24 @@ fun CanvasPreviewSection(
                                 layer.mask
                             }
 
+                            val effectiveEraserMask = if (
+                                activeOptionPanel == OptionPanelType.DRAWING &&
+                                drawingState != null &&
+                                drawingState.maskTargetLayerId == layer.id
+                            ) {
+                                drawingState.draftLayerEraserMask
+                            } else {
+                                layer.eraserMask
+                            }
+                            val liveEraseForThisLayer = if (
+                                activeOptionPanel == OptionPanelType.DRAWING &&
+                                drawingState?.maskTargetLayerId == layer.id
+                            ) {
+                                activeMaskEraseStroke
+                            } else {
+                                null
+                            }
+
                             val skipForLiveDrawing = activeOptionPanel == OptionPanelType.DRAWING &&
                                 drawingState?.activeDrawingLayerId == layer.id
 
@@ -414,6 +441,8 @@ fun CanvasPreviewSection(
                                     filter = effectiveFilter,
                                     shadowEffects = effectiveShadow,
                                     mask = effectiveMask,
+                                    eraserMask = effectiveEraserMask,
+                                    activeEraseStroke = liveEraseForThisLayer,
                                     currentTimeUs = currentTimeUs,
                                     isPlaying = isPlaying,
                                     isCropMode = false,
@@ -530,12 +559,37 @@ fun CanvasPreviewSection(
 
             // 3b. LIVE INTERACTIVE DRAWING OVERLAY
             if (activeOptionPanel == OptionPanelType.DRAWING && drawingState != null) {
-                Box(modifier = canvasModifier) {
+                val targetTransform = drawingState.maskTargetLayerId?.let { tid ->
+                    liveTransformsState.value[tid] ?: visibleLayers.firstOrNull { it.id == tid }?.baseTransform
+                } ?: TransformState()
+                val liveDrawingColorEraseEffect = if (
+                    drawingState.activeDrawingLayerId != null &&
+                    drawingState.activeDrawingLayerId == drawingState.maskTargetLayerId &&
+                    drawingState.draftLayerEraserMask.enabled &&
+                    drawingState.draftLayerEraserMask.colorEraseArgb != null
+                ) {
+                    LayerEraserMaskRenderer.createColorEraseRenderEffect(
+                        drawingState.draftLayerEraserMask.colorEraseArgb,
+                        drawingState.draftLayerEraserMask.colorEraseTolerance
+                    )?.asComposeRenderEffect()
+                } else {
+                    null
+                }
+                Box(
+                    modifier = canvasModifier.graphicsLayer {
+                        if (liveDrawingColorEraseEffect != null) {
+                            renderEffect = liveDrawingColorEraseEffect
+                        }
+                    }
+                ) {
                     DrawingCanvasOverlay(
                         drawingState = drawingState,
                         pixelMap = sampledPixelMap,
                         onCommitStroke = onDrawingCommitStroke,
                         onCommitMaskStroke = onDrawingCommitMaskStroke,
+                        onCommitLayerEraseStroke = onDrawingCommitLayerEraseStroke,
+                        onActiveLayerEraseStrokeChange = { activeMaskEraseStroke = it },
+                        maskTargetTransform = targetTransform,
                         onEraseWholeStrokeAt = onDrawingEraseWholeStroke,
                         onFillCanvas = onDrawingFillCanvas,
                         onPickEyedropperColor = onDrawingEyedropperColor,
@@ -551,13 +605,22 @@ fun CanvasPreviewSection(
             }
 
             // 4. FLOATING DRAGGABLE EYEDROPPER CIRCLE (centered by default, auto-picks on release)
-            if (isEyedropperActive && canvasSize.isValid) {
+            if ((isEyedropperActive || isMaskEyedropperOn) && canvasSize.isValid) {
                 Box(modifier = canvasModifier) {
                     CanvasEyedropperOverlay(
                         pixelMap = sampledPixelMap,
-                        initialColor = Color(canvasBackground.colorArgb),
+                        initialColor = if (isMaskEyedropperOn) {
+                            drawingState?.draftLayerEraserMask?.colorEraseArgb?.let { Color(it.toInt()) } ?: Color.Transparent
+                        } else {
+                            Color(canvasBackground.colorArgb)
+                        },
                         onColorPicked = { picked ->
-                            onEyedropperColorPicked(picked.toArgb().toLong() and 0xFFFFFFFFL)
+                            val pickedArgb = picked.toArgb().toLong() and 0xFFFFFFFFL
+                            if (isMaskEyedropperOn) {
+                                onDrawingMaskEyedropperColor(pickedArgb)
+                            } else {
+                                onEyedropperColorPicked(pickedArgb)
+                            }
                         }
                     )
                 }
@@ -697,6 +760,8 @@ private fun LayerObjectNode(
     filter: FilterSettings,
     shadowEffects: LayerShadowBundle,
     mask: LayerMaskData = LayerMaskData(),
+    eraserMask: EraserMaskData = EraserMaskData(),
+    activeEraseStroke: MaskStroke? = null,
     currentTimeUs: Long,
     isPlaying: Boolean,
     isCropMode: Boolean,
@@ -705,6 +770,16 @@ private fun LayerObjectNode(
     onTextMeasured: (IntSize) -> Unit
 ) {
     val colorFilter = remember(filter) { buildColorMatrixFilter(filter) }
+    val colorEraseEffect = remember(eraserMask.enabled, eraserMask.colorEraseArgb, eraserMask.colorEraseTolerance) {
+        if (eraserMask.enabled && eraserMask.colorEraseArgb != null) {
+            LayerEraserMaskRenderer.createColorEraseRenderEffect(
+                eraserMask.colorEraseArgb,
+                eraserMask.colorEraseTolerance
+            )?.asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -764,17 +839,38 @@ private fun LayerObjectNode(
                     }
                 }
 
-                // 2. Main layer content (masked if a LayerMask is active)
-                if (mask.shape != LayerMaskShape.NONE) {
+                // 2. Main layer content (shape mask + Drawing Mask brush erase cutouts!)
+                val hasShapeMask = mask.shape != LayerMaskShape.NONE
+                val hasBrushErase = LayerEraserMaskRenderer.hasBrushStrokes(eraserMask, activeEraseStroke)
+                if (hasShapeMask || hasBrushErase) {
                     drawIntoCanvas { canvas ->
-                        LayerMaskRenderer.drawMaskedContent(
-                            canvas = canvas.nativeCanvas,
-                            width = size.width,
-                            height = size.height,
-                            mask = mask,
-                            density = density,
-                            drawLayerContent = { drawContent() }
-                        )
+                        val drawInner: () -> Unit = {
+                            if (hasBrushErase) {
+                                LayerEraserMaskRenderer.drawErasedContent(
+                                    canvas = canvas.nativeCanvas,
+                                    width = size.width,
+                                    height = size.height,
+                                    eraserMask = eraserMask,
+                                    activeStroke = activeEraseStroke,
+                                    density = density,
+                                    drawLayerContent = { drawContent() }
+                                )
+                            } else {
+                                drawContent()
+                            }
+                        }
+                        if (hasShapeMask) {
+                            LayerMaskRenderer.drawMaskedContent(
+                                canvas = canvas.nativeCanvas,
+                                width = size.width,
+                                height = size.height,
+                                mask = mask,
+                                density = density,
+                                drawLayerContent = drawInner
+                            )
+                        } else {
+                            drawInner()
+                        }
                     }
                 } else {
                     drawContent()
@@ -880,64 +976,75 @@ private fun LayerObjectNode(
             },
         contentAlignment = Alignment.Center
     ) {
-        when (layer.type) {
-            LayerType.TEXT -> {
-                val ts = layer.textStyle
-                if (ts != null) {
-                    CanvasTextDisplay(
-                        style = ts,
-                        isPlaceholder = false,
-                        onTextMeasured = onTextMeasured
-                    )
-                }
-            }
-            LayerType.DRAWING -> {
-                val dd = layer.drawingData ?: DrawingLayerData()
-                val localDensity = LocalDensity.current.density
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawIntoCanvas { canvas ->
-                        DrawingCanvasEngine.drawDrawingLayer(
-                            canvas = canvas.nativeCanvas,
-                            width = size.width,
-                            height = size.height,
-                            data = dd,
-                            density = localDensity,
-                            backdropBitmap = backdropBitmap
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (colorEraseEffect != null) {
+                        renderEffect = colorEraseEffect
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            when (layer.type) {
+                LayerType.TEXT -> {
+                    val ts = layer.textStyle
+                    if (ts != null) {
+                        CanvasTextDisplay(
+                            style = ts,
+                            isPlaceholder = false,
+                            onTextMeasured = onTextMeasured
                         )
                     }
                 }
-            }
-            LayerType.VIDEO -> {
-                VideoLayerSurface(
-                    layer = layer,
-                    currentTimeUs = currentTimeUs,
-                    isPlaying = isPlaying,
-                    colorFilter = colorFilter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            else -> {
-                when {
-                    layer.mediaUri != null -> AsyncImage(
-                        model = layer.mediaUri,
-                        contentDescription = layer.name,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = colorFilter,
-                        onSuccess = { onMediaLoaded() },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    layer.useDemoArt -> Image(
-                        painter = painterResource(R.drawable.img_demo_scene),
-                        contentDescription = layer.name,
-                        contentScale = ContentScale.Crop,
+                LayerType.DRAWING -> {
+                    val dd = layer.drawingData ?: DrawingLayerData()
+                    val localDensity = LocalDensity.current.density
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawIntoCanvas { canvas ->
+                            DrawingCanvasEngine.drawDrawingLayer(
+                                canvas = canvas.nativeCanvas,
+                                width = size.width,
+                                height = size.height,
+                                data = dd,
+                                density = localDensity,
+                                backdropBitmap = backdropBitmap
+                            )
+                        }
+                    }
+                }
+                LayerType.VIDEO -> {
+                    VideoLayerSurface(
+                        layer = layer,
+                        currentTimeUs = currentTimeUs,
+                        isPlaying = isPlaying,
                         colorFilter = colorFilter,
                         modifier = Modifier.fillMaxSize()
                     )
-                    else -> Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(layer.accentColorHex))
-                    )
+                }
+                else -> {
+                    when {
+                        layer.mediaUri != null -> AsyncImage(
+                            model = layer.mediaUri,
+                            contentDescription = layer.name,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = colorFilter,
+                            onSuccess = { onMediaLoaded() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        layer.useDemoArt -> Image(
+                            painter = painterResource(R.drawable.img_demo_scene),
+                            contentDescription = layer.name,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = colorFilter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        else -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(layer.accentColorHex))
+                        )
+                    }
                 }
             }
         }

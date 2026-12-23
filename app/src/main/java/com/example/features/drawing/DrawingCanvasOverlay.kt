@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.core.model.DrawingEditorState
 import com.example.core.model.DrawingEraseMode
 import com.example.core.model.DrawingPoint
@@ -40,6 +42,10 @@ import com.example.core.model.DrawingRulerState
 import com.example.core.model.DrawingRulerType
 import com.example.core.model.DrawingStroke
 import com.example.core.model.DrawingToolTab
+import com.example.core.model.MaskStroke
+import com.example.core.model.MaskStrokePoint
+import com.example.core.model.TransformState
+import com.example.features.editor.LayerEraserMaskRenderer
 import com.example.ui.theme.InterFont
 import java.util.UUID
 import kotlin.math.hypot
@@ -59,6 +65,9 @@ fun DrawingCanvasOverlay(
     pixelMap: PixelMap?,
     onCommitStroke: (DrawingStroke) -> Unit,
     onCommitMaskStroke: (DrawingStroke) -> Unit,
+    onCommitLayerEraseStroke: (MaskStroke) -> Unit = {},
+    onActiveLayerEraseStrokeChange: (MaskStroke?) -> Unit = {},
+    maskTargetTransform: TransformState = TransformState(),
     onEraseWholeStrokeAt: (Float, Float, Float) -> Unit,
     onFillCanvas: () -> Unit,
     onPickEyedropperColor: (Long) -> Unit,
@@ -75,6 +84,9 @@ fun DrawingCanvasOverlay(
     val latestPixelMap by rememberUpdatedState(pixelMap)
     val latestOnCommitStroke by rememberUpdatedState(onCommitStroke)
     val latestOnCommitMaskStroke by rememberUpdatedState(onCommitMaskStroke)
+    val latestOnCommitLayerEraseStroke by rememberUpdatedState(onCommitLayerEraseStroke)
+    val latestOnActiveLayerEraseChange by rememberUpdatedState(onActiveLayerEraseStrokeChange)
+    val latestMaskTargetTransform by rememberUpdatedState(maskTargetTransform)
     val latestOnEraseWhole by rememberUpdatedState(onEraseWholeStrokeAt)
     val latestOnFill by rememberUpdatedState(onFillCanvas)
     val latestOnPickColor by rememberUpdatedState(onPickEyedropperColor)
@@ -85,10 +97,11 @@ fun DrawingCanvasOverlay(
     val latestOnDeleteStroke by rememberUpdatedState(onDeleteStroke)
 
     var activeStroke by remember { mutableStateOf<DrawingStroke?>(null) }
-    var activeMaskStroke by remember { mutableStateOf<DrawingStroke?>(null) }
+    var activeMaskEraseStroke by remember { mutableStateOf<MaskStroke?>(null) }
     var cursorPos by remember { mutableStateOf<Offset?>(null) }
 
     val transformAllowed = !drawingState.isEyedropperActive &&
+        !drawingState.isMaskEyedropperActive &&
         !drawingState.isMaskBrushActive &&
         drawingState.activeTab != DrawingToolTab.ERASER &&
         drawingState.activeTab != DrawingToolTab.FILL
@@ -112,6 +125,11 @@ fun DrawingCanvasOverlay(
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val st = latestState
+
+                        // 0. If the floating circular Mask Eyedropper is active, yield touches to CanvasEyedropperOverlay
+                        if (st.isMaskEyedropperActive) {
+                            return@awaitEachGesture
+                        }
 
                         // 1. Eyedropper mode: sample live pixel color and lift to apply
                         if (st.isEyedropperActive) {
@@ -257,73 +275,63 @@ fun DrawingCanvasOverlay(
                         down.consume()
                         cursorPos = down.position
 
-                        // 5. Mask Brush mode: translucent red band for cutting to a new layer
+                        // 5. Mask Layer / Cutout Eraser mode: erase target layer pixels transparently (Video/Photo/Text/Drawing)
                         if (st.isMaskBrushActive) {
                             if (!st.maskBrushOn) {
                                 cursorPos = null
                                 return@awaitEachGesture
                             }
-                            val pts = mutableListOf(startPt)
-                            val strokeId = UUID.randomUUID().toString()
-                            activeMaskStroke = DrawingStroke(
-                                id = strokeId,
+                            fun toLocalMaskPt(px: Float, py: Float): MaskStrokePoint {
+                                val snx = (px / w).coerceIn(-0.1f, 1.1f)
+                                val sny = (py / h).coerceIn(-0.1f, 1.1f)
+                                return LayerEraserMaskRenderer.screenNormToLayerLocalNorm(
+                                    normX = snx,
+                                    normY = sny,
+                                    canvasWidthPx = w,
+                                    canvasHeightPx = h,
+                                    transform = latestMaskTargetTransform
+                                )
+                            }
+                            val pts = mutableListOf(toLocalMaskPt(down.position.x, down.position.y))
+                            val liveMaskStroke = MaskStroke(
                                 points = pts.toList(),
-                                sizePx = st.eraserSize,
-                                smoothing = 0.45f,
-                                isMaskCut = true
+                                brushSize = st.eraserSize,
+                                opacity = 1f,
+                                hardness = st.maskHardness.coerceIn(0f, 1f),
+                                smoothing = st.maskSmoothing.coerceIn(0f, 1f),
+                                isRestore = false
                             )
+                            activeMaskEraseStroke = liveMaskStroke
+                            latestOnActiveLayerEraseChange(liveMaskStroke)
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                                 if (change == null || !change.pressed) {
                                     if (change != null) {
                                         change.historical.forEach { sample ->
-                                            pts.add(
-                                                DrawingPoint(
-                                                    x = (sample.position.x / w).coerceIn(0f, 1f),
-                                                    y = (sample.position.y / h).coerceIn(0f, 1f),
-                                                    pressure = 1f,
-                                                    timestampMs = sample.uptimeMillis
-                                                )
-                                            )
+                                            pts.add(toLocalMaskPt(sample.position.x, sample.position.y))
                                         }
-                                        val finalPt = DrawingPoint(
-                                            x = (change.position.x / w).coerceIn(0f, 1f),
-                                            y = (change.position.y / h).coerceIn(0f, 1f),
-                                            pressure = 1f,
-                                            timestampMs = change.uptimeMillis
-                                        )
+                                        val finalPt = toLocalMaskPt(change.position.x, change.position.y)
                                         if (pts.last().x != finalPt.x || pts.last().y != finalPt.y) {
                                             pts.add(finalPt)
                                         }
                                     }
-                                    activeMaskStroke = activeMaskStroke?.copy(points = pts.toList())
-                                    activeMaskStroke?.let { latestOnCommitMaskStroke(it) }
-                                    activeMaskStroke = null
+                                    val finalized = liveMaskStroke.copy(points = pts.toList())
+                                    activeMaskEraseStroke = null
+                                    latestOnActiveLayerEraseChange(null)
+                                    latestOnCommitLayerEraseStroke(finalized)
                                     cursorPos = null
                                     break
                                 }
                                 change.consume()
                                 cursorPos = change.position
                                 change.historical.forEach { sample ->
-                                    pts.add(
-                                        DrawingPoint(
-                                            x = (sample.position.x / w).coerceIn(0f, 1f),
-                                            y = (sample.position.y / h).coerceIn(0f, 1f),
-                                            pressure = 1f,
-                                            timestampMs = sample.uptimeMillis
-                                        )
-                                    )
+                                    pts.add(toLocalMaskPt(sample.position.x, sample.position.y))
                                 }
-                                pts.add(
-                                    DrawingPoint(
-                                        x = (change.position.x / w).coerceIn(0f, 1f),
-                                        y = (change.position.y / h).coerceIn(0f, 1f),
-                                        pressure = 1f,
-                                        timestampMs = change.uptimeMillis
-                                    )
-                                )
-                                activeMaskStroke = activeMaskStroke?.copy(points = pts.toList())
+                                pts.add(toLocalMaskPt(change.position.x, change.position.y))
+                                val updated = liveMaskStroke.copy(points = pts.toList())
+                                activeMaskEraseStroke = updated
+                                latestOnActiveLayerEraseChange(updated)
                             }
                             return@awaitEachGesture
                         }
@@ -567,18 +575,39 @@ fun DrawingCanvasOverlay(
                 }
                 .testTag("drawing_canvas_overlay")
         ) {
+            val maskAppliesToDrawingLayer = drawingState.activeDrawingLayerId != null &&
+                drawingState.activeDrawingLayerId == drawingState.maskTargetLayerId
             drawIntoCanvas { canvas ->
-                DrawingCanvasEngine.drawDrawingLayer(
-                    canvas = canvas.nativeCanvas,
-                    width = size.width,
-                    height = size.height,
-                    data = drawingState.draftData,
-                    activeStroke = activeStroke,
-                    maskStrokes = drawingState.maskStrokes,
-                    activeMaskStroke = activeMaskStroke,
-                    density = density,
-                    backdropBitmap = backdropBitmap
-                )
+                val drawContentBlock: () -> Unit = {
+                    DrawingCanvasEngine.drawDrawingLayer(
+                        canvas = canvas.nativeCanvas,
+                        width = size.width,
+                        height = size.height,
+                        data = drawingState.draftData,
+                        activeStroke = activeStroke,
+                        maskStrokes = emptyList(),
+                        activeMaskStroke = null,
+                        density = density,
+                        backdropBitmap = backdropBitmap
+                    )
+                }
+                if (maskAppliesToDrawingLayer && LayerEraserMaskRenderer.hasBrushStrokes(
+                        drawingState.draftLayerEraserMask,
+                        activeMaskEraseStroke
+                    )
+                ) {
+                    LayerEraserMaskRenderer.drawErasedContent(
+                        canvas = canvas.nativeCanvas,
+                        width = size.width,
+                        height = size.height,
+                        eraserMask = drawingState.draftLayerEraserMask,
+                        activeStroke = activeMaskEraseStroke,
+                        density = density,
+                        drawLayerContent = drawContentBlock
+                    )
+                } else {
+                    drawContentBlock()
+                }
             }
 
             // Live red ruler overlay (Straight parallel, Circular, Elliptical, or Radial)
@@ -596,7 +625,7 @@ fun DrawingCanvasOverlay(
                 if (drawingState.isEyedropperActive) {
                     drawCircle(Color.White, radius = 16.dp.toPx(), center = pos, style = Stroke(2.5.dp.toPx()))
                     drawCircle(Color.Black.copy(alpha = 0.6f), radius = 18.dp.toPx(), center = pos, style = Stroke(1.dp.toPx()))
-                } else {
+                } else if (!drawingState.isMaskEyedropperActive) {
                     val rawSize = if (drawingState.activeTab == DrawingToolTab.ERASER || drawingState.isMaskBrushActive) {
                         drawingState.eraserSize
                     } else {

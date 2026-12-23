@@ -450,6 +450,7 @@ data class MaskStroke(
     val brushSize: Float = 68f,
     val opacity: Float = 1.0f,
     val hardness: Float = 0.53f,
+    val smoothing: Float = 0f,
     val isRestore: Boolean = false
 )
 
@@ -457,7 +458,9 @@ data class MaskStroke(
 data class EraserMaskData(
     val enabled: Boolean = false,
     val inverted: Boolean = false,
-    val strokes: List<MaskStroke> = emptyList()
+    val strokes: List<MaskStroke> = emptyList(),
+    val colorEraseArgb: Long? = null,
+    val colorEraseTolerance: Float = 0.22f
 )
 
 @Serializable
@@ -670,6 +673,11 @@ data class DrawingEditorState(
     val eraserSmoothing: Float = 0f,
     val isMaskBrushActive: Boolean = false,
     val maskBrushOn: Boolean = true,
+    val maskHardness: Float = 1f,
+    val maskSmoothing: Float = 0f,
+    val isMaskEyedropperActive: Boolean = false,
+    val maskTargetLayerId: String? = null,
+    val draftLayerEraserMask: EraserMaskData = EraserMaskData(),
     val isEyedropperActive: Boolean = false,
     val showScalePanel: Boolean = false,
     val showBrushLibrary: Boolean = false,

@@ -19,15 +19,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -35,12 +36,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +63,7 @@ import com.example.core.model.DrawingEraseMode
 import com.example.core.model.DrawingRulerState
 import com.example.core.model.DrawingToolTab
 import com.example.ui.theme.InterFont
+import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import kotlin.math.roundToInt
 
@@ -143,24 +154,28 @@ fun DrawingPanelBody(
                             )
                         }
                     )
-                    TopActionIcon(
-                        icon = Icons.Rounded.SelectAll,
-                        desc = "Mask brush cut",
-                        enabled = true,
-                        active = drawingState.isMaskBrushActive,
-                        testTag = "drawing_mask_toggle",
+                    IconButton(
                         onClick = {
                             onUpdateState(
                                 drawingState.copy(
                                     isMaskBrushActive = !drawingState.isMaskBrushActive,
                                     isEyedropperActive = false,
+                                    isMaskEyedropperActive = false,
                                     showScalePanel = false,
                                     showBrushLibrary = false,
                                     selectedStrokeId = null
                                 )
                             )
-                        }
-                    )
+                        },
+                        modifier = Modifier.testTag("drawing_mask_toggle")
+                    ) {
+                        ScissorsIcon(
+                            tint = if (drawingState.isMaskBrushActive) DrawAccent else DrawTextPrimary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .semantics { contentDescription = "Mask layer eraser" }
+                        )
+                    }
                     TopActionIcon(
                         icon = Icons.Rounded.GridView,
                         desc = "Drawing styles",
@@ -252,43 +267,76 @@ fun DrawingPanelBody(
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                DrawingSegmentedRow(
+                                    label = "Mask",
+                                    options = listOf("On", "Off"),
+                                    selectedIndex = if (drawingState.maskBrushOn) 0 else 1,
+                                    onSelect = { idx ->
+                                        val turnedOn = idx == 0
+                                        onUpdateState(
+                                            drawingState.copy(
+                                                maskBrushOn = turnedOn,
+                                                isMaskEyedropperActive = if (turnedOn) drawingState.isMaskEyedropperActive else false,
+                                                draftLayerEraserMask = drawingState.draftLayerEraserMask.copy(
+                                                    enabled = turnedOn
+                                                )
+                                            )
+                                        )
+                                    },
+                                    testTagPrefix = "drawing_mask_brush"
+                                )
                                 DrawingSliderRow(
+                                    label = "Size",
                                     value = drawingState.eraserSize,
                                     range = 8f..160f,
                                     valueText = drawingState.eraserSize.roundToInt().toString(),
                                     onValueChange = { onUpdateState(drawingState.copy(eraserSize = it)) },
                                     testTag = "drawing_mask_size"
                                 )
-                                DrawingSegmentedRow(
-                                    label = "Mask Brush",
-                                    options = listOf("On", "Off"),
-                                    selectedIndex = if (drawingState.maskBrushOn) 0 else 1,
-                                    onSelect = { idx -> onUpdateState(drawingState.copy(maskBrushOn = idx == 0)) },
-                                    testTagPrefix = "drawing_mask_brush"
+                                DrawingSliderRow(
+                                    label = "Hardness",
+                                    value = drawingState.maskHardness * 100f,
+                                    range = 0f..100f,
+                                    valueText = "${(drawingState.maskHardness * 100f).roundToInt()}%",
+                                    onValueChange = {
+                                        onUpdateState(drawingState.copy(maskHardness = (it / 100f).coerceIn(0f, 1f)))
+                                    },
+                                    testTag = "drawing_mask_hardness"
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (drawingState.maskStrokes.isNotEmpty()) DrawAccent else DrawControlBg)
-                                        .clickable(enabled = drawingState.maskStrokes.isNotEmpty(), onClick = onCutSelectionToNewLayer)
-                                        .testTag("drawing_cut_to_new_layer"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Cut Selection to New Layer",
-                                        color = if (drawingState.maskStrokes.isNotEmpty()) Color.White else DrawTextMuted,
-                                        fontFamily = InterFont,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Text(
-                                    text = "Brush over strokes on the canvas to select them for cutting.",
-                                    color = DrawTextMuted,
-                                    fontFamily = InterFont,
-                                    fontSize = 10.sp
+                                DrawingSliderRow(
+                                    label = "Smoothness",
+                                    value = drawingState.maskSmoothing * 100f,
+                                    range = 0f..100f,
+                                    valueText = "${(drawingState.maskSmoothing * 100f).roundToInt()}%",
+                                    onValueChange = {
+                                        onUpdateState(drawingState.copy(maskSmoothing = (it / 100f).coerceIn(0f, 1f)))
+                                    },
+                                    testTag = "drawing_mask_smoothness"
+                                )
+                                MaskColorEraserRow(
+                                    selectedColorArgb = drawingState.draftLayerEraserMask.colorEraseArgb,
+                                    isEyedropperActive = drawingState.isMaskEyedropperActive,
+                                    onToggleEyedropper = {
+                                        onUpdateState(
+                                            drawingState.copy(
+                                                isMaskEyedropperActive = !drawingState.isMaskEyedropperActive,
+                                                isEyedropperActive = false,
+                                                maskBrushOn = true
+                                            )
+                                        )
+                                    },
+                                    onPickColor = { pickedArgb ->
+                                        onUpdateState(
+                                            drawingState.copy(
+                                                isMaskEyedropperActive = false,
+                                                maskBrushOn = true,
+                                                draftLayerEraserMask = drawingState.draftLayerEraserMask.copy(
+                                                    enabled = true,
+                                                    colorEraseArgb = pickedArgb
+                                                )
+                                            )
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -561,3 +609,200 @@ private fun DrawingRailButton(
         )
     }
 }
+
+/**
+ * Symmetric upright scissors icon matching the user's reference screenshot:
+ * two crossed blades pointing straight up with two circular finger rings below.
+ */
+@Composable
+private fun ScissorsIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = size.minDimension * 0.115f
+        val ringR = size.minDimension * 0.165f
+        val ringCy = h * 0.76f
+        val leftCx = w * 0.27f
+        val rightCx = w * 0.73f
+
+        // Two crossed blades from handle tops up through center pivot to sharp upper V tips
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.37f, h * 0.63f),
+            end = Offset(w * 0.72f, h * 0.14f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.63f, h * 0.63f),
+            end = Offset(w * 0.28f, h * 0.14f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+
+        // Two symmetric bottom handle rings
+        drawCircle(
+            color = tint,
+            radius = ringR,
+            center = Offset(leftCx, ringCy),
+            style = Stroke(width = strokePx)
+        )
+        drawCircle(
+            color = tint,
+            radius = ringR,
+            center = Offset(rightCx, ringCy),
+            style = Stroke(width = strokePx)
+        )
+    }
+}
+
+/**
+ * Color Eraser control row inside the Drawing Mask tab:
+ *  - Left (outside): Eyedropper button that activates the draggable circular canvas loupe
+ *  - Right: Rounded square swatch (transparent checkerboard by default, no "Color" label) + HEX code only.
+ *    Tapping opens the exact existing [UnifiedColorPickerDialog] unchanged.
+ */
+@Composable
+private fun MaskColorEraserRow(
+    selectedColorArgb: Long?,
+    isEyedropperActive: Boolean,
+    onToggleEyedropper: () -> Unit,
+    onPickColor: (Long?) -> Unit
+) {
+    val eyedropperHost = LocalColorPickerEyedropper.current
+    var showPicker by remember { mutableStateOf(false) }
+    var activePickerColor by remember { mutableStateOf(selectedColorArgb ?: 0x00FFFFFFL) }
+    if (!showPicker) {
+        activePickerColor = selectedColorArgb ?: 0x00FFFFFFL
+    }
+
+    val hexLabel = if (selectedColorArgb == null) {
+        "#------"
+    } else {
+        "#%06X".format(selectedColorArgb.toInt() and 0xFFFFFF)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Outside Eyedropper button on the left
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isEyedropperActive) DrawAccent.copy(alpha = 0.22f) else DrawControlBg)
+                .border(
+                    width = if (isEyedropperActive) 1.5.dp else 1.dp,
+                    color = if (isEyedropperActive) DrawAccent else Color(0xFF3A4150),
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable(role = Role.Button, onClick = onToggleEyedropper)
+                .semantics {
+                    contentDescription = "Pick erase color from canvas"
+                    selected = isEyedropperActive
+                }
+                .testTag("drawing_mask_eyedropper_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Colorize,
+                contentDescription = null,
+                tint = if (isEyedropperActive) DrawAccent else DrawTextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        // Right: Swatch + HEX code box (NO "Color" word, transparent checkerboard until user picks)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .height(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(DrawControlBg)
+                .border(1.dp, Color(0xFF3A4150), RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) {
+                    activePickerColor = selectedColorArgb ?: 0x00FFFFFFL
+                    showPicker = true
+                }
+                .padding(horizontal = 12.dp)
+                .semantics {
+                    contentDescription = "Erase color $hexLabel, tap to choose"
+                }
+                .testTag("drawing_mask_color_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(1.8.dp, Color.White, RoundedCornerShape(6.dp))
+            ) {
+                if (selectedColorArgb == null) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cell = 6.dp.toPx()
+                        val cols = (size.width / cell).toInt() + 1
+                        val rows = (size.height / cell).toInt() + 1
+                        for (r in 0..rows) {
+                            for (c in 0..cols) {
+                                drawRect(
+                                    color = if ((r + c) % 2 == 0) Color(0xFFFFFFFF) else Color(0xFFC8CED8),
+                                    topLeft = Offset(c * cell, r * cell),
+                                    size = Size(cell, cell)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(selectedColorArgb.toInt()))
+                    )
+                }
+            }
+
+            Text(
+                text = hexLabel,
+                color = if (selectedColorArgb == null) DrawTextMuted else DrawTextPrimary,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                maxLines = 1
+            )
+        }
+    }
+
+    if (showPicker) {
+        UnifiedColorPickerDialog(
+            initialColorArgb = activePickerColor,
+            onColorChange = { updated ->
+                activePickerColor = updated
+                // Any color selected from the unchanged dialog immediately erases matching pixels
+                val solidArgb = (updated and 0x00FFFFFFL) or 0xFF000000L
+                onPickColor(solidArgb)
+            },
+            onRequestEyedropper = if (eyedropperHost != null) {
+                {
+                    showPicker = false
+                    eyedropperHost { pickedRgb ->
+                        val solidArgb = (pickedRgb and 0x00FFFFFFL) or 0xFF000000L
+                        activePickerColor = solidArgb
+                        onPickColor(solidArgb)
+                        showPicker = true
+                    }
+                }
+            } else null,
+            onDismiss = { showPicker = false }
+        )
+    }
+}
+
