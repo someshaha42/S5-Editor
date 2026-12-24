@@ -606,8 +606,9 @@ private fun ScaleTransformContent(
                     .testTag("transform_scale_x_readout"),
                 contentAlignment = Alignment.Center
             ) {
+                val pctX = transform.scaleX * 100f
                 Text(
-                    text = "${"%.0f".format(transform.scaleX * 100f)}%",
+                    text = if (pctX < 1f) "${"%.2f".format(pctX)}%" else "${"%.0f".format(pctX)}%",
                     color = TransformAccentGold,
                     fontFamily = JetBrainsMonoFont,
                     fontWeight = FontWeight.Bold,
@@ -652,8 +653,9 @@ private fun ScaleTransformContent(
                     .testTag("transform_scale_y_readout"),
                 contentAlignment = Alignment.Center
             ) {
+                val pctY = transform.scaleY * 100f
                 Text(
-                    text = "${"%.0f".format(transform.scaleY * 100f)}%",
+                    text = if (pctY < 1f) "${"%.2f".format(pctY)}%" else "${"%.0f".format(pctY)}%",
                     color = TransformAccentGold,
                     fontFamily = JetBrainsMonoFont,
                     fontWeight = FontWeight.Bold,
@@ -669,9 +671,11 @@ private fun ScaleTransformContent(
                 onScrubDeltaPx = { dx ->
                     val t = latestTransform
                     val factor = (1f + dx / 220f).coerceIn(0.8f, 1.25f)
-                    val nextX = (t.scaleX * factor).coerceIn(SelectionService.MIN_SCALE, SelectionService.MAX_SCALE)
-                    val ratio = if (t.scaleX > 0.001f) nextX / t.scaleX else 1f
-                    val nextY = (t.scaleY * ratio).coerceIn(SelectionService.MIN_SCALE, SelectionService.MAX_SCALE)
+                    val rawX = t.scaleX * factor
+                    val nextX = if (rawX.isFinite() && rawX > 0f) rawX else t.scaleX
+                    val ratio = if (t.scaleX > 0f) nextX / t.scaleX else 1f
+                    val rawY = t.scaleY * ratio
+                    val nextY = if (rawY.isFinite() && rawY > 0f) rawY else t.scaleY
                     if (latestLinked) {
                         latestOnUpdate(t.copy(scaleX = nextX, scaleY = nextY))
                     }
@@ -693,7 +697,8 @@ private fun ScaleTransformContent(
                     onScrubDeltaPx = { dx ->
                         val t = latestTransform
                         val factor = (1f + dx / 220f).coerceIn(0.8f, 1.25f)
-                        val nextX = (t.scaleX * factor).coerceIn(SelectionService.MIN_SCALE, SelectionService.MAX_SCALE)
+                        val rawX = t.scaleX * factor
+                        val nextX = if (rawX.isFinite() && rawX > 0f) rawX else t.scaleX
                         latestOnUpdate(t.copy(scaleX = nextX))
                     },
                     modifier = Modifier
@@ -706,7 +711,8 @@ private fun ScaleTransformContent(
                     onScrubDeltaPx = { dx ->
                         val t = latestTransform
                         val factor = (1f + dx / 220f).coerceIn(0.8f, 1.25f)
-                        val nextY = (t.scaleY * factor).coerceIn(SelectionService.MIN_SCALE, SelectionService.MAX_SCALE)
+                        val rawY = t.scaleY * factor
+                        val nextY = if (rawY.isFinite() && rawY > 0f) rawY else t.scaleY
                         latestOnUpdate(t.copy(scaleY = nextY))
                     },
                     modifier = Modifier

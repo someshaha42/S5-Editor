@@ -64,7 +64,10 @@ object FastGlVideoExporter {
         context: Context,
         project: EditorProject,
         outW: Int,
-        outH: Int
+        outH: Int,
+        targetFps: Int = 30,
+        targetAudioChannels: Int = 1,
+        targetAudioSampleRate: Int = 44_100
     ): EditorLayer? {
         val visibleVisuals = project.layers.filter { !it.isHidden && it.type != LayerType.AUDIO }
         if (visibleVisuals.size != 1) return null
@@ -113,12 +116,12 @@ object FastGlVideoExporter {
         if (abs(srcAspect - dstAspect) > 0.06f) return null
         val maxSideMatch = abs(max(info.displayWidth, info.displayHeight) - max(outW, outH)) <= 64
         if (!maxSideMatch) return null
-        val fpsOk = info.frameRate <= 0 || info.frameRate in 28..31
+        val fpsOk = info.frameRate <= 0 || abs(info.frameRate - targetFps) <= 1
         if (!fpsOk) return null
         val audioOk = audioLayers.isEmpty() || info.audioMime == null || (
             info.audioMime == AUDIO_MIME &&
-                info.audioChannels == 1 &&
-                info.audioSampleRate == 44_100
+                (targetAudioChannels <= 0 || info.audioChannels == targetAudioChannels) &&
+                (targetAudioSampleRate <= 0 || info.audioSampleRate == targetAudioSampleRate)
             )
         if (!audioOk) return null
 

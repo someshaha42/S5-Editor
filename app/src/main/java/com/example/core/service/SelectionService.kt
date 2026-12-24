@@ -23,8 +23,9 @@ import kotlin.math.sin
  */
 object SelectionService {
 
-    const val MIN_SCALE = 0.2f
-    const val MAX_SCALE = 5.0f
+    // Kept for source compatibility only — no zoom clamp is enforced during editing or export.
+    const val MIN_SCALE = 0.0001f
+    const val MAX_SCALE = Float.MAX_VALUE
     const val MIN_TWO_FINGER_DISTANCE_PX = 8f
     const val MIN_VISIBLE_RATIO = 0.25f
 
@@ -104,8 +105,8 @@ object SelectionService {
         val safeX = if (transform.positionX.isFinite()) transform.positionX else 0f
         val safeY = if (transform.positionY.isFinite()) transform.positionY else 0f
         val safeZ = if (transform.positionZ.isFinite()) transform.positionZ.coerceIn(-850f, 3000f) else 0f
-        val safeScaleX = if (transform.scaleX.isFinite()) transform.scaleX.coerceIn(MIN_SCALE, MAX_SCALE) else 1f
-        val safeScaleY = if (transform.scaleY.isFinite()) transform.scaleY.coerceIn(MIN_SCALE, MAX_SCALE) else 1f
+        val safeScaleX = if (transform.scaleX.isFinite() && transform.scaleX > 0f) transform.scaleX else 1f
+        val safeScaleY = if (transform.scaleY.isFinite() && transform.scaleY > 0f) transform.scaleY else 1f
         val safeRot = if (transform.rotationDeg.isFinite()) transform.rotationDeg else 0f
         val safeRotX = if (transform.rotationXDeg.isFinite()) transform.rotationXDeg else 0f
         val safeRotY = if (transform.rotationYDeg.isFinite()) transform.rotationYDeg else 0f
@@ -398,16 +399,15 @@ object SelectionService {
         val latest = computeTwoFingerMetrics(currP1X, currP1Y, currP2X, currP2Y)
         val baseDist = baseline.metrics.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
         val latestDist = latest.distance.coerceAtLeast(MIN_TWO_FINGER_DISTANCE_PX)
-        val rawZoom = (latestDist / baseDist).coerceIn(0.05f, 20f)
+        val rawZoom = latestDist / baseDist
         val stepDeltaDeg = unwrapAngleDeltaDeg(baseline.prevAngleDeg, latest.angleDeg)
         val totalAngleDeltaDeg = baseline.accumulatedRotationDeltaDeg + stepDeltaDeg
 
         val baseT = sanitizeTransform(baseline.baselineTransform)
-        val minZoom = max(MIN_SCALE / baseT.scaleX, MIN_SCALE / baseT.scaleY)
-        val maxZoom = min(MAX_SCALE / baseT.scaleX, MAX_SCALE / baseT.scaleY)
-        val effectiveZoom = if (minZoom <= maxZoom) rawZoom.coerceIn(minZoom, maxZoom) else rawZoom
-        val nextScaleX = (baseT.scaleX * effectiveZoom).coerceIn(MIN_SCALE, MAX_SCALE)
-        val nextScaleY = (baseT.scaleY * effectiveZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+        val candidateX = baseT.scaleX * rawZoom
+        val candidateY = baseT.scaleY * rawZoom
+        val nextScaleX = if (candidateX.isFinite() && candidateX > 0f) candidateX else baseT.scaleX
+        val nextScaleY = if (candidateY.isFinite() && candidateY > 0f) candidateY else baseT.scaleY
 
         // STRICT POSITION LOCK: Two-finger gestures MUST NEVER translate positionX or positionY!
         return sanitizeTransform(

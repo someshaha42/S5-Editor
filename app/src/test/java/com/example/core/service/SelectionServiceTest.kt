@@ -152,8 +152,8 @@ class SelectionServiceTest {
         val safe = SelectionService.sanitizeTransform(bad)
         assertEquals(0f, safe.positionX, 0f)
         assertEquals(0f, safe.positionY, 0f)
-        assertEquals(SelectionService.MIN_SCALE, safe.scaleX, 0f)
-        assertEquals(SelectionService.MAX_SCALE, safe.scaleY, 0f)
+        assertEquals(1f, safe.scaleX, 0f) // non-positive guarded to safe default 1f
+        assertEquals(999f, safe.scaleY, 0f) // unrestricted zoom preserved
         assertEquals(0f, safe.rotationDeg, 0f)
         assertEquals(0f, safe.opacity, 0f)
     }
@@ -226,18 +226,19 @@ class SelectionServiceTest {
     }
 
     @Test
-    fun clampedMaxScale_preservesExactPosition() {
+    fun extremeZoom_isUnrestrictedAndPreservesExactPosition() {
         val baseT = TransformState(positionX = -15f, positionY = 55f, scaleX = 4f, scaleY = 4f, rotationDeg = 0f)
         val p1Start = SelectionService.Point2D(150f, 300f)
         val p2Fixed = SelectionService.Point2D(250f, 300f)
-        val p1Far = SelectionService.Point2D(50f, 300f)
+        val p1Far = SelectionService.Point2D(50f, 300f) // 2x zoom -> 8x total scale
 
         val metrics = SelectionService.computeTwoFingerMetrics(p1Start.x, p1Start.y, p2Fixed.x, p2Fixed.y)
         val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1Start.x, p1Start.y, p2Fixed.x, p2Fixed.y)
 
         val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1Far.x, p1Far.y, p2Fixed.x, p2Fixed.y, canvas, objSize)
 
-        assertEquals(SelectionService.MAX_SCALE, result.scaleX, 0.001f)
+        assertEquals(8f, result.scaleX, 0.001f)
+        assertEquals(8f, result.scaleY, 0.001f)
         assertEquals(-15f, result.positionX, 0f)
         assertEquals(55f, result.positionY, 0f)
     }
@@ -256,19 +257,19 @@ class SelectionServiceTest {
     }
 
     @Test
-    fun anisotropicClamp_preservesAspectRatioAndPosition() {
+    fun anisotropicUnrestrictedZoom_preservesAspectRatioAndPosition() {
         val baseT = TransformState(positionX = 12f, positionY = -34f, scaleX = 2.0f, scaleY = 1.0f, rotationDeg = 10f)
         val p1 = SelectionService.Point2D(150f, 300f)
         val p2Start = SelectionService.Point2D(250f, 300f)
-        val p2End = SelectionService.Point2D(550f, 300f) // 4x zoom exceeds MAX_SCALE=5 for scaleX
+        val p2End = SelectionService.Point2D(550f, 300f) // 4x zoom -> unrestricted 8x / 4x
 
         val metrics = SelectionService.computeTwoFingerMetrics(p1.x, p1.y, p2Start.x, p2Start.y)
         val baseline = SelectionService.TwoFingerBaseline("obj", 1L, 2L, baseT, metrics, p1.x, p1.y, p2Start.x, p2Start.y)
 
         val result = SelectionService.computeTwoFingerAnchoredTransform(baseline, p1.x, p1.y, p2End.x, p2End.y, canvas, objSize)
 
-        assertEquals(SelectionService.MAX_SCALE, result.scaleX, 0.001f)
-        assertEquals(2.5f, result.scaleY, 0.001f) // preserves 2:1 ratio
+        assertEquals(8f, result.scaleX, 0.001f)
+        assertEquals(4f, result.scaleY, 0.001f) // preserves 2:1 ratio
         assertEquals(12f, result.positionX, 0f)
         assertEquals(-34f, result.positionY, 0f)
     }

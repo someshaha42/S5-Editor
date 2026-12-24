@@ -76,7 +76,7 @@ object TwoFingerGestureService {
         baseline: TwoFingerMetrics,
         latest: TwoFingerMetrics
     ): Pair<TransformState, Set<ChangedProperty>> {
-        val zoomRatio = (latest.distance / baseline.distance).coerceIn(0.5f, 2.0f)
+        val zoomRatio = (latest.distance / baseline.distance).let { if (it.isFinite() && it > 0f) it else 1f }
         var angleDelta = latest.angleDeg - baseline.angleDeg
         if (angleDelta > 180f) angleDelta -= 360f
         if (angleDelta < -180f) angleDelta += 360f
@@ -85,8 +85,10 @@ object TwoFingerGestureService {
         if (abs(zoomRatio - 1f) > 0.002f) changed.add(ChangedProperty.SCALE)
         if (abs(angleDelta) > 0.1f) changed.add(ChangedProperty.ROTATION)
 
-        val nextScaleX = (current.scaleX * zoomRatio).coerceIn(0.2f, 5.0f)
-        val nextScaleY = (current.scaleY * zoomRatio).coerceIn(0.2f, 5.0f)
+        val rawScaleX = current.scaleX * zoomRatio
+        val rawScaleY = current.scaleY * zoomRatio
+        val nextScaleX = if (rawScaleX.isFinite() && rawScaleX > 0f) rawScaleX else current.scaleX
+        val nextScaleY = if (rawScaleY.isFinite() && rawScaleY > 0f) rawScaleY else current.scaleY
         val nextRotation = current.rotationDeg + angleDelta
 
         // Position X and Y remain strictly untouched!

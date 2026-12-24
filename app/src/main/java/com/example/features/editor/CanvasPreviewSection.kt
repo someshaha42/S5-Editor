@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -81,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Size as CoilSize
 import com.example.R
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasBackgroundSettings
@@ -1235,7 +1238,11 @@ private fun LayerObjectNode(
                 else -> {
                     when {
                         layer.mediaUri != null -> AsyncImage(
-                            model = layer.mediaUri,
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(layer.mediaUri)
+                                .size(CoilSize.ORIGINAL)
+                                .crossfade(false)
+                                .build(),
                             contentDescription = layer.name,
                             contentScale = ContentScale.Crop,
                             colorFilter = colorFilter,

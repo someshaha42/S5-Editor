@@ -392,7 +392,7 @@ private fun SettingsAndExportSetupContent(
     onExportClick: () -> Unit,
     onCreateProjectClick: () -> Unit
 ) {
-    val fixedConfig = ProjectExportConfig.fixed()
+    val fixedConfig = config
     var customWidthText by remember {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customWidth.toString() else "")
     }

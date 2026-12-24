@@ -497,7 +497,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun zoomTimeline(scaleFactor: Float) {
         _uiState.update { state ->
-            val nextZoom = (state.timelineZoomPxPerSec * scaleFactor).coerceIn(3f, 400f)
+            val rawZoom = state.timelineZoomPxPerSec * scaleFactor
+            val nextZoom = if (rawZoom.isFinite() && rawZoom > 0f) rawZoom else state.timelineZoomPxPerSec
             val touchToleranceUs = TimelineTrackingService.playheadTouchToleranceUs(nextZoom)
             val selectedTrack = state.activeProject?.keyframeTracks?.get(state.selectedLayerId)
             val activeKf = TimelineTrackingService.findKeyframeAt(
@@ -3701,7 +3702,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val st = _uiState.value
         if (st.exportState is ExportState.Running) return
         val project = st.activeProject ?: return
-        val cfg = ProjectExportConfig.fixed()
+        val cfg = project.exportConfig
         val fmt = ExportFormatOption.MP4
         val context = getApplication<Application>()
         val startedAt = System.currentTimeMillis()

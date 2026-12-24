@@ -196,14 +196,20 @@ object ProjectMediaExporter {
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
-        val config = ProjectExportConfig.fixed()
+        val config = project.exportConfig
         val (outW, outH) = resolveExportDimensions(project.resolvedAspectRatio(), config)
         val fps = config.frameRate.coerceIn(15, 60)
         val bitrateBps = (config.videoBitrateMbps * 1_000_000f).roundToInt().coerceIn(500_000, 40_000_000)
+        val targetChannels = if (config.audioChannels.equals("Mono", ignoreCase = true)) 1 else 2
+        val targetSampleRateHz = if (config.sampleRateKhz == 44) {
+            ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
+        } else {
+            (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
+        }
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
-        val specSummary = "$outW × $outH · $fps FPS · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels}"
+        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels}"
 
         val tempVideoOnly = File(context.cacheDir, "s5_vid_${System.currentTimeMillis()}.mp4")
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
@@ -212,7 +218,15 @@ object ProjectMediaExporter {
         var thumbnail: Bitmap? = null
         try {
             // FAST PATH 1: Direct MP4 stream-copy to local file, then publish safely to MediaStore
-            val directRemuxLayer = FastGlVideoExporter.canDirectRemuxVideo(context, project, outW, outH)
+            val directRemuxLayer = FastGlVideoExporter.canDirectRemuxVideo(
+                context = context,
+                project = project,
+                outW = outW,
+                outH = outH,
+                targetFps = fps,
+                targetAudioChannels = targetChannels,
+                targetAudioSampleRate = targetSampleRateHz
+            )
             if (directRemuxLayer != null) {
                 val includeAudio = !directRemuxLayer.audio.isMuted && directRemuxLayer.audio.volume > 0.001f
                 onProgress(
@@ -327,8 +341,8 @@ object ProjectMediaExporter {
                                 uri = singleAudio!!.uri,
                                 maxDurationUs = durationUs,
                                 outputFile = tempAudioFile,
-                                requiredChannels = 1,
-                                requiredSampleRate = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
+                                requiredChannels = targetChannels,
+                                requiredSampleRate = targetSampleRateHz
                             )
                             if (!copied) {
                                 encodeAudioMixToM4a(
@@ -1896,19 +1910,25 @@ private class ProjectFrameRenderer(
         bitmapCache[uriStr]?.takeIf { !it.isRecycled }?.let { return it }
         return runCatching {
             val uri = Uri.parse(uriStr)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val maxDim = max(outW, outH).coerceAtLeast(720)
-            var sample = 1
-            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
+            // Decode at full original resolution (no downscaling or compression).
+            val fullOpts = BitmapFactory.Options().apply {
+                inSampleSize = 1
+                inScaled = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val bmp = context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, opts)
+            val bmp = try {
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, fullOpts)
+                }
+            } catch (_: OutOfMemoryError) {
+                val safeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = 2
+                    inScaled = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, safeOpts)
+                }
             }
             if (bmp != null) bitmapCache[uriStr] = bmp
             bmp
@@ -1930,16 +1950,8 @@ private class ProjectFrameRenderer(
                     setDataSource(context, Uri.parse(uriStr))
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    bucketUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST,
-                    outW,
-                    outH
-                )
-            } else {
-                retriever.getFrameAtTime(bucketUs, MediaMetadataRetriever.OPTION_CLOSEST)
-            }
+            // Always decode the original unscaled video frame so zoomed-in regions keep source detail.
+            retriever.getFrameAtTime(bucketUs, MediaMetadataRetriever.OPTION_CLOSEST)
         }.getOrNull()
         if (decoded != null) {
             lastFrameBmpByUri.put(uriStr, decoded)?.takeIf { it !== decoded && !it.isRecycled }?.recycle()

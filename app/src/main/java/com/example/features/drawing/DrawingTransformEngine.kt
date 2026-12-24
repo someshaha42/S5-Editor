@@ -277,7 +277,8 @@ internal object DrawingTransformEngine {
                 TransformHandle.ZOOM -> {
                     val startDist = hypot(startPosPx.x - startBounds.cx, startPosPx.y - startBounds.cy).coerceAtLeast(10f)
                     val curDist = hypot(currentPosPx.x - startBounds.cx, currentPosPx.y - startBounds.cy).coerceAtLeast(10f)
-                    val scale = (curDist / startDist).coerceIn(0.25f, 4f)
+                    val rawScale = curDist / startDist
+                    val scale = if (rawScale.isFinite() && rawScale > 0f) rawScale else 1f
                     fun scalePt(pt: Offset) = DrawingPoint(
                         x = (startBounds.cx + (pt.x - startBounds.cx) * scale) / w,
                         y = (startBounds.cy + (pt.y - startBounds.cy) * scale) / h
@@ -299,7 +300,8 @@ internal object DrawingTransformEngine {
         if (handle == TransformHandle.ZOOM) {
             val startDist = hypot(startPosPx.x - startBounds.cx, startPosPx.y - startBounds.cy).coerceAtLeast(10f)
             val curDist = hypot(currentPosPx.x - startBounds.cx, currentPosPx.y - startBounds.cy).coerceAtLeast(10f)
-            val scale = (curDist / startDist).coerceIn(0.2f, 4.5f)
+            val rawScale = curDist / startDist
+            val scale = if (rawScale.isFinite() && rawScale > 0f) rawScale else 1f
             return scaleStrokeLocal(startStroke, startBounds, scaleX = scale, scaleY = scale, w = w, h = h, shiftX = 0f, shiftY = 0f)
         }
 
