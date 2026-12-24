@@ -31,6 +31,10 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.core.export.intelligence.DeviceHardwareProfile
+import com.example.core.export.intelligence.ExportConfigValidationResult
+import com.example.core.export.intelligence.ExportPipelineType
+import com.example.core.export.intelligence.HardwarePerformanceAnalyzer
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasExportBackground
 import com.example.core.model.DrawingLayerData
@@ -291,6 +295,7 @@ object ProjectMediaExporter {
         previewFrameWidthPx: Int,
         previewFrameHeightPx: Int,
         fallbackPreviewBitmap: Bitmap?,
+        hardwareProfile: DeviceHardwareProfile? = null,
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
@@ -303,10 +308,26 @@ object ProjectMediaExporter {
         val frameDurationUs = 1_000_000L / fps
         val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel}"
 
+        // Quick configuration-time compatibility validation for the EXACT user-requested settings.
+        // Never benchmarks alternatives and never silently modifies user settings.
+        val preferredEnc = hardwareProfile?.codecs?.preferredAvcEncoderName
+        val validation = HardwarePerformanceAnalyzer.validateExactVideoConfiguration(
+            width = outW,
+            height = outH,
+            fps = fps,
+            bitrateBps = bitrateBps,
+            preferredEncoderName = preferredEnc
+        )
+        val validatedEncoderName = when (validation) {
+            is ExportConfigValidationResult.Valid -> validation.encoderName
+            is ExportConfigValidationResult.Incompatible -> throw IllegalStateException(validation.reason)
+        }
+        val selectedPipeline = hardwareProfile?.selectedPipeline ?: ExportPipelineType.SOFTWARE_SURFACE_AVC
+
         onProgress(
             ExportProgressUpdate(
                 progress = 0.03f,
-                stageLabel = "Preparing video encoder...",
+                stageLabel = "Preparing ${selectedPipeline.label}...",
                 detailLabel = specSummary,
                 currentFrame = 0,
                 totalFrames = totalFrames
@@ -335,6 +356,7 @@ object ProjectMediaExporter {
 
             val videoTarget = if (hasAudio) tempVideoOnly else tempFinalFile
             thumbnail = encodeVideoTrack(
+                context = context,
                 outputFile = videoTarget,
                 width = outW,
                 height = outH,
@@ -345,6 +367,8 @@ object ProjectMediaExporter {
                 renderer = renderer,
                 specSummary = specSummary,
                 progressWeight = videoProgressWeight,
+                selectedPipeline = selectedPipeline,
+                preferredEncoderName = validatedEncoderName,
                 onProgress = onProgress
             )
 
@@ -456,13 +480,27 @@ object ProjectMediaExporter {
     suspend fun exportAudioOnly(
         context: Context,
         project: EditorProject,
+        hardwareProfile: DeviceHardwareProfile? = null,
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
         val config = project.exportConfig
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val channelsLabel = config.audioChannels
+        val channelsCount = if (channelsLabel.equals("Mono", ignoreCase = true)) 1 else 2
+        val targetRateHz = (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
+        val targetBitrateBps = (config.audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
         val specSummary = "${config.audioCodec} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · $channelsLabel"
+
+        // Audio-only mode stays strictly separate: validates exact AAC-LC config without invoking GPU/video encoders.
+        val audioValidation = HardwarePerformanceAnalyzer.validateExactAudioConfiguration(
+            sampleRateHz = targetRateHz,
+            channels = channelsCount,
+            bitrateBps = targetBitrateBps
+        )
+        if (audioValidation is ExportConfigValidationResult.Incompatible) {
+            throw IllegalStateException(audioValidation.reason)
+        }
 
         onProgress(
             ExportProgressUpdate(
@@ -544,7 +582,16 @@ object ProjectMediaExporter {
 
     // ---- Video Encoding (Surface first, YUV420 byte-buffer fallback for universal compatibility) ----
 
+    private fun createAvcEncoder(preferredEncoderName: String?): MediaCodec {
+        if (!preferredEncoderName.isNullOrBlank()) {
+            val byName = runCatching { MediaCodec.createByCodecName(preferredEncoderName) }.getOrNull()
+            if (byName != null) return byName
+        }
+        return MediaCodec.createEncoderByType(VIDEO_MIME)
+    }
+
     private suspend fun encodeVideoTrack(
+        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -555,24 +602,34 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        selectedPipeline: ExportPipelineType,
+        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
+        if (selectedPipeline == ExportPipelineType.NATIVE_BYTEBUFFER_AVC) {
+            return encodeVideoWithByteBuffers(
+                context, outputFile, width, height, fps, bitrateBps, totalFrames,
+                frameDurationUs, renderer, specSummary, progressWeight, preferredEncoderName, onProgress
+            )
+        }
         return try {
             encodeVideoWithSurface(
-                outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, onProgress
+                context, outputFile, width, height, fps, bitrateBps, totalFrames,
+                frameDurationUs, renderer, specSummary, progressWeight, selectedPipeline, preferredEncoderName, onProgress
             )
         } catch (surfaceErr: Exception) {
             if (surfaceErr is kotlinx.coroutines.CancellationException) throw surfaceErr
             outputFile.delete()
+            // Fallback preserves exact user-selected resolution, FPS, and bitrate
             encodeVideoWithByteBuffers(
-                outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, onProgress
+                context, outputFile, width, height, fps, bitrateBps, totalFrames,
+                frameDurationUs, renderer, specSummary, progressWeight, preferredEncoderName, onProgress
             )
         }
     }
 
     private suspend fun encodeVideoWithSurface(
+        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -583,6 +640,8 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        selectedPipeline: ExportPipelineType,
+        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
         val format = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
@@ -591,7 +650,7 @@ object ProjectMediaExporter {
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
-        val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
+        val encoder = createAvcEncoder(preferredEncoderName)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = encoder.createInputSurface()
         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -602,6 +661,9 @@ object ProjectMediaExporter {
         val frameCanvas = Canvas(frameBitmap)
         var thumb: Bitmap? = null
         val thumbIndex = (totalFrames / 3).coerceIn(0, totalFrames - 1)
+        val startMs = System.currentTimeMillis()
+        var lastThermal = 0
+        var lowMemWarn = false
 
         try {
             encoder.start()
@@ -625,12 +687,23 @@ object ProjectMediaExporter {
                 trackIndex = drained.first
                 muxerStarted = drained.second
 
+                if (i % 20 == 0) {
+                    lastThermal = HardwarePerformanceAnalyzer.readThermalStatus(context)
+                    lowMemWarn = HardwarePerformanceAnalyzer.isLowMemory(context)
+                }
+                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.05f)
+                val throughputFps = ((i + 1) / elapsedSec).roundToInt()
+                val statusSuffix = when {
+                    lowMemWarn -> " · Low memory"
+                    lastThermal >= 3 -> " · High thermal"
+                    else -> ""
+                }
                 val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
                 onProgress(
                     ExportProgressUpdate(
                         progress = p.coerceIn(0.03f, progressWeight),
-                        stageLabel = "Rendering video frames...",
-                        detailLabel = "Frame ${i + 1} / $totalFrames · $specSummary",
+                        stageLabel = "Rendering (${selectedPipeline.label})...",
+                        detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary$statusSuffix",
                         currentFrame = i + 1,
                         totalFrames = totalFrames
                     )
@@ -655,6 +728,7 @@ object ProjectMediaExporter {
     }
 
     private suspend fun encodeVideoWithByteBuffers(
+        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -665,6 +739,7 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
         val colorFormat = selectAvcColorFormat()
@@ -675,7 +750,7 @@ object ProjectMediaExporter {
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
-        val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
+        val encoder = createAvcEncoder(preferredEncoderName)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var trackIndex = -1
@@ -683,11 +758,15 @@ object ProjectMediaExporter {
         val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
+        // Reusable buffers across all frames to minimize allocations
         val argb = IntArray(width * height)
         val yuvSize = width * height * 3 / 2
         val yuvBytes = ByteArray(yuvSize)
         var thumb: Bitmap? = null
         val thumbIndex = (totalFrames / 3).coerceIn(0, totalFrames - 1)
+        val startMs = System.currentTimeMillis()
+        var lastThermal = 0
+        var lowMemWarn = false
 
         try {
             encoder.start()
@@ -714,12 +793,23 @@ object ProjectMediaExporter {
                 trackIndex = drained.first
                 muxerStarted = drained.second
 
+                if (i % 20 == 0) {
+                    lastThermal = HardwarePerformanceAnalyzer.readThermalStatus(context)
+                    lowMemWarn = HardwarePerformanceAnalyzer.isLowMemory(context)
+                }
+                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.05f)
+                val throughputFps = ((i + 1) / elapsedSec).roundToInt()
+                val statusSuffix = when {
+                    lowMemWarn -> " · Low memory"
+                    lastThermal >= 3 -> " · High thermal"
+                    else -> ""
+                }
                 val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
                 onProgress(
                     ExportProgressUpdate(
                         progress = p.coerceIn(0.03f, progressWeight),
-                        stageLabel = "Encoding video frames...",
-                        detailLabel = "Frame ${i + 1} / $totalFrames · $specSummary",
+                        stageLabel = "Encoding (Reusable Buffer AVC)...",
+                        detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary$statusSuffix",
                         currentFrame = i + 1,
                         totalFrames = totalFrames
                     )

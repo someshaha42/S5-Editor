@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.export.intelligence.HomeEngineInitStatusCard
 import com.example.core.model.EditorProject
 import com.example.features.editor.S5UiState
 import com.example.features.editor.SortOrder
@@ -63,7 +64,8 @@ fun HomeScreen(
     onChangeSort: (SortOrder) -> Unit,
     onToggleSelectMode: () -> Unit,
     onToggleSelectProject: (String) -> Unit,
-    onDeleteSelected: () -> Unit
+    onDeleteSelected: () -> Unit,
+    onRetryHardwareInit: () -> Unit = {}
 ) {
     val palette = LocalS5Palette.current
     var renamingProject by remember { mutableStateOf<EditorProject?>(null) }
@@ -105,6 +107,12 @@ fun HomeScreen(
 
             // Create New Project card tool
             CreateNewProjectCard(onClick = onCreateProject)
+
+            // Compact one-time hardware initialization status card (auto-removes on completion)
+            HomeEngineInitStatusCard(
+                initState = state.hardwareInitState,
+                onRetry = onRetryHardwareInit
+            )
 
             Spacer(Modifier.height(22.dp))
 

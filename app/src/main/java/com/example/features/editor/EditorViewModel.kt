@@ -8,6 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.export.ExportState
 import com.example.core.export.ProjectMediaExporter
+import com.example.core.export.intelligence.DeviceHardwareProfile
+import com.example.core.export.intelligence.HardwareInitCoordinator
+import com.example.core.export.intelligence.InitializationState
 import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectType
 import com.example.core.effects.UnifiedEffectData
@@ -141,6 +144,9 @@ data class S5UiState(
     val showExportSheet: Boolean = false,
     val selectedExportFormat: ExportFormatOption = ExportFormatOption.MP4,
     val exportState: ExportState = ExportState.Idle,
+    val hardwareProfile: DeviceHardwareProfile? = null,
+    val hardwareInitState: InitializationState = InitializationState.NotStarted,
+    val showHardwareInitDialog: Boolean = false,
     val exportResolution: ExportResolution = ExportResolution.RES_1080P,
     val isExporting: Boolean = false,
     val activeExportFormat: String? = null,
@@ -234,6 +240,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var activeExportJob: Job? = null
 
     init {
+        val bootInit = HardwareInitCoordinator.bootstrapFromDisk(application)
+        val initialProfile = (bootInit as? InitializationState.Completed)?.profile
+        val shouldPrompt = bootInit is InitializationState.NotStarted || bootInit is InitializationState.NeedsRefresh
+        _uiState.update {
+            it.copy(
+                hardwareProfile = initialProfile,
+                hardwareInitState = bootInit,
+                showHardwareInitDialog = shouldPrompt
+            )
+        }
+        viewModelScope.launch {
+            HardwareInitCoordinator.state.collect { initSt ->
+                _uiState.update { cur ->
+                    val nextProfile = (initSt as? InitializationState.Completed)?.profile ?: cur.hardwareProfile
+                    cur.copy(
+                        hardwareInitState = initSt,
+                        hardwareProfile = nextProfile,
+                        showHardwareInitDialog = if (initSt is InitializationState.Completed || initSt is InitializationState.Running) {
+                            false
+                        } else {
+                            cur.showHardwareInitDialog
+                        }
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             val loadedProjects = repository.loadProjects()
             val loadedSettings = repository.loadSettings()
@@ -246,6 +278,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+    }
+
+    fun startHardwareInitialization() {
+        _uiState.update { it.copy(showHardwareInitDialog = false) }
+        HardwareInitCoordinator.enqueueInitialization(getApplication())
+    }
+
+    fun dismissHardwareInitDialog() {
+        _uiState.update { it.copy(showHardwareInitDialog = false) }
     }
 
     // ---- Navigation & Projects ----
@@ -3771,6 +3812,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             previewFrameWidthPx = frameW,
                             previewFrameHeightPx = frameH,
                             fallbackPreviewBitmap = fallbackBmp,
+                            hardwareProfile = st.hardwareProfile,
                             onProgress = { upd ->
                                 _uiState.update { cur ->
                                     cur.copy(
@@ -3793,6 +3835,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         ProjectMediaExporter.exportAudioOnly(
                             context = context,
                             project = project,
+                            hardwareProfile = st.hardwareProfile,
                             onProgress = { upd ->
                                 _uiState.update { cur ->
                                     cur.copy(
