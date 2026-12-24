@@ -31,12 +31,15 @@ import com.example.core.model.LayerType
 import com.example.core.service.ClipSpeedCurveService
 import com.example.core.service.KeyframeInterpolationService
 import com.example.core.service.SelectionService
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -184,6 +187,7 @@ object FastGlVideoExporter {
             var lastEmit = 0L
             var videoSamples = 0
             var audioSamples = 0
+            var seenVideoKeyframe = false
             var lastVideoPtsUs = -1L
             var lastAudioPtsUs = -1L
             while (true) {
@@ -197,26 +201,45 @@ object FastGlVideoExporter {
                     activeASrc -> aDst
                     else -> -1
                 }
-                if (dstTrack >= 0) {
-                    info.offset = 0
-                    info.size = size
-                    var ptsUs = extractor.sampleTime.coerceAtLeast(0L)
-                    if (dstTrack == vDst) {
-                        if (lastVideoPtsUs >= 0L && ptsUs < lastVideoPtsUs) ptsUs = lastVideoPtsUs + 1L
-                        lastVideoPtsUs = ptsUs
-                        videoSamples++
+                if (dstTrack >= 0 && size > 0) {
+                    // Map MediaExtractor flags safely so SAMPLE_FLAG_PARTIAL_FRAME (4) never collides with BUFFER_FLAG_END_OF_STREAM (4)
+                    val safeFlags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
                     } else {
-                        if (lastAudioPtsUs >= 0L && ptsUs < lastAudioPtsUs) ptsUs = lastAudioPtsUs + 1L
-                        lastAudioPtsUs = ptsUs
-                        audioSamples++
+                        0
                     }
-                    info.presentationTimeUs = ptsUs
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(dstTrack, buffer, info)
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmit >= 60L) {
-                        onProgress((ptsUs.toFloat() / durationUs.toFloat()).coerceIn(0.05f, 0.98f))
-                        lastEmit = now
+                    if (dstTrack == vDst) {
+                        if (!seenVideoKeyframe) {
+                            if (safeFlags == 0) {
+                                extractor.advance()
+                                continue
+                            }
+                            seenVideoKeyframe = true
+                        }
+                        var ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+                        if (lastVideoPtsUs >= 0L && ptsUs <= lastVideoPtsUs) ptsUs = lastVideoPtsUs + 1L
+                        lastVideoPtsUs = ptsUs
+                        info.offset = 0
+                        info.size = size
+                        info.presentationTimeUs = ptsUs
+                        info.flags = safeFlags
+                        muxer.writeSampleData(vDst, buffer, info)
+                        videoSamples++
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 60L) {
+                            onProgress((ptsUs.toFloat() / durationUs.toFloat()).coerceIn(0.05f, 0.98f))
+                            lastEmit = now
+                        }
+                    } else {
+                        var ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+                        if (lastAudioPtsUs >= 0L && ptsUs <= lastAudioPtsUs) ptsUs = lastAudioPtsUs + 1L
+                        lastAudioPtsUs = ptsUs
+                        info.offset = 0
+                        info.size = size
+                        info.presentationTimeUs = ptsUs
+                        info.flags = safeFlags
+                        muxer.writeSampleData(aDst, buffer, info)
+                        audioSamples++
                     }
                 }
                 extractor.advance()
@@ -261,7 +284,7 @@ object FastGlVideoExporter {
             val firstSize = extractor.readSampleData(buffer, 0)
             val firstPts = extractor.sampleTime
             // Do not create/start MediaMuxer if there are no valid audio samples in range
-            if (firstSize < 0 || firstPts > maxDurationUs + 100_000L) {
+            if (firstSize <= 0 || firstPts < 0L || firstPts > maxDurationUs + 100_000L) {
                 return false
             }
 
@@ -275,19 +298,25 @@ object FastGlVideoExporter {
             started = true
 
             val info = MediaCodec.BufferInfo()
+            val basePtsUs = firstPts.coerceAtLeast(0L)
             var lastPtsUs = -1L
             var pendingSize = firstSize
             var pendingPts = firstPts
             var pendingFlags = extractor.sampleFlags
-            while (pendingSize >= 0) {
+            while (pendingSize > 0) {
                 if (pendingPts > maxDurationUs + 100_000L) break
-                var safePts = pendingPts.coerceAtLeast(0L)
-                if (lastPtsUs >= 0L && safePts < lastPtsUs) safePts = lastPtsUs + 1L
+                var safePts = (pendingPts - basePtsUs).coerceAtLeast(0L)
+                if (lastPtsUs >= 0L && safePts <= lastPtsUs) safePts = lastPtsUs + 1L
                 lastPtsUs = safePts
+                val safeFlags = if ((pendingFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
                 info.offset = 0
                 info.size = pendingSize
                 info.presentationTimeUs = safePts
-                info.flags = pendingFlags
+                info.flags = safeFlags
                 muxer.writeSampleData(aDst, buffer, info)
                 samplesWritten++
                 extractor.advance()
@@ -331,71 +360,69 @@ object FastGlVideoExporter {
     ) {
         val uri = Uri.parse(videoLayer.mediaUri!!)
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
-        val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
-        val frameDurationUs = 1_000_000L / fps
         val sourceInfo = probeVideoSource(context, uri)
             ?: error("Unable to read source video metadata.")
 
-        val encoderFormat = MediaFormat.createVideoFormat(VIDEO_MIME, outW, outH).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
-            }
+        // Run the entire EGL + SurfaceTexture + MediaCodec loop on ONE dedicated thread.
+        // Dispatchers.Default is multi-threaded and drops EGLContext whenever the coroutine hops workers!
+        val glExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "S5FastGlExportThread").apply { isDaemon = true }
         }
-
-        val extractor = MediaExtractor()
-        var decoder: MediaCodec? = null
-        var encoder: MediaCodec? = null
-        var encoderInputSurface: Surface? = null
-        var decoderSurface: Surface? = null
-        var surfaceTexture: SurfaceTexture? = null
-        val muxerSession = SingleTrackMuxerSession(outputFile)
-        var eglHelper: EglSurfaceRenderer? = null
-        var handlerThread: HandlerThread? = null
-
+        val glDispatcher = glExecutor.asCoroutineDispatcher()
         try {
-            extractor.setDataSource(context, uri, null)
-            val videoTrackIdx = (0 until extractor.trackCount).firstOrNull {
-                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-            } ?: error("Video track missing.")
-            extractor.selectTrack(videoTrackIdx)
-            val inputFormat = extractor.getTrackFormat(videoTrackIdx)
-            val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
+            withContext(glDispatcher) {
+                var effectiveFps = fps.coerceIn(15, 60)
+                val extractor = MediaExtractor()
+                var decoder: MediaCodec? = null
+                var encoder: MediaCodec? = null
+                var encoderInputSurface: Surface? = null
+                var decoderSurface: Surface? = null
+                var surfaceTexture: SurfaceTexture? = null
+                val muxerSession = SingleTrackMuxerSession(outputFile)
+                var eglHelper: EglSurfaceRenderer? = null
+                var handlerThread: HandlerThread? = null
 
-            // Configure encoder with maximum hardware throughput hint + EGL surface first
-            encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
-            configureCodecMaxSpeed(encoder, encoderFormat, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoderInputSurface = encoder.createInputSurface()
-            encoder.start()
+                try {
+                    extractor.setDataSource(context, uri, null)
+                    val videoTrackIdx = (0 until extractor.trackCount).firstOrNull {
+                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                    } ?: error("Video track missing.")
+                    extractor.selectTrack(videoTrackIdx)
+                    val inputFormat = extractor.getTrackFormat(videoTrackIdx)
+                    val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
 
-            eglHelper = EglSurfaceRenderer(encoderInputSurface, outW, outH)
-            eglHelper.initGl(backgroundBitmap, overlayBitmap, videoLayer.filter)
+                    // Configure encoder with universally compatible keys (fallback to 30fps if device rejects higher fps)
+                    val configured = createSafeSurfaceAvcEncoder(outW, outH, effectiveFps, bitrateBps)
+                    encoder = configured.first
+                    effectiveFps = configured.second
+                    encoderInputSurface = encoder.createInputSurface()
+                    encoder.start()
 
-            handlerThread = HandlerThread("S5FastGlDecoder").apply { start() }
-            val handler = Handler(handlerThread.looper)
+                    val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * effectiveFps).roundToInt())
+                    val frameDurationUs = 1_000_000L / effectiveFps
 
-            val frameSync = Object()
-            var frameAvailable = false
-            surfaceTexture = SurfaceTexture(eglHelper.oesTextureId).apply {
-                setDefaultBufferSize(sourceInfo.rawWidth, sourceInfo.rawHeight)
-                setOnFrameAvailableListener({
-                    synchronized(frameSync) {
-                        frameAvailable = true
-                        frameSync.notifyAll()
+                    eglHelper = EglSurfaceRenderer(encoderInputSurface, outW, outH)
+                    eglHelper.initGl(backgroundBitmap, overlayBitmap, videoLayer.filter)
+
+                    handlerThread = HandlerThread("S5FastGlDecoder").apply { start() }
+                    val handler = Handler(handlerThread.looper)
+
+                    val frameSync = Object()
+                    var frameAvailable = false
+                    surfaceTexture = SurfaceTexture(eglHelper.oesTextureId).apply {
+                        setDefaultBufferSize(sourceInfo.rawWidth, sourceInfo.rawHeight)
+                        setOnFrameAvailableListener({
+                            synchronized(frameSync) {
+                                frameAvailable = true
+                                frameSync.notifyAll()
+                            }
+                        }, handler)
                     }
-                }, handler)
-            }
-            decoderSurface = Surface(surfaceTexture)
+                    decoderSurface = Surface(surfaceTexture)
 
-            // Configure hardware decoder directly to SurfaceTexture with maximum operating rate
-            decoder = MediaCodec.createDecoderByType(inputMime)
-            inputFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            configureCodecMaxSpeed(decoder, inputFormat, decoderSurface, 0)
-            decoder.start()
+                    decoder = MediaCodec.createDecoderByType(inputMime)
+                    configureCodecSafe(decoder, inputFormat, decoderSurface, 0)
+                    decoder.start()
 
             val encBufInfo = MediaCodec.BufferInfo()
             val decBufInfo = MediaCodec.BufferInfo()
@@ -567,40 +594,70 @@ object FastGlVideoExporter {
             if (muxerSession.samplesWritten == 0) {
                 error("Hardware GL encoder produced no frames.")
             }
+            } finally {
+                runCatching { decoder?.stop() }
+                runCatching { decoder?.release() }
+                runCatching { decoderSurface?.release() }
+                runCatching { surfaceTexture?.release() }
+                runCatching { handlerThread?.quitSafely() }
+                runCatching { eglHelper?.release() }
+                runCatching { encoder?.stop() }
+                runCatching { encoder?.release() }
+                runCatching { encoderInputSurface?.release() }
+                muxerSession.stopAndRelease()
+                runCatching { extractor.release() }
+            }
+        }
         } finally {
-            runCatching { decoder?.stop() }
-            runCatching { decoder?.release() }
-            runCatching { decoderSurface?.release() }
-            runCatching { surfaceTexture?.release() }
-            runCatching { handlerThread?.quitSafely() }
-            runCatching { eglHelper?.release() }
-            runCatching { encoder?.stop() }
-            runCatching { encoder?.release() }
-            runCatching { encoderInputSurface?.release() }
-            muxerSession.stopAndRelease()
-            runCatching { extractor.release() }
+            glDispatcher.close()
+            glExecutor.shutdown()
         }
     }
 
-    private fun configureCodecMaxSpeed(
+    private fun createSafeSurfaceAvcEncoder(
+        width: Int,
+        height: Int,
+        requestedFps: Int,
+        bitrateBps: Int
+    ): Pair<MediaCodec, Int> {
+        val fpsCandidates = if (requestedFps > 30) listOf(requestedFps, 30) else listOf(requestedFps)
+        var lastError: Exception? = null
+        for (fps in fpsCandidates) {
+            val format = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+            val encoder = try {
+                MediaCodec.createEncoderByType(VIDEO_MIME)
+            } catch (e: Exception) {
+                lastError = e
+                continue
+            }
+            try {
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return encoder to fps
+            } catch (e: Exception) {
+                lastError = e
+                runCatching { encoder.release() }
+            }
+        }
+        throw lastError ?: IllegalStateException("No compatible H.264 Surface encoder found.")
+    }
+
+    private fun configureCodecSafe(
         codec: MediaCodec,
         format: MediaFormat,
         surface: Surface?,
         flags: Int
     ) {
-        val prevOpRate = if (format.containsKey(MediaFormat.KEY_OPERATING_RATE)) {
-            format.getInteger(MediaFormat.KEY_OPERATING_RATE)
-        } else null
         try {
-            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
             codec.configure(format, surface, null, flags)
         } catch (_: Exception) {
             codec.reset()
-            if (prevOpRate != null) {
-                format.setInteger(MediaFormat.KEY_OPERATING_RATE, prevOpRate)
-            } else {
-                format.removeKey(MediaFormat.KEY_OPERATING_RATE)
-            }
+            format.removeKey(MediaFormat.KEY_OPERATING_RATE)
+            format.removeKey(MediaFormat.KEY_PRIORITY)
             codec.configure(format, surface, null, flags)
         }
     }
@@ -960,6 +1017,11 @@ object FastGlVideoExporter {
         }
 
         private fun uploadBitmapTexture(bitmap: Bitmap): Int {
+            val safeBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                bitmap
+            }
             val ids = IntArray(1)
             GLES20.glGenTextures(1, ids, 0)
             val id = ids[0]
@@ -968,7 +1030,8 @@ object FastGlVideoExporter {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, safeBmp, 0)
+            if (safeBmp !== bitmap && !safeBmp.isRecycled) safeBmp.recycle()
             return id
         }
 
@@ -1107,6 +1170,7 @@ internal class SingleTrackMuxerSession(private val outputFile: File) {
     private var muxer: MediaMuxer? = null
     private var trackIndex: Int = -1
     private var lastPtsUs: Long = -1L
+    private val writeInfo = MediaCodec.BufferInfo()
 
     var pendingFormat: MediaFormat? = null
     var started: Boolean = false
@@ -1115,8 +1179,18 @@ internal class SingleTrackMuxerSession(private val outputFile: File) {
         private set
 
     fun writeSample(encodedData: ByteBuffer, bufferInfo: MediaCodec.BufferInfo) {
+        if (bufferInfo.size <= 0) return
+        if (bufferInfo.offset < 0 || bufferInfo.offset + bufferInfo.size > encodedData.capacity()) return
+
+        // Never pass BUFFER_FLAG_END_OF_STREAM / BUFFER_FLAG_CODEC_CONFIG into MediaMuxer.writeSampleData
+        val safeFlags = bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME
         if (!started) {
             val fmt = pendingFormat ?: return
+            val isVideo = fmt.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            if (isVideo && safeFlags == 0) {
+                // Wait for the first keyframe before starting MPEG4Writer video track
+                return
+            }
             val created = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             trackIndex = created.addTrack(fmt)
             created.start()
@@ -1127,13 +1201,13 @@ internal class SingleTrackMuxerSession(private val outputFile: File) {
         if (trackIndex < 0) return
 
         var ptsUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
-        if (lastPtsUs >= 0L && ptsUs < lastPtsUs) {
+        if (lastPtsUs >= 0L && ptsUs <= lastPtsUs) {
             ptsUs = lastPtsUs + 1L
         }
-        bufferInfo.presentationTimeUs = ptsUs
+        writeInfo.set(bufferInfo.offset, bufferInfo.size, ptsUs, safeFlags)
         encodedData.position(bufferInfo.offset)
         encodedData.limit(bufferInfo.offset + bufferInfo.size)
-        activeMuxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+        activeMuxer.writeSampleData(trackIndex, encodedData, writeInfo)
         lastPtsUs = ptsUs
         samplesWritten++
     }

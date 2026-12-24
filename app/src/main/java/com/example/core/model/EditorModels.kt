@@ -35,9 +35,7 @@ enum class ExportResolution(val label: String, val bitrateScale: Float) {
 
 @Serializable
 enum class ExportFormatOption(val label: String, val historyFormat: String) {
-    AUDIO_ONLY("Audio only", "AAC (.m4a)"),
-    MP4("MP4", "MP4"),
-    PNG("Save as Png", "Frame PNG")
+    MP4("MP4", "MP4")
 }
 
 @Serializable

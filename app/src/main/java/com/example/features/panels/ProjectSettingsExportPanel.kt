@@ -183,13 +183,11 @@ fun ProjectSettingsExportPanel(
     customWidth: Int,
     customHeight: Int,
     canvasBackground: CanvasBackgroundSettings,
-    selectedFormat: ExportFormatOption = ExportFormatOption.MP4,
     exportState: ExportState = ExportState.Idle,
     onUpdateConfig: (ProjectExportConfig) -> Unit,
     onSelectAspectRatio: (AspectRatioPreset) -> Unit,
     onApplyCustomAspectRatio: (Int, Int) -> Unit,
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
-    onSelectFormat: (ExportFormatOption) -> Unit = {},
     onExportClick: () -> Unit = {},
     onCancelExport: () -> Unit = {},
     onResetExportState: () -> Unit = {},
@@ -339,12 +337,10 @@ fun ProjectSettingsExportPanel(
                             customWidth = customWidth,
                             customHeight = customHeight,
                             canvasBackground = canvasBackground,
-                            selectedFormat = selectedFormat,
                             onUpdateConfig = onUpdateConfig,
                             onSelectAspectRatio = onSelectAspectRatio,
                             onApplyCustomAspectRatio = onApplyCustomAspectRatio,
                             onUpdateCanvasBackground = onUpdateCanvasBackground,
-                            onSelectFormat = onSelectFormat,
                             onExportClick = onExportClick,
                             onCreateProjectClick = onCreateProjectClick
                         )
@@ -396,12 +392,10 @@ private fun SettingsAndExportSetupContent(
     customWidth: Int,
     customHeight: Int,
     canvasBackground: CanvasBackgroundSettings,
-    selectedFormat: ExportFormatOption,
     onUpdateConfig: (ProjectExportConfig) -> Unit,
     onSelectAspectRatio: (AspectRatioPreset) -> Unit,
     onApplyCustomAspectRatio: (Int, Int) -> Unit,
     onUpdateCanvasBackground: (CanvasBackgroundSettings) -> Unit,
-    onSelectFormat: (ExportFormatOption) -> Unit,
     onExportClick: () -> Unit,
     onCreateProjectClick: () -> Unit
 ) {
@@ -1082,40 +1076,6 @@ private fun SettingsAndExportSetupContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (mode == ProjectPanelMode.EDITOR_EXPORT) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ExportFormatPill(
-                                option = ExportFormatOption.AUDIO_ONLY,
-                                title = "Audio only",
-                                subtitle = "(${config.audioCodec})",
-                                showVideoIcon = false,
-                                selected = selectedFormat == ExportFormatOption.AUDIO_ONLY,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onSelectFormat(ExportFormatOption.AUDIO_ONLY) }
-                            )
-                            ExportFormatPill(
-                                option = ExportFormatOption.MP4,
-                                title = "MP4",
-                                subtitle = null,
-                                showVideoIcon = true,
-                                selected = selectedFormat == ExportFormatOption.MP4,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onSelectFormat(ExportFormatOption.MP4) }
-                            )
-                            ExportFormatPill(
-                                option = ExportFormatOption.PNG,
-                                title = "Save as Png",
-                                subtitle = "(current preview)",
-                                showVideoIcon = false,
-                                selected = selectedFormat == ExportFormatOption.PNG,
-                                modifier = Modifier.weight(1.15f),
-                                onClick = { onSelectFormat(ExportFormatOption.PNG) }
-                            )
-                        }
-
                         Button(
                             onClick = onExportClick,
                             shape = RoundedCornerShape(14.dp),
@@ -1136,11 +1096,7 @@ private fun SettingsAndExportSetupContent(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when (selectedFormat) {
-                                    ExportFormatOption.AUDIO_ONLY -> "Export Audio"
-                                    ExportFormatOption.MP4 -> "Export MP4"
-                                    ExportFormatOption.PNG -> "Save Current Frame PNG"
-                                },
+                                text = "Export MP4",
                                 fontFamily = InterFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
@@ -1210,11 +1166,7 @@ private fun ExportProcessingScreen(
             modifier = Modifier.border(1.dp, CardBorder, RoundedCornerShape(50))
         ) {
             Text(
-                text = when (state.format) {
-                    ExportFormatOption.PNG -> "PNG · CURRENT PREVIEW"
-                    ExportFormatOption.MP4 -> "MP4 · H.264 VIDEO"
-                    ExportFormatOption.AUDIO_ONLY -> "AAC-LC · AUDIO ONLY"
-                },
+                text = "MP4 · H.264 VIDEO",
                 color = AccentYellow,
                 fontFamily = JetBrainsMonoFont,
                 fontWeight = FontWeight.Bold,
@@ -2183,61 +2135,6 @@ private fun CheckeredIntensitySlider(
         ) {
             Text("0%", color = TextMutedHex, fontFamily = JetBrainsMonoFont, fontSize = 10.sp)
             Text("100%", color = TextMutedHex, fontFamily = JetBrainsMonoFont, fontSize = 10.sp)
-        }
-    }
-}
-
-@Composable
-private fun ExportFormatPill(
-    option: ExportFormatOption,
-    title: String,
-    subtitle: String?,
-    showVideoIcon: Boolean,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val bg = if (selected) AccentYellow else ControlBg.copy(alpha = 0.8f)
-    val fg = if (selected) DarkOnYellow else TextLight
-    val border = if (selected) AccentYellow else CardBorder
-    Column(
-        modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.2.dp, border, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .testTag("export_format_${option.name.lowercase()}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        if (showVideoIcon) {
-            Icon(
-                imageVector = Icons.Rounded.Slideshow,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-        Text(
-            text = title,
-            color = fg,
-            fontFamily = InterFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (subtitle != null) {
-            Text(
-                text = subtitle,
-                color = if (selected) DarkOnYellow.copy(alpha = 0.78f) else TextDim,
-                fontFamily = InterFont,
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
-                maxLines = 1
-            )
         }
     }
 }

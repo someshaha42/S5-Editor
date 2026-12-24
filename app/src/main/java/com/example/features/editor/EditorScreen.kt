@@ -997,13 +997,11 @@ fun EditorScreen(
                 customWidth = project.customAspectWidth,
                 customHeight = project.customAspectHeight,
                 canvasBackground = project.canvasBackground,
-                selectedFormat = state.selectedExportFormat,
                 exportState = state.exportState,
                 onUpdateConfig = { viewModel.updateProjectExportConfig(it) },
                 onSelectAspectRatio = { viewModel.setAspectRatio(it) },
                 onApplyCustomAspectRatio = { w, h -> viewModel.setCustomAspectRatio(w, h) },
                 onUpdateCanvasBackground = { viewModel.updateProjectCanvasBackground(it) },
-                onSelectFormat = { viewModel.selectExportFormat(it) },
                 onExportClick = {
                     viewModel.runUnifiedExport(
                         capturePreview = { canvasGestureBridge.capturePreviewBitmap?.invoke() },
