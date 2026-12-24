@@ -78,13 +78,4 @@
     <string name="export_open_gallery">Open</string>
     <string name="export_retry">Retry</string>
     <string name="export_back_settings">Back to Settings</string>
-    <string name="hw_init_dialog_title">Optimize Export Engine</string>
-    <string name="hw_init_dialog_message">Analyze your device\'s GPU and hardware processing performance once to select the fastest internal pipeline for future exports. Your export settings will never be changed.</string>
-    <string name="hw_init_dialog_invalidated_message">Your device hardware or OS has changed since the last scan. Run a quick one-time analysis to refresh the export pipeline profile.</string>
-    <string name="hw_init_start_button">Start Engine Test</string>
-    <string name="hw_init_not_now">Not Now</string>
-    <string name="hw_init_card_title">Export Engine Analysis</string>
-    <string name="hw_init_retry">Retry</string>
-    <string name="hw_init_notif_channel">Export Engine Initialization</string>
-    <string name="hw_init_notif_complete">Export engine profile ready</string>
 </resources>

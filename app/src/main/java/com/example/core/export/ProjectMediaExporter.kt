@@ -31,10 +31,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.core.export.intelligence.DeviceHardwareProfile
-import com.example.core.export.intelligence.ExportConfigValidationResult
-import com.example.core.export.intelligence.ExportPipelineType
-import com.example.core.export.intelligence.HardwarePerformanceAnalyzer
 import com.example.core.model.CanvasBackgroundMode
 import com.example.core.model.CanvasExportBackground
 import com.example.core.model.DrawingLayerData
@@ -295,7 +291,6 @@ object ProjectMediaExporter {
         previewFrameWidthPx: Int,
         previewFrameHeightPx: Int,
         fallbackPreviewBitmap: Bitmap?,
-        hardwareProfile: DeviceHardwareProfile? = null,
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
@@ -308,107 +303,209 @@ object ProjectMediaExporter {
         val frameDurationUs = 1_000_000L / fps
         val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel}"
 
-        // Quick configuration-time compatibility validation for the EXACT user-requested settings.
-        // Never benchmarks alternatives and never silently modifies user settings.
-        val preferredEnc = hardwareProfile?.codecs?.preferredAvcEncoderName
-        val validation = HardwarePerformanceAnalyzer.validateExactVideoConfiguration(
-            width = outW,
-            height = outH,
-            fps = fps,
-            bitrateBps = bitrateBps,
-            preferredEncoderName = preferredEnc
-        )
-        val validatedEncoderName = when (validation) {
-            is ExportConfigValidationResult.Valid -> validation.encoderName
-            is ExportConfigValidationResult.Incompatible -> throw IllegalStateException(validation.reason)
-        }
-        val selectedPipeline = hardwareProfile?.selectedPipeline ?: ExportPipelineType.SOFTWARE_SURFACE_AVC
-
-        onProgress(
-            ExportProgressUpdate(
-                progress = 0.03f,
-                stageLabel = "Preparing ${selectedPipeline.label}...",
-                detailLabel = specSummary,
-                currentFrame = 0,
-                totalFrames = totalFrames
-            )
-        )
-
         val tempVideoOnly = File(context.cacheDir, "s5_vid_${System.currentTimeMillis()}.mp4")
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
         val tempFinalFile = File(context.cacheDir, buildFileName(project.name, "mp4"))
-        val renderer = ProjectFrameRenderer(
-            context = context,
-            project = project,
-            outW = outW,
-            outH = outH,
-            previewFrameW = previewFrameWidthPx.coerceAtLeast(1),
-            previewFrameH = previewFrameHeightPx.coerceAtLeast(1),
-            fallbackPreviewBitmap = fallbackPreviewBitmap
-        )
 
         var thumbnail: Bitmap? = null
         try {
-            // Check whether real audio exists so we can allocate 0..78% for video and 78..94% for audio+mux
+            // FAST PATH 1: Direct MP4 stream-copy (~0.1–0.3s, zero decode/re-encode) when clip has no visual edits
+            val directRemuxLayer = FastGlVideoExporter.canDirectRemuxVideo(context, project, outW, outH)
+            if (directRemuxLayer != null) {
+                val includeAudio = !directRemuxLayer.audio.isMuted && directRemuxLayer.audio.volume > 0.001f
+                onProgress(
+                    ExportProgressUpdate(
+                        progress = 0.08f,
+                        stageLabel = "Fast exporting MP4...",
+                        detailLabel = specSummary,
+                        currentFrame = 0,
+                        totalFrames = totalFrames
+                    )
+                )
+                val actualDurUs = FastGlVideoExporter.directRemuxVideo(
+                    context = context,
+                    videoLayer = directRemuxLayer,
+                    includeAudio = includeAudio,
+                    outputFile = tempFinalFile,
+                    onProgress = { p ->
+                        onProgress(
+                            ExportProgressUpdate(
+                                progress = 0.08f + p * 0.84f,
+                                stageLabel = "Fast exporting MP4...",
+                                detailLabel = "${(p * 100f).roundToInt()}% · $specSummary",
+                                currentFrame = (p * totalFrames).roundToInt(),
+                                totalFrames = totalFrames
+                            )
+                        )
+                    }
+                )
+                val fileName = tempFinalFile.name
+                val savedUri = saveFileToMediaStore(
+                    context = context,
+                    sourceFile = tempFinalFile,
+                    displayName = fileName,
+                    mimeType = "video/mp4",
+                    relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
+                    mediaType = MediaStoreType.VIDEO
+                )
+                val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
+                thumbnail = grabQuickVideoThumbnail(tempFinalFile) ?: fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
+                onProgress(
+                    ExportProgressUpdate(
+                        progress = 1f,
+                        stageLabel = "Saved to Gallery!",
+                        detailLabel = fileName,
+                        currentFrame = totalFrames,
+                        totalFrames = totalFrames
+                    )
+                )
+                return@withContext ExportOutputResult(
+                    uri = savedUri,
+                    displayName = fileName,
+                    galleryFolder = "Movies/$GALLERY_ALBUM",
+                    specSummary = specSummary,
+                    sizeBytes = sizeBytes,
+                    sizeMb = sizeBytes / (1024f * 1024f),
+                    mimeType = "video/mp4",
+                    durationLabel = formatDuration(actualDurUs),
+                    previewBitmap = thumbnail
+                )
+            }
+
+            onProgress(
+                ExportProgressUpdate(
+                    progress = 0.03f,
+                    stageLabel = "Preparing hardware encoder...",
+                    detailLabel = specSummary,
+                    currentFrame = 0,
+                    totalFrames = totalFrames
+                )
+            )
+
             val audioSources = collectAudioLayers(context, project)
             val hasAudio = audioSources.isNotEmpty()
-            val videoProgressWeight = if (hasAudio) 0.78f else 0.90f
-
+            val videoProgressWeight = if (hasAudio) 0.82f else 0.93f
             val videoTarget = if (hasAudio) tempVideoOnly else tempFinalFile
-            thumbnail = encodeVideoTrack(
+
+            val renderer = ProjectFrameRenderer(
                 context = context,
-                outputFile = videoTarget,
-                width = outW,
-                height = outH,
-                fps = fps,
-                bitrateBps = bitrateBps,
-                totalFrames = totalFrames,
-                frameDurationUs = frameDurationUs,
-                renderer = renderer,
-                specSummary = specSummary,
-                progressWeight = videoProgressWeight,
-                selectedPipeline = selectedPipeline,
-                preferredEncoderName = validatedEncoderName,
-                onProgress = onProgress
+                project = project,
+                outW = outW,
+                outH = outH,
+                previewFrameW = previewFrameWidthPx.coerceAtLeast(1),
+                previewFrameH = previewFrameHeightPx.coerceAtLeast(1),
+                fallbackPreviewBitmap = fallbackPreviewBitmap
             )
+
+            try {
+                // FAST PATH 2: Hardware MediaCodec Decoder -> SurfaceTexture -> EGL/GLES20 -> Hardware H.264 Encoder
+                val glVideoLayer = renderer.findSingleFastGlVideoLayer()
+                var usedFastGl = false
+                if (glVideoLayer != null) {
+                    val (bgBitmap, bgColor) = renderer.prepareBackgroundForGl()
+                    val overlayBitmap = renderer.prepareStaticOverlayForGl(glVideoLayer.id)
+                    try {
+                        FastGlVideoExporter.transcodeSingleVideoWithGlSurface(
+                            context = context,
+                            project = project,
+                            videoLayer = glVideoLayer,
+                            backgroundBitmap = bgBitmap,
+                            backgroundColorArgb = bgColor,
+                            overlayBitmap = overlayBitmap,
+                            outputFile = videoTarget,
+                            outW = outW,
+                            outH = outH,
+                            fps = fps,
+                            bitrateBps = bitrateBps,
+                            previewFrameW = previewFrameWidthPx.coerceAtLeast(1),
+                            previewFrameH = previewFrameHeightPx.coerceAtLeast(1),
+                            progressWeight = videoProgressWeight,
+                            specSummary = specSummary,
+                            onProgress = onProgress
+                        )
+                        usedFastGl = videoTarget.exists() && videoTarget.length() > 0L
+                    } catch (glErr: Exception) {
+                        if (glErr is kotlinx.coroutines.CancellationException) throw glErr
+                        videoTarget.delete()
+                        usedFastGl = false
+                    } finally {
+                        if (overlayBitmap != null && !overlayBitmap.isRecycled) overlayBitmap.recycle()
+                    }
+                }
+
+                // FALLBACK PATH: Optimized Surface / YUV420 encoding for multi-video, masked video, or static scenes
+                if (!usedFastGl) {
+                    thumbnail = encodeVideoTrack(
+                        outputFile = videoTarget,
+                        width = outW,
+                        height = outH,
+                        fps = fps,
+                        bitrateBps = bitrateBps,
+                        totalFrames = totalFrames,
+                        frameDurationUs = frameDurationUs,
+                        renderer = renderer,
+                        specSummary = specSummary,
+                        progressWeight = videoProgressWeight,
+                        onProgress = onProgress
+                    )
+                }
+            } finally {
+                renderer.release()
+            }
 
             currentCoroutineContext().ensureActive()
 
             if (hasAudio) {
                 onProgress(
                     ExportProgressUpdate(
-                        progress = 0.80f,
-                        stageLabel = "Encoding audio track...",
-                        detailLabel = "${config.audioCodec} · ${config.audioBitrateLabel} · ${config.sampleRateLabel}",
+                        progress = 0.84f,
+                        stageLabel = "Preparing audio track...",
+                        detailLabel = "${config.audioCodec} · ${config.audioBitrateLabel}",
                         currentFrame = totalFrames,
                         totalFrames = totalFrames
                     )
                 )
-                val audioEncoded = runCatching {
-                    encodeAudioMixToM4a(
+                val audioReady = runCatching {
+                    val singleAudio = audioSources.singleOrNull()
+                    val canCopyAudio = singleAudio != null &&
+                        singleAudio.layer.startTimeUs <= 60_000L &&
+                        abs(singleAudio.layer.audio.volume - 1f) < 0.02f &&
+                        singleAudio.layer.audio.fadeInSec < 0.01f &&
+                        singleAudio.layer.audio.fadeOutSec < 0.01f
+
+                    val copied = canCopyAudio && FastGlVideoExporter.tryDirectCopyAudioToM4a(
                         context = context,
-                        audioLayers = audioSources,
-                        projectDurationUs = durationUs,
-                        config = config,
-                        outputFile = tempAudioFile,
-                        onAudioProgress = { p ->
-                            onProgress(
-                                ExportProgressUpdate(
-                                    progress = 0.80f + p * 0.10f,
-                                    stageLabel = "Encoding audio track...",
-                                    detailLabel = "${config.audioCodec} · ${(p * 100f).roundToInt()}%",
-                                    currentFrame = totalFrames,
-                                    totalFrames = totalFrames
-                                )
-                            )
-                        }
+                        uri = singleAudio!!.uri,
+                        maxDurationUs = durationUs,
+                        outputFile = tempAudioFile
                     )
-                }.isSuccess
+                    if (!copied) {
+                        encodeAudioMixToM4a(
+                            context = context,
+                            audioLayers = audioSources,
+                            projectDurationUs = durationUs,
+                            config = config,
+                            outputFile = tempAudioFile,
+                            onAudioProgress = { p ->
+                                onProgress(
+                                    ExportProgressUpdate(
+                                        progress = 0.84f + p * 0.08f,
+                                        stageLabel = "Encoding audio track...",
+                                        detailLabel = "${config.audioCodec} · ${(p * 100f).roundToInt()}%",
+                                        currentFrame = totalFrames,
+                                        totalFrames = totalFrames
+                                    )
+                                )
+                            }
+                        )
+                    }
+                    true
+                }.getOrDefault(false)
 
                 currentCoroutineContext().ensureActive()
                 onProgress(
                     ExportProgressUpdate(
-                        progress = 0.92f,
+                        progress = 0.93f,
                         stageLabel = "Muxing video & audio...",
                         detailLabel = "Container: MP4",
                         currentFrame = totalFrames,
@@ -416,7 +513,7 @@ object ProjectMediaExporter {
                     )
                 )
 
-                if (audioEncoded && tempAudioFile.exists() && tempAudioFile.length() > 0L) {
+                if (audioReady && tempAudioFile.exists() && tempAudioFile.length() > 0L) {
                     muxVideoAndAudio(tempVideoOnly, tempAudioFile, tempFinalFile)
                 } else {
                     tempVideoOnly.copyTo(tempFinalFile, overwrite = true)
@@ -444,6 +541,9 @@ object ProjectMediaExporter {
                 mediaType = MediaStoreType.VIDEO
             )
             val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
+            if (thumbnail == null) {
+                thumbnail = grabQuickVideoThumbnail(tempFinalFile) ?: fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
+            }
 
             onProgress(
                 ExportProgressUpdate(
@@ -464,10 +564,9 @@ object ProjectMediaExporter {
                 sizeMb = sizeBytes / (1024f * 1024f),
                 mimeType = "video/mp4",
                 durationLabel = formatDuration(durationUs),
-                previewBitmap = thumbnail ?: fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
+                previewBitmap = thumbnail
             )
         } finally {
-            renderer.release()
             tempVideoOnly.delete()
             tempAudioFile.delete()
             tempFinalFile.delete()
@@ -480,27 +579,13 @@ object ProjectMediaExporter {
     suspend fun exportAudioOnly(
         context: Context,
         project: EditorProject,
-        hardwareProfile: DeviceHardwareProfile? = null,
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
         val config = project.exportConfig
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val channelsLabel = config.audioChannels
-        val channelsCount = if (channelsLabel.equals("Mono", ignoreCase = true)) 1 else 2
-        val targetRateHz = (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
-        val targetBitrateBps = (config.audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
         val specSummary = "${config.audioCodec} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · $channelsLabel"
-
-        // Audio-only mode stays strictly separate: validates exact AAC-LC config without invoking GPU/video encoders.
-        val audioValidation = HardwarePerformanceAnalyzer.validateExactAudioConfiguration(
-            sampleRateHz = targetRateHz,
-            channels = channelsCount,
-            bitrateBps = targetBitrateBps
-        )
-        if (audioValidation is ExportConfigValidationResult.Incompatible) {
-            throw IllegalStateException(audioValidation.reason)
-        }
 
         onProgress(
             ExportProgressUpdate(
@@ -519,22 +604,36 @@ object ProjectMediaExporter {
 
         val tempAudioFile = File(context.cacheDir, buildFileName(project.name, "m4a"))
         try {
-            encodeAudioMixToM4a(
+            val singleAudio = audioSources.singleOrNull()
+            val canCopyAudio = singleAudio != null &&
+                singleAudio.layer.startTimeUs <= 60_000L &&
+                abs(singleAudio.layer.audio.volume - 1f) < 0.02f &&
+                singleAudio.layer.audio.fadeInSec < 0.01f &&
+                singleAudio.layer.audio.fadeOutSec < 0.01f
+            val fastCopied = canCopyAudio && FastGlVideoExporter.tryDirectCopyAudioToM4a(
                 context = context,
-                audioLayers = audioSources,
-                projectDurationUs = durationUs,
-                config = config,
-                outputFile = tempAudioFile,
-                onAudioProgress = { p ->
-                    onProgress(
-                        ExportProgressUpdate(
-                            progress = 0.12f + p * 0.78f,
-                            stageLabel = "Encoding ${config.audioCodec} audio...",
-                            detailLabel = "${(p * 100f).roundToInt()}% · $specSummary"
-                        )
-                    )
-                }
+                uri = singleAudio!!.uri,
+                maxDurationUs = durationUs,
+                outputFile = tempAudioFile
             )
+            if (!fastCopied) {
+                encodeAudioMixToM4a(
+                    context = context,
+                    audioLayers = audioSources,
+                    projectDurationUs = durationUs,
+                    config = config,
+                    outputFile = tempAudioFile,
+                    onAudioProgress = { p ->
+                        onProgress(
+                            ExportProgressUpdate(
+                                progress = 0.12f + p * 0.78f,
+                                stageLabel = "Encoding ${config.audioCodec} audio...",
+                                detailLabel = "${(p * 100f).roundToInt()}% · $specSummary"
+                            )
+                        )
+                    }
+                )
+            }
 
             currentCoroutineContext().ensureActive()
             onProgress(
@@ -582,16 +681,7 @@ object ProjectMediaExporter {
 
     // ---- Video Encoding (Surface first, YUV420 byte-buffer fallback for universal compatibility) ----
 
-    private fun createAvcEncoder(preferredEncoderName: String?): MediaCodec {
-        if (!preferredEncoderName.isNullOrBlank()) {
-            val byName = runCatching { MediaCodec.createByCodecName(preferredEncoderName) }.getOrNull()
-            if (byName != null) return byName
-        }
-        return MediaCodec.createEncoderByType(VIDEO_MIME)
-    }
-
     private suspend fun encodeVideoTrack(
-        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -602,34 +692,24 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
-        selectedPipeline: ExportPipelineType,
-        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
-        if (selectedPipeline == ExportPipelineType.NATIVE_BYTEBUFFER_AVC) {
-            return encodeVideoWithByteBuffers(
-                context, outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, preferredEncoderName, onProgress
-            )
-        }
         return try {
             encodeVideoWithSurface(
-                context, outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, selectedPipeline, preferredEncoderName, onProgress
+                outputFile, width, height, fps, bitrateBps, totalFrames,
+                frameDurationUs, renderer, specSummary, progressWeight, onProgress
             )
         } catch (surfaceErr: Exception) {
             if (surfaceErr is kotlinx.coroutines.CancellationException) throw surfaceErr
             outputFile.delete()
-            // Fallback preserves exact user-selected resolution, FPS, and bitrate
             encodeVideoWithByteBuffers(
-                context, outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, preferredEncoderName, onProgress
+                outputFile, width, height, fps, bitrateBps, totalFrames,
+                frameDurationUs, renderer, specSummary, progressWeight, onProgress
             )
         }
     }
 
     private suspend fun encodeVideoWithSurface(
-        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -640,17 +720,16 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
-        selectedPipeline: ExportPipelineType,
-        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
         val format = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
         }
-        val encoder = createAvcEncoder(preferredEncoderName)
+        val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = encoder.createInputSurface()
         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -659,20 +738,19 @@ object ProjectMediaExporter {
         val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
-        var thumb: Bitmap? = null
-        val thumbIndex = (totalFrames / 3).coerceIn(0, totalFrames - 1)
+        val isStaticScene = renderer.isCompletelyStaticScene()
+        var renderedStaticOnce = false
         val startMs = System.currentTimeMillis()
-        var lastThermal = 0
-        var lowMemWarn = false
+        var lastEmitMs = 0L
 
         try {
             encoder.start()
             for (i in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val timeUs = i * frameDurationUs
-                renderer.renderFrameAt(frameCanvas, timeUs)
-                if (i == thumbIndex) {
-                    thumb = createThumbnail(frameBitmap, 720)
+                if (!isStaticScene || !renderedStaticOnce) {
+                    renderer.renderFrameAt(frameCanvas, timeUs)
+                    renderedStaticOnce = true
                 }
 
                 val surfaceCanvas = inputSurface.lockCanvas(null)
@@ -687,27 +765,22 @@ object ProjectMediaExporter {
                 trackIndex = drained.first
                 muxerStarted = drained.second
 
-                if (i % 20 == 0) {
-                    lastThermal = HardwarePerformanceAnalyzer.readThermalStatus(context)
-                    lowMemWarn = HardwarePerformanceAnalyzer.isLowMemory(context)
-                }
-                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.05f)
-                val throughputFps = ((i + 1) / elapsedSec).roundToInt()
-                val statusSuffix = when {
-                    lowMemWarn -> " · Low memory"
-                    lastThermal >= 3 -> " · High thermal"
-                    else -> ""
-                }
-                val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
-                onProgress(
-                    ExportProgressUpdate(
-                        progress = p.coerceIn(0.03f, progressWeight),
-                        stageLabel = "Rendering (${selectedPipeline.label})...",
-                        detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary$statusSuffix",
-                        currentFrame = i + 1,
-                        totalFrames = totalFrames
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
+                    val elapsedSec = ((nowMs - startMs) / 1000f).coerceAtLeast(0.05f)
+                    val throughputFps = ((i + 1) / elapsedSec).roundToInt()
+                    val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = p.coerceIn(0.03f, progressWeight),
+                            stageLabel = "Encoding video...",
+                            detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary",
+                            currentFrame = i + 1,
+                            totalFrames = totalFrames
+                        )
                     )
-                )
+                    lastEmitMs = nowMs
+                }
             }
 
             encoder.signalEndOfInputStream()
@@ -724,11 +797,10 @@ object ProjectMediaExporter {
             }
             runCatching { muxer.release() }
         }
-        return thumb
+        return null
     }
 
     private suspend fun encodeVideoWithByteBuffers(
-        context: Context,
         outputFile: File,
         width: Int,
         height: Int,
@@ -739,7 +811,6 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
-        preferredEncoderName: String?,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
         val colorFormat = selectAvcColorFormat()
@@ -748,9 +819,10 @@ object ProjectMediaExporter {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
         }
-        val encoder = createAvcEncoder(preferredEncoderName)
+        val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var trackIndex = -1
@@ -758,28 +830,25 @@ object ProjectMediaExporter {
         val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
-        // Reusable buffers across all frames to minimize allocations
         val argb = IntArray(width * height)
         val yuvSize = width * height * 3 / 2
         val yuvBytes = ByteArray(yuvSize)
-        var thumb: Bitmap? = null
-        val thumbIndex = (totalFrames / 3).coerceIn(0, totalFrames - 1)
+        val isStaticScene = renderer.isCompletelyStaticScene()
+        var renderedStaticOnce = false
         val startMs = System.currentTimeMillis()
-        var lastThermal = 0
-        var lowMemWarn = false
+        var lastEmitMs = 0L
 
         try {
             encoder.start()
             for (i in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val timeUs = i * frameDurationUs
-                renderer.renderFrameAt(frameCanvas, timeUs)
-                if (i == thumbIndex) {
-                    thumb = createThumbnail(frameBitmap, 720)
+                if (!isStaticScene || !renderedStaticOnce) {
+                    renderer.renderFrameAt(frameCanvas, timeUs)
+                    frameBitmap.getPixels(argb, 0, width, 0, 0, width, height)
+                    encodeArgbToYuv420(argb, yuvBytes, width, height, isSemiPlanar)
+                    renderedStaticOnce = true
                 }
-
-                frameBitmap.getPixels(argb, 0, width, 0, 0, width, height)
-                encodeArgbToYuv420(argb, yuvBytes, width, height, isSemiPlanar)
 
                 val inIndex = encoder.dequeueInputBuffer(20_000L)
                 if (inIndex >= 0) {
@@ -793,30 +862,24 @@ object ProjectMediaExporter {
                 trackIndex = drained.first
                 muxerStarted = drained.second
 
-                if (i % 20 == 0) {
-                    lastThermal = HardwarePerformanceAnalyzer.readThermalStatus(context)
-                    lowMemWarn = HardwarePerformanceAnalyzer.isLowMemory(context)
-                }
-                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000f).coerceAtLeast(0.05f)
-                val throughputFps = ((i + 1) / elapsedSec).roundToInt()
-                val statusSuffix = when {
-                    lowMemWarn -> " · Low memory"
-                    lastThermal >= 3 -> " · High thermal"
-                    else -> ""
-                }
-                val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
-                onProgress(
-                    ExportProgressUpdate(
-                        progress = p.coerceIn(0.03f, progressWeight),
-                        stageLabel = "Encoding (Reusable Buffer AVC)...",
-                        detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary$statusSuffix",
-                        currentFrame = i + 1,
-                        totalFrames = totalFrames
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
+                    val elapsedSec = ((nowMs - startMs) / 1000f).coerceAtLeast(0.05f)
+                    val throughputFps = ((i + 1) / elapsedSec).roundToInt()
+                    val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = p.coerceIn(0.03f, progressWeight),
+                            stageLabel = "Encoding video...",
+                            detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary",
+                            currentFrame = i + 1,
+                            totalFrames = totalFrames
+                        )
                     )
-                )
+                    lastEmitMs = nowMs
+                }
             }
 
-            // Signal EOS via input buffer
             var eosSent = false
             var attempts = 0
             while (!eosSent && attempts < 25) {
@@ -847,7 +910,7 @@ object ProjectMediaExporter {
             }
             runCatching { muxer.release() }
         }
-        return thumb
+        return null
     }
 
     private fun drainEncoder(
@@ -1063,6 +1126,7 @@ object ProjectMediaExporter {
         try {
             encoder.start()
             var frameCursor = 0
+            var lastAudioEmitMs = 0L
             while (frameCursor < totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val framesToWrite = min(chunkFrames, totalFrames - frameCursor)
@@ -1087,7 +1151,11 @@ object ProjectMediaExporter {
                 trackIndex = drained.first
                 muxerStarted = drained.second
 
-                onAudioProgress(0.45f + (frameCursor.toFloat() / totalFrames.toFloat()) * 0.55f)
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastAudioEmitMs >= 60L || frameCursor >= totalFrames) {
+                    onAudioProgress(0.45f + (frameCursor.toFloat() / totalFrames.toFloat()) * 0.55f)
+                    lastAudioEmitMs = nowMs
+                }
             }
 
             var eosSent = false
@@ -1309,7 +1377,7 @@ object ProjectMediaExporter {
             return try {
                 resolver.openOutputStream(uri)?.use { out ->
                     FileInputStream(sourceFile).use { input ->
-                        input.copyTo(out)
+                        input.copyTo(out, bufferSize = 256 * 1024)
                     }
                     out.flush()
                 } ?: error("Could not open output stream for $displayName.")
@@ -1341,6 +1409,23 @@ object ProjectMediaExporter {
             )
             return Uri.fromFile(targetFile)
         }
+    }
+
+    private fun grabQuickVideoThumbnail(videoFile: File): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return runCatching {
+            mmr.setDataSource(videoFile.absolutePath)
+            val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                mmr.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720)
+            } else {
+                mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+            frame?.let {
+                val thumb = createThumbnail(it, 720)
+                if (thumb !== it && !it.isRecycled) it.recycle()
+                thumb
+            }
+        }.getOrNull().also { runCatching { mmr.release() } }
     }
 
     private fun createThumbnail(src: Bitmap, maxDim: Int): Bitmap {
@@ -1412,6 +1497,65 @@ private class ProjectFrameRenderer(
         }
     }
 
+    fun isCompletelyStaticScene(): Boolean {
+        val visibleVisuals = project.layers.filter { !it.isHidden && it.type != LayerType.AUDIO }
+        if (visibleVisuals.any { it.type == LayerType.VIDEO }) return false
+        if (visibleVisuals.any { project.keyframeTracks[it.id]?.keyframes?.isNotEmpty() == true }) return false
+        return true
+    }
+
+    fun findSingleFastGlVideoLayer(): EditorLayer? {
+        val visibleVisuals = project.layers.filter { !it.isHidden && it.type != LayerType.AUDIO }
+        val videoLayers = visibleVisuals.filter { it.type == LayerType.VIDEO && !it.mediaUri.isNullOrBlank() }
+        if (videoLayers.size != 1) return null
+        val videoLayer = videoLayers.first()
+        if (videoLayer.mask.hasActiveMasks()) return null
+        if (videoLayer.eraserMask.strokes.isNotEmpty()) return null
+        if (videoLayer.shadowEffects.shadow.enabled) return null
+        if (videoLayer.unifiedEffect?.isActive == true) return null
+        if (videoLayer.depthEffect?.isActive == true) return null
+        if (videoLayer.embossEffect?.isActive == true) return null
+
+        // Overlays must be static (no animated keyframes and present for full timeline) so they bake once into a GL texture
+        val overlays = visibleVisuals.filter { it.id != videoLayer.id }
+        val overlaysAreStatic = overlays.all { ov ->
+            val track = project.keyframeTracks[ov.id]
+            val noAnim = track == null || track.keyframes.isEmpty()
+            val fullSpan = ov.startTimeUs <= 100_000L && ov.endTimeUs >= project.endingPointUs - 100_000L
+            noAnim && fullSpan
+        }
+        return if (overlaysAreStatic) videoLayer else null
+    }
+
+    fun prepareBackgroundForGl(): Pair<Bitmap?, Int> {
+        val bg = project.canvasBackground
+        return when (bg.resolveForExport("MP4")) {
+            CanvasExportBackground.SOLID_COLOR -> null to bg.colorArgb.toInt()
+            CanvasExportBackground.SOLID_BLACK, CanvasExportBackground.TRANSPARENT -> null to Color.BLACK
+            CanvasExportBackground.BLUR -> cachedBlurBitmap to bg.colorArgb.toInt()
+            CanvasExportBackground.IMAGE -> {
+                val bmp = bg.imageUri?.let { loadBitmapFromUri(it) }
+                bmp to Color.BLACK
+            }
+        }
+    }
+
+    fun prepareStaticOverlayForGl(excludeLayerId: String): Bitmap? {
+        val overlays = project.layers
+            .filter { !it.isHidden && it.type != LayerType.AUDIO && it.id != excludeLayerId }
+            .sortedBy { it.trackIndex }
+        if (overlays.isEmpty()) return null
+
+        val overlayBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(overlayBmp)
+        val scaleXFromPreview = outW.toFloat() / previewFrameW.toFloat()
+        val scaleYFromPreview = outH.toFloat() / previewFrameH.toFloat()
+        for (layer in overlays) {
+            drawSingleLayer(canvas, layer, layer.startTimeUs, scaleXFromPreview, scaleYFromPreview)
+        }
+        return overlayBmp
+    }
+
     fun renderFrameAt(canvas: Canvas, timeUs: Long) {
         // 1. Background
         val bg = project.canvasBackground
@@ -1455,106 +1599,116 @@ private class ProjectFrameRenderer(
         val scaleYFromPreview = outH.toFloat() / previewFrameH.toFloat()
 
         for (layer in visibleLayers) {
-            val layerDurUs = layer.durationUs.coerceAtLeast(50_000L)
-            val remappedUs = ClipSpeedCurveService.remapLayerTimestampUs(
-                startTimeUs = layer.startTimeUs,
-                timelineTimeUs = timeUs,
-                speedMode = layer.speedMode,
-                speedCurve = layer.speedCurve,
-                effectiveOutputDurationUs = layerDurUs,
-                trackSpanDurationUs = layerDurUs
-            )
-            val transform = SelectionService.sanitizeTransform(
-                KeyframeInterpolationService.evaluateTrackAt(
-                    track = project.keyframeTracks[layer.id],
-                    timestampUs = remappedUs,
-                    fallbackTransform = layer.baseTransform
-                )
-            )
-            val zScale = (1f + transform.positionZ / 1000f).coerceIn(0.15f, 4.0f)
+            drawSingleLayer(canvas, layer, timeUs, scaleXFromPreview, scaleYFromPreview)
+        }
+    }
 
-            canvas.save()
-            val cx = outW * 0.5f
-            val cy = outH * 0.5f
-            canvas.translate(
-                cx + transform.positionX * scaleXFromPreview,
-                cy + transform.positionY * scaleYFromPreview
+    private fun drawSingleLayer(
+        canvas: Canvas,
+        layer: EditorLayer,
+        timeUs: Long,
+        scaleXFromPreview: Float,
+        scaleYFromPreview: Float
+    ) {
+        val layerDurUs = layer.durationUs.coerceAtLeast(50_000L)
+        val remappedUs = ClipSpeedCurveService.remapLayerTimestampUs(
+            startTimeUs = layer.startTimeUs,
+            timelineTimeUs = timeUs,
+            speedMode = layer.speedMode,
+            speedCurve = layer.speedCurve,
+            effectiveOutputDurationUs = layerDurUs,
+            trackSpanDurationUs = layerDurUs
+        )
+        val transform = SelectionService.sanitizeTransform(
+            KeyframeInterpolationService.evaluateTrackAt(
+                track = project.keyframeTracks[layer.id],
+                timestampUs = remappedUs,
+                fallbackTransform = layer.baseTransform
             )
-            canvas.rotate(transform.rotationDeg)
-            canvas.scale(
-                transform.scaleX * zScale * (if (transform.flipX) -1f else 1f),
-                transform.scaleY * zScale * (if (transform.flipY) -1f else 1f)
-            )
-            canvas.translate(-cx, -cy)
+        )
+        val zScale = (1f + transform.positionZ / 1000f).coerceIn(0.15f, 4.0f)
 
-            val alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-            val colorFilter = buildAndroidColorFilter(layer.filter)
-            layerPaint.alpha = alpha
-            layerPaint.colorFilter = colorFilter
+        canvas.save()
+        val cx = outW * 0.5f
+        val cy = outH * 0.5f
+        canvas.translate(
+            cx + transform.positionX * scaleXFromPreview,
+            cy + transform.positionY * scaleYFromPreview
+        )
+        canvas.rotate(transform.rotationDeg)
+        canvas.scale(
+            transform.scaleX * zScale * (if (transform.flipX) -1f else 1f),
+            transform.scaleY * zScale * (if (transform.flipY) -1f else 1f)
+        )
+        canvas.translate(-cx, -cy)
 
-            // Outside/center shadow
-            val sh = layer.shadowEffects.shadow
-            if (sh.enabled && sh.alpha > 0.005f && sh.placement != EffectPlacement.INSIDE) {
-                val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    val base = sh.colorArgb.toInt()
-                    val a = (sh.alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-                    color = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
-                    style = Paint.Style.FILL
-                    val blurPx = sh.size * 0.55f * appDensity * densityScale
-                    if (blurPx > 0.5f) {
-                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        val alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        val colorFilter = buildAndroidColorFilter(layer.filter)
+        layerPaint.alpha = alpha
+        layerPaint.colorFilter = colorFilter
+
+        // Outside/center shadow
+        val sh = layer.shadowEffects.shadow
+        if (sh.enabled && sh.alpha > 0.005f && sh.placement != EffectPlacement.INSIDE) {
+            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val base = sh.colorArgb.toInt()
+                val a = (sh.alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                color = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
+                style = Paint.Style.FILL
+                val blurPx = sh.size * 0.55f * appDensity * densityScale
+                if (blurPx > 0.5f) {
+                    maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                }
+            }
+            val dx = sh.offsetX * 0.45f * appDensity * densityScale
+            val dy = sh.offsetY * 0.45f * appDensity * densityScale
+            canvas.drawRect(dx, dy, outW + dx, outH + dy, sp)
+        }
+
+        val drawLayerContent: () -> Unit = {
+            drawLayerBody(canvas, layer, remappedUs, layerPaint)
+        }
+
+        val hasShapeMask = layer.mask.hasActiveMasks()
+        val hasBrushErase = LayerEraserMaskRenderer.hasBrushStrokes(layer.eraserMask, null)
+        if (hasShapeMask) {
+            LayerMaskRenderer.drawMaskedContent(
+                canvas = canvas,
+                width = outW.toFloat(),
+                height = outH.toFloat(),
+                mask = layer.mask,
+                density = appDensity * densityScale,
+                drawLayerContent = {
+                    if (hasBrushErase) {
+                        LayerEraserMaskRenderer.drawErasedContent(
+                            canvas = canvas,
+                            width = outW.toFloat(),
+                            height = outH.toFloat(),
+                            eraserMask = layer.eraserMask,
+                            activeStroke = null,
+                            density = appDensity * densityScale,
+                            drawLayerContent = drawLayerContent
+                        )
+                    } else {
+                        drawLayerContent()
                     }
                 }
-                val dx = sh.offsetX * 0.45f * appDensity * densityScale
-                val dy = sh.offsetY * 0.45f * appDensity * densityScale
-                canvas.drawRect(dx, dy, outW + dx, outH + dy, sp)
-            }
-
-            val drawLayerContent: () -> Unit = {
-                drawLayerBody(canvas, layer, remappedUs, layerPaint)
-            }
-
-            val hasShapeMask = layer.mask.hasActiveMasks()
-            val hasBrushErase = LayerEraserMaskRenderer.hasBrushStrokes(layer.eraserMask, null)
-            if (hasShapeMask) {
-                LayerMaskRenderer.drawMaskedContent(
-                    canvas = canvas,
-                    width = outW.toFloat(),
-                    height = outH.toFloat(),
-                    mask = layer.mask,
-                    density = appDensity * densityScale,
-                    drawLayerContent = {
-                        if (hasBrushErase) {
-                            LayerEraserMaskRenderer.drawErasedContent(
-                                canvas = canvas,
-                                width = outW.toFloat(),
-                                height = outH.toFloat(),
-                                eraserMask = layer.eraserMask,
-                                activeStroke = null,
-                                density = appDensity * densityScale,
-                                drawLayerContent = drawLayerContent
-                            )
-                        } else {
-                            drawLayerContent()
-                        }
-                    }
-                )
-            } else if (hasBrushErase) {
-                LayerEraserMaskRenderer.drawErasedContent(
-                    canvas = canvas,
-                    width = outW.toFloat(),
-                    height = outH.toFloat(),
-                    eraserMask = layer.eraserMask,
-                    activeStroke = null,
-                    density = appDensity * densityScale,
-                    drawLayerContent = drawLayerContent
-                )
-            } else {
-                drawLayerContent()
-            }
-
-            canvas.restore()
+            )
+        } else if (hasBrushErase) {
+            LayerEraserMaskRenderer.drawErasedContent(
+                canvas = canvas,
+                width = outW.toFloat(),
+                height = outH.toFloat(),
+                eraserMask = layer.eraserMask,
+                activeStroke = null,
+                density = appDensity * densityScale,
+                drawLayerContent = drawLayerContent
+            )
+        } else {
+            drawLayerContent()
         }
+
+        canvas.restore()
     }
 
     private fun drawLayerBody(canvas: Canvas, layer: EditorLayer, remappedUs: Long, paint: Paint) {
