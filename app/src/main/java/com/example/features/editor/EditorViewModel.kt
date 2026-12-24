@@ -315,8 +315,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 createProjectAspectRatio = AspectRatioPreset.CUSTOM,
-                createProjectCustomWidth = width.coerceIn(100, 7680),
-                createProjectCustomHeight = height.coerceIn(100, 7680)
+                createProjectCustomWidth = width.coerceIn(1, 99_999),
+                createProjectCustomHeight = height.coerceIn(1, 99_999)
             )
         }
     }
@@ -455,8 +455,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setCustomAspectRatio(width: Int, height: Int) {
-        val safeW = width.coerceIn(100, 7680)
-        val safeH = height.coerceIn(100, 7680)
+        val safeW = width.coerceIn(1, 99_999)
+        val safeH = height.coerceIn(1, 99_999)
         updateActiveProject(pushUndo = true) {
             it.copy(
                 aspectRatio = AspectRatioPreset.CUSTOM,

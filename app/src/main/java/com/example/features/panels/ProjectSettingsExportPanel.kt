@@ -393,10 +393,10 @@ private fun SettingsAndExportSetupContent(
     onCreateProjectClick: () -> Unit
 ) {
     val fixedConfig = ProjectExportConfig.fixed()
-    var customWidthText by remember(customWidth) {
+    var customWidthText by remember {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customWidth.toString() else "")
     }
-    var customHeightText by remember(customHeight) {
+    var customHeightText by remember {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customHeight.toString() else "")
     }
 
@@ -483,7 +483,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 3. Video Bitrate (Fixed: 7.5 Mbps)
+                        // 3. Video Bitrate (Fixed: 5 Mbps)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Outlined.PlayArrow, null, tint = TextLight, modifier = Modifier.size(20.dp))
@@ -560,7 +560,6 @@ private fun SettingsAndExportSetupContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val presets = listOf(
-                            AspectRatioPreset.ORIGINAL to "Original",
                             AspectRatioPreset.RATIO_9_16 to "9:16",
                             AspectRatioPreset.RATIO_16_9 to "16:9",
                             AspectRatioPreset.RATIO_4_5 to "4:5",
@@ -594,49 +593,45 @@ private fun SettingsAndExportSetupContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 2.dp),
+                                .padding(top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Width", color = TextDim, fontFamily = InterFont, fontSize = 12.sp)
-                            CompactNumberField(
+                            CustomRatioBox(
                                 value = customWidthText,
-                                onValueChange = { customWidthText = it.filter(Char::isDigit).take(4) },
-                                placeholder = "1080",
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(5)
+                                    customWidthText = digits
+                                    val w = digits.toIntOrNull()
+                                    val h = customHeightText.toIntOrNull()
+                                    if (w != null && w > 0 && h != null && h > 0) {
+                                        onApplyCustomAspectRatio(w, h)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                                 testTag = "custom_aspect_width_input"
                             )
-                            Text("×", color = TextDim, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text("Height", color = TextDim, fontFamily = InterFont, fontSize = 12.sp)
-                            CompactNumberField(
+                            Text(
+                                text = "×",
+                                color = TextLight,
+                                fontFamily = InterFont,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            CustomRatioBox(
                                 value = customHeightText,
-                                onValueChange = { customHeightText = it.filter(Char::isDigit).take(4) },
-                                placeholder = "1920",
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(5)
+                                    customHeightText = digits
+                                    val w = customWidthText.toIntOrNull()
+                                    val h = digits.toIntOrNull()
+                                    if (w != null && w > 0 && h != null && h > 0) {
+                                        onApplyCustomAspectRatio(w, h)
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                                 testTag = "custom_aspect_height_input"
                             )
-                            SmallRoundAction(
-                                icon = Icons.Rounded.Check,
-                                contentDescription = "Apply custom aspect ratio",
-                                bg = AccentYellow,
-                                tint = DarkOnYellow,
-                                testTag = "custom_aspect_apply_btn"
-                            ) {
-                                val w = customWidthText.toIntOrNull()?.coerceIn(100, 7680) ?: customWidth
-                                val h = customHeightText.toIntOrNull()?.coerceIn(100, 7680) ?: customHeight
-                                onApplyCustomAspectRatio(w, h)
-                            }
-                            SmallRoundAction(
-                                icon = Icons.Rounded.Refresh,
-                                contentDescription = "Reset aspect ratio",
-                                bg = ControlBg,
-                                tint = TextLight,
-                                testTag = "custom_aspect_reset_btn"
-                            ) {
-                                customWidthText = "1080"
-                                customHeightText = "1920"
-                                onSelectAspectRatio(AspectRatioPreset.RATIO_9_16)
-                            }
                         }
                     }
                 }
@@ -1449,6 +1444,42 @@ private fun InlineOptionChip(label: String, selected: Boolean, onClick: () -> Un
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 11.sp,
             maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CustomRatioBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    Box(
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(InlineEditorBg)
+            .border(1.4.dp, CardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = TextLight,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                textAlign = TextAlign.Center
+            ),
+            cursorBrush = SolidColor(AccentYellow),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
         )
     }
 }

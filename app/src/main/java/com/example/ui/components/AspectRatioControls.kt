@@ -182,7 +182,9 @@ fun AspectRatioSelectorButton(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                AspectRatioPreset.entries.forEach { preset ->
+                AspectRatioPreset.entries
+                    .filter { it != AspectRatioPreset.ORIGINAL }
+                    .forEach { preset ->
                     val isSelected = preset == currentPreset
                     val bgColor = if (isSelected) palette.textPrimary else palette.cardSurface
                     val fgColor = if (isSelected) palette.onPrimaryAction else palette.textPrimary

@@ -65,7 +65,7 @@ data class ProjectExportConfig(
         const val DEFAULT_WIDTH_PX = 1280
         const val DEFAULT_HEIGHT_PX = 720
         const val DEFAULT_FRAME_RATE = 30
-        const val DEFAULT_VIDEO_BITRATE_MBPS = 7.5f
+        const val DEFAULT_VIDEO_BITRATE_MBPS = 5f
         const val DEFAULT_CONTAINER = "MP4"
         const val DEFAULT_AUDIO_CODEC = "AAC-LC"
         const val DEFAULT_AUDIO_BITRATE_KBPS = 128
