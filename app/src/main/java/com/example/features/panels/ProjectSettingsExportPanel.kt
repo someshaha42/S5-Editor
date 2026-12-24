@@ -1091,12 +1091,25 @@ private fun ExportCompleteScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.export_complete_title),
+                    text = if (state.isAlreadyExported) {
+                        "Already Exported"
+                    } else {
+                        stringResource(R.string.export_complete_title)
+                    },
                     color = TextLight,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 22.sp
                 )
+                if (state.isAlreadyExported) {
+                    Text(
+                        text = "No edits detected — showing your existing Gallery video",
+                        color = TextDim,
+                        fontFamily = InterFont,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = AccentGreen.copy(alpha = 0.14f)
@@ -1219,7 +1232,7 @@ private fun ExportCompleteScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Export another format",
+                    text = "Edit Export Settings",
                     color = TextDim,
                     fontFamily = InterFont,
                     fontWeight = FontWeight.Medium,

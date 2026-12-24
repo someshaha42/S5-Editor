@@ -290,6 +290,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         historyService.clear()
+        if (AppExportManager.state.value.projectId != project.id) {
+            AppExportManager.resetIfNotRunning()
+        }
         val firstLayer = project.layers.lastOrNull()
         _uiState.update {
             it.copy(
@@ -3762,6 +3765,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             val fallbackBmp = runCatching { capturePreview?.invoke() }.getOrNull()
+            val alreadyDone = AppExportManager.tryShowExistingExport(
+                application = application,
+                project = project,
+                fallbackPreviewBitmap = fallbackBmp
+            )
+            if (alreadyDone) {
+                _uiState.update { it.copy(showExportSheet = true) }
+                showToast("Already exported")
+                return@launch
+            }
             val frameW = if (previewFrameSize.width > 0) previewFrameSize.width else (fallbackBmp?.width ?: 720)
             val frameH = if (previewFrameSize.height > 0) previewFrameSize.height else (fallbackBmp?.height ?: 1280)
             AppExportManager.startExport(

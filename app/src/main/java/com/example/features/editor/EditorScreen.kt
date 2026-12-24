@@ -986,7 +986,11 @@ fun EditorScreen(
                 customWidth = project.customAspectWidth,
                 customHeight = project.customAspectHeight,
                 canvasBackground = project.canvasBackground,
-                exportState = state.exportState,
+                exportState = if (state.activeExportProjectId == null || state.activeExportProjectId == project.id) {
+                    state.exportState
+                } else {
+                    ExportState.Idle
+                },
                 onUpdateConfig = { viewModel.updateProjectExportConfig(it) },
                 onSelectAspectRatio = { viewModel.setAspectRatio(it) },
                 onApplyCustomAspectRatio = { w, h -> viewModel.setCustomAspectRatio(w, h) },

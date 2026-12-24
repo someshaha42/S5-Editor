@@ -51,6 +51,47 @@ object AppExportManager {
         activeExportJob?.isActive == true || _state.value.exportState is ExportState.Running
     }
 
+    suspend fun tryShowExistingExport(
+        application: Application,
+        project: EditorProject,
+        fallbackPreviewBitmap: Bitmap?
+    ): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val existing = ExportCacheStore.findExistingExport(application, project) ?: return@withContext false
+        val previewThumb = fallbackPreviewBitmap
+            ?: ExportCacheStore.loadThumbnailFromUri(application, existing.uri)
+        synchronized(lock) {
+            if (activeExportJob?.isActive == true || _state.value.exportState is ExportState.Running) {
+                return@withContext true
+            }
+            val fmt = ExportFormatOption.MP4
+            val cur = _state.value
+            _state.value = AppExportSnapshot(
+                exportState = ExportState.Success(
+                    format = fmt,
+                    uri = existing.uri,
+                    displayName = existing.displayName,
+                    galleryFolder = existing.galleryFolder,
+                    specSummary = existing.specSummary,
+                    fileSizeLabel = ProjectMediaExporter.formatFileSize(existing.sizeBytes),
+                    durationLabel = existing.durationLabel,
+                    mimeType = existing.mimeType,
+                    previewBitmap = previewThumb,
+                    isAlreadyExported = true
+                ),
+                projectId = project.id,
+                projectName = project.name,
+                activeExportFormat = null,
+                exportProgress = 1f,
+                isExporting = false,
+                exportMessage = "Already saved in ${existing.galleryFolder}",
+                latestHistory = cur.latestHistory,
+                completionEventId = cur.completionEventId,
+                lastSavedFolder = existing.galleryFolder
+            )
+            true
+        }
+    }
+
     fun startExport(
         application: Application,
         project: EditorProject,
@@ -63,8 +104,8 @@ object AppExportManager {
                 return
             }
 
-            val cfg = project.exportConfig
             val fmt = ExportFormatOption.MP4
+            val cfg = project.exportConfig
             val startedAt = System.currentTimeMillis()
 
             _state.value = AppExportSnapshot(
