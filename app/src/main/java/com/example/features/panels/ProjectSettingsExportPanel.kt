@@ -493,6 +493,66 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
+                        // 3b. Bitrate Mode (Fixed: VBR)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Bitrate Mode",
+                            value = fixedConfig.bitrateMode
+                        )
+                        HorizontalHairline()
+
+                        // 3c. Keyframe Interval / GOP (Fixed: 5 sec)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Slideshow, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Keyframe (GOP)",
+                            value = fixedConfig.keyframeIntervalLabel
+                        )
+                        HorizontalHairline()
+
+                        // 3d. Color Depth (Fixed: 8-bit YUV420)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Image, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Color Depth",
+                            value = fixedConfig.colorDepth
+                        )
+                        HorizontalHairline()
+
+                        // 3e. Color Standard (Fixed: BT.709 (SDR))
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Image, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Color Standard",
+                            value = fixedConfig.colorStandard
+                        )
+                        HorizontalHairline()
+
+                        // 3f. Color Range (Fixed: Limited 16-235)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Image, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Color Range",
+                            value = fixedConfig.colorRange
+                        )
+                        HorizontalHairline()
+
+                        // 3g. Chroma Subsampling (Fixed: YUV 4:2:0)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Image, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Chroma Subsampling",
+                            value = fixedConfig.chromaSubsampling
+                        )
+                        HorizontalHairline()
+
                         // 4. Container (Fixed: MP4)
                         SpecRow(
                             leadingIcon = {

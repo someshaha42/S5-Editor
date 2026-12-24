@@ -125,6 +125,11 @@ object FastGlVideoExporter {
             )
         if (!audioOk) return null
 
+        val colorOk = (info.colorStandard == -1 || info.colorStandard == LockedVideoFormatConfig.COLOR_STANDARD) &&
+            (info.colorRange == -1 || info.colorRange == LockedVideoFormatConfig.COLOR_RANGE) &&
+            (info.colorTransfer == -1 || info.colorTransfer == LockedVideoFormatConfig.COLOR_TRANSFER)
+        if (!colorOk) return null
+
         return videoLayer
     }
 
@@ -663,28 +668,19 @@ object FastGlVideoExporter {
                 lastError = e
                 continue
             }
-            val fastFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-            }
+            val encoderCaps = runCatching {
+                encoder.codecInfo.getCapabilitiesForType(VIDEO_MIME).encoderCapabilities
+            }.getOrNull()
             try {
-                encoder.configure(fastFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                return encoder to fps
-            } catch (_: Exception) {
-                runCatching { encoder.reset() }
-            }
-            val baseFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            }
-            try {
-                encoder.configure(baseFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                LockedVideoFormatConfig.configureEncoder(
+                    encoder = encoder,
+                    width = width,
+                    height = height,
+                    colorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
+                    bitrateBps = bitrateBps,
+                    fps = fps,
+                    encoderCaps = encoderCaps
+                )
                 return encoder to fps
             } catch (e: Exception) {
                 lastError = e
@@ -792,7 +788,10 @@ object FastGlVideoExporter {
         val rawWidth: Int,
         val rawHeight: Int,
         val displayWidth: Int,
-        val displayHeight: Int
+        val displayHeight: Int,
+        val colorStandard: Int,
+        val colorRange: Int,
+        val colorTransfer: Int
     )
 
     private fun probeVideoSource(context: Context, uri: Uri): VideoSourceInfo? {
@@ -804,6 +803,9 @@ object FastGlVideoExporter {
             var aChannels = -1
             var aSampleRate = -1
             var vFrameRate = -1
+            var colorStandard = -1
+            var colorRange = -1
+            var colorTransfer = -1
             var w = 0
             var h = 0
             var rotation = 0
@@ -817,6 +819,15 @@ object FastGlVideoExporter {
                     if (fmt.containsKey(MediaFormat.KEY_ROTATION)) rotation = fmt.getInteger(MediaFormat.KEY_ROTATION)
                     if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
                         vFrameRate = fmt.getInteger(MediaFormat.KEY_FRAME_RATE)
+                    }
+                    if (fmt.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
+                        colorStandard = fmt.getInteger(MediaFormat.KEY_COLOR_STANDARD)
+                    }
+                    if (fmt.containsKey(MediaFormat.KEY_COLOR_RANGE)) {
+                        colorRange = fmt.getInteger(MediaFormat.KEY_COLOR_RANGE)
+                    }
+                    if (fmt.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                        colorTransfer = fmt.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
                     }
                 } else if (aMime == null && m.startsWith("audio/")) {
                     aMime = m
@@ -847,7 +858,10 @@ object FastGlVideoExporter {
                 rawWidth = w,
                 rawHeight = h,
                 displayWidth = if (rotated) h else w,
-                displayHeight = if (rotated) w else h
+                displayHeight = if (rotated) w else h,
+                colorStandard = colorStandard,
+                colorRange = colorRange,
+                colorTransfer = colorTransfer
             )
         } catch (_: Exception) {
             null

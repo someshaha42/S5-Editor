@@ -208,7 +208,7 @@ object ProjectMediaExporter {
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
-        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels} · HW Audio"
+        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} ${config.bitrateMode} · GOP ${config.keyframeIntervalSec}s · BT.709 · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels} · HW Audio"
 
         // Resolve source media on device: hide genuinely deleted files while keeping hidden/dot-prefixed/trashed copies.
         val resolvedMedia = SourceMediaResolver.resolveAll(context, project.layers)
@@ -938,28 +938,16 @@ object ProjectMediaExporter {
                         lastError = e
                         continue
                     }
-                    val fastFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                        setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
-                        setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                        setInteger(MediaFormat.KEY_PRIORITY, 0)
-                        setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-                    }
                     try {
-                        encoder.configure(fastFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                        return ConfiguredEncoder(encoder, colorFmt, fps)
-                    } catch (_: Exception) {
-                        runCatching { encoder.reset() }
-                    }
-                    val baseFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                        setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
-                        setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                    }
-                    try {
-                        encoder.configure(baseFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        LockedVideoFormatConfig.configureEncoder(
+                            encoder = encoder,
+                            width = width,
+                            height = height,
+                            colorFormat = colorFmt,
+                            bitrateBps = bitrateBps,
+                            fps = fps,
+                            encoderCaps = caps.encoderCapabilities
+                        )
                         return ConfiguredEncoder(encoder, colorFmt, fps)
                     } catch (e: Exception) {
                         lastError = e
@@ -1001,13 +989,14 @@ object ProjectMediaExporter {
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                val y = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).coerceIn(0, 255)
+                // ITU-R BT.709 (SDR) Limited Range: Y in [16..235], U/V in [16..240]
+                val y = (((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)
                 val yPos = yRowBase + i * yPixelStride
                 if (yPos < yBuf.limit()) yBuf.put(yPos, y.toByte())
                 if ((j and 1) == 0 && (i and 1) == 0) {
                     val uvCol = i ushr 1
-                    val u = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
-                    val v = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
+                    val u = (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240)
+                    val v = (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240)
                     val uPos = uRowBase + uvCol * uPixelStride
                     val vPos = vRowBase + uvCol * vPixelStride
                     if (uPos < uBuf.limit()) uBuf.put(uPos, u.toByte())
@@ -1036,17 +1025,18 @@ object ProjectMediaExporter {
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                yuv[yIndex++] = y.coerceIn(0, 255).toByte()
+                // ITU-R BT.709 (SDR) Limited Range: Y in [16..235], U/V in [16..240]
+                val y = (((47 * r + 157 * g + 16 * b + 128) shr 8) + 16).coerceIn(16, 235)
+                yuv[yIndex++] = y.toByte()
                 if (j % 2 == 0 && i % 2 == 0) {
-                    val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                    val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                    val u = (((-26 * r - 86 * g + 112 * b + 128) shr 8) + 128).coerceIn(16, 240)
+                    val v = (((112 * r - 102 * g - 10 * b + 128) shr 8) + 128).coerceIn(16, 240)
                     if (semiPlanar) {
-                        yuv[uvIndex++] = u.coerceIn(0, 255).toByte()
-                        yuv[uvIndex++] = v.coerceIn(0, 255).toByte()
+                        yuv[uvIndex++] = u.toByte()
+                        yuv[uvIndex++] = v.toByte()
                     } else {
-                        yuv[uIndex++] = u.coerceIn(0, 255).toByte()
-                        yuv[vIndex++] = v.coerceIn(0, 255).toByte()
+                        yuv[uIndex++] = u.toByte()
+                        yuv[vIndex++] = v.toByte()
                     }
                 }
             }

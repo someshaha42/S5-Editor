@@ -44,6 +44,12 @@ data class ProjectExportConfig(
     val heightPx: Int = DEFAULT_HEIGHT_PX,
     val frameRate: Int = DEFAULT_FRAME_RATE,
     val videoBitrateMbps: Float = DEFAULT_VIDEO_BITRATE_MBPS,
+    val keyframeIntervalSec: Int = DEFAULT_KEYFRAME_INTERVAL_SEC,
+    val bitrateMode: String = DEFAULT_BITRATE_MODE,
+    val colorDepth: String = DEFAULT_COLOR_DEPTH,
+    val colorStandard: String = DEFAULT_COLOR_STANDARD,
+    val colorRange: String = DEFAULT_COLOR_RANGE,
+    val chromaSubsampling: String = DEFAULT_CHROMA_SUBSAMPLING,
     val container: String = DEFAULT_CONTAINER,
     val audioCodec: String = DEFAULT_AUDIO_CODEC,
     val audioBitrateKbps: Int = DEFAULT_AUDIO_BITRATE_KBPS,
@@ -52,6 +58,7 @@ data class ProjectExportConfig(
 ) {
     val resolutionLabel: String get() = "$widthPx × $heightPx"
     val frameRateLabel: String get() = "$frameRate FPS"
+    val keyframeIntervalLabel: String get() = "$keyframeIntervalSec sec"
     val videoBitrateLabel: String
         get() = if (videoBitrateMbps % 1f == 0f) {
             "${videoBitrateMbps.toInt()} Mbps"
@@ -63,6 +70,12 @@ data class ProjectExportConfig(
 
     fun normalizedAudio(): ProjectExportConfig = copy(
         frameRate = DEFAULT_FRAME_RATE,
+        keyframeIntervalSec = DEFAULT_KEYFRAME_INTERVAL_SEC,
+        bitrateMode = DEFAULT_BITRATE_MODE,
+        colorDepth = DEFAULT_COLOR_DEPTH,
+        colorStandard = DEFAULT_COLOR_STANDARD,
+        colorRange = DEFAULT_COLOR_RANGE,
+        chromaSubsampling = DEFAULT_CHROMA_SUBSAMPLING,
         audioBitrateKbps = DEFAULT_AUDIO_BITRATE_KBPS,
         sampleRateKhz = DEFAULT_SAMPLE_RATE_KHZ,
         audioChannels = DEFAULT_AUDIO_CHANNELS
@@ -73,6 +86,12 @@ data class ProjectExportConfig(
         const val DEFAULT_HEIGHT_PX = 720
         const val DEFAULT_FRAME_RATE = 25
         const val DEFAULT_VIDEO_BITRATE_MBPS = 5f
+        const val DEFAULT_KEYFRAME_INTERVAL_SEC = 5
+        const val DEFAULT_BITRATE_MODE = "VBR"
+        const val DEFAULT_COLOR_DEPTH = "8-bit YUV420"
+        const val DEFAULT_COLOR_STANDARD = "BT.709 (SDR)"
+        const val DEFAULT_COLOR_RANGE = "Limited 16-235"
+        const val DEFAULT_CHROMA_SUBSAMPLING = "YUV 4:2:0"
         const val DEFAULT_CONTAINER = "MP4"
         const val DEFAULT_AUDIO_CODEC = "AAC-LC"
         const val DEFAULT_AUDIO_BITRATE_KBPS = 96
@@ -85,6 +104,12 @@ data class ProjectExportConfig(
             heightPx = DEFAULT_HEIGHT_PX,
             frameRate = DEFAULT_FRAME_RATE,
             videoBitrateMbps = DEFAULT_VIDEO_BITRATE_MBPS,
+            keyframeIntervalSec = DEFAULT_KEYFRAME_INTERVAL_SEC,
+            bitrateMode = DEFAULT_BITRATE_MODE,
+            colorDepth = DEFAULT_COLOR_DEPTH,
+            colorStandard = DEFAULT_COLOR_STANDARD,
+            colorRange = DEFAULT_COLOR_RANGE,
+            chromaSubsampling = DEFAULT_CHROMA_SUBSAMPLING,
             container = DEFAULT_CONTAINER,
             audioCodec = DEFAULT_AUDIO_CODEC,
             audioBitrateKbps = DEFAULT_AUDIO_BITRATE_KBPS,
