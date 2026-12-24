@@ -1,9 +1,13 @@
 package com.example.features.editor
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.export.ExportState
+import com.example.core.export.ProjectMediaExporter
 import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectType
 import com.example.core.effects.UnifiedEffectData
@@ -35,8 +39,10 @@ import com.example.core.model.EraserMaskData
 import com.example.core.model.LayerMaskData
 import com.example.core.model.LayerMaskShape
 import com.example.core.model.MaskStroke
+import com.example.core.model.ExportFormatOption
 import com.example.core.model.ExportHistoryEntry
 import com.example.core.model.ExportResolution
+import com.example.core.model.ProjectExportConfig
 import com.example.core.model.FilterSettings
 import com.example.core.model.GraphEditorState
 import com.example.core.model.GraphKeyframePoint
@@ -90,6 +96,8 @@ import com.example.core.service.TransformStateService
 import com.example.core.service.TwoFingerGestureService
 import com.example.core.storage.ProjectRepository
 import com.example.features.drawing.DrawingCanvasEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,7 +124,7 @@ data class S5UiState(
     val activeOverlay: OverlayScreen = OverlayScreen.NONE,
     val isFullscreenPreview: Boolean = false,
     val isLayoutAdjustMode: Boolean = false,
-    val splitterFraction: Float = 0.56f,
+    val splitterFraction: Float = 0.62f,
     val timelineZoomPxPerSec: Float = 68f,
     val playback: PlaybackState = PlaybackState(),
     val settings: EditorSettings = EditorSettings(),
@@ -124,7 +132,15 @@ data class S5UiState(
     val sortOrder: SortOrder = SortOrder.DATE_MODIFIED,
     val isSelectionModeHome: Boolean = false,
     val selectedHomeProjectIds: Set<String> = emptySet(),
+    val showCreateProjectSheet: Boolean = false,
+    val createProjectConfig: ProjectExportConfig = ProjectExportConfig(),
+    val createProjectAspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+    val createProjectCustomWidth: Int = 1080,
+    val createProjectCustomHeight: Int = 1920,
+    val createProjectBackground: CanvasBackgroundSettings = CanvasBackgroundSettings.defaultLightGrey(),
     val showExportSheet: Boolean = false,
+    val selectedExportFormat: ExportFormatOption = ExportFormatOption.MP4,
+    val exportState: ExportState = ExportState.Idle,
     val exportResolution: ExportResolution = ExportResolution.RES_1080P,
     val isExporting: Boolean = false,
     val activeExportFormat: String? = null,
@@ -215,6 +231,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
     private var activeGestureDirty: Boolean = false
+    private var activeExportJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -268,6 +285,66 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         syncLiveTransformsAt(project, 0L)
+    }
+
+    fun openCreateProjectPanel() {
+        _uiState.update {
+            it.copy(
+                showCreateProjectSheet = true,
+                createProjectConfig = ProjectExportConfig(),
+                createProjectAspectRatio = AspectRatioPreset.RATIO_9_16,
+                createProjectCustomWidth = 1080,
+                createProjectCustomHeight = 1920,
+                createProjectBackground = CanvasBackgroundSettings.defaultLightGrey()
+            )
+        }
+    }
+
+    fun dismissCreateProjectPanel() {
+        _uiState.update { it.copy(showCreateProjectSheet = false) }
+    }
+
+    fun updateCreateProjectConfig(config: ProjectExportConfig) {
+        _uiState.update { it.copy(createProjectConfig = config) }
+    }
+
+    fun setCreateProjectAspectRatio(preset: AspectRatioPreset) {
+        _uiState.update { it.copy(createProjectAspectRatio = preset) }
+    }
+
+    fun setCreateProjectCustomAspectRatio(width: Int, height: Int) {
+        _uiState.update {
+            it.copy(
+                createProjectAspectRatio = AspectRatioPreset.CUSTOM,
+                createProjectCustomWidth = width.coerceIn(100, 7680),
+                createProjectCustomHeight = height.coerceIn(100, 7680)
+            )
+        }
+    }
+
+    fun updateCreateProjectBackground(background: CanvasBackgroundSettings) {
+        _uiState.update { it.copy(createProjectBackground = background) }
+    }
+
+    fun confirmCreateProject(includeDemoClip: Boolean = true) {
+        val st = _uiState.value
+        val project = repository.createNewProject(
+            includeDemoClip = includeDemoClip,
+            aspectRatio = st.createProjectAspectRatio,
+            customAspectWidth = st.createProjectCustomWidth,
+            customAspectHeight = st.createProjectCustomHeight,
+            canvasBackground = st.createProjectBackground,
+            exportConfig = st.createProjectConfig
+        )
+        val updated = listOf(project) + st.projects
+        _uiState.update {
+            it.copy(
+                projects = updated,
+                showCreateProjectSheet = false
+            )
+        }
+        persistProjects()
+        openProject(project.id)
     }
 
     fun createAndOpenProject(includeDemoClip: Boolean = true) {
@@ -376,6 +453,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAspectRatio(preset: AspectRatioPreset) {
         updateActiveProject(pushUndo = true) { it.copy(aspectRatio = preset) }
+    }
+
+    fun setCustomAspectRatio(width: Int, height: Int) {
+        val safeW = width.coerceIn(100, 7680)
+        val safeH = height.coerceIn(100, 7680)
+        updateActiveProject(pushUndo = true) {
+            it.copy(
+                aspectRatio = AspectRatioPreset.CUSTOM,
+                customAspectWidth = safeW,
+                customAspectHeight = safeH
+            )
+        }
+    }
+
+    fun updateProjectExportConfig(config: ProjectExportConfig) {
+        updateActiveProject(pushUndo = false) { it.copy(exportConfig = config) }
+    }
+
+    fun updateProjectCanvasBackground(background: CanvasBackgroundSettings) {
+        updateActiveProject(pushUndo = false) { it.copy(canvasBackground = background) }
+        _uiState.update { it.copy(draftCanvasBackground = background) }
+    }
+
+    fun selectExportFormat(format: ExportFormatOption) {
+        _uiState.update { it.copy(selectedExportFormat = format) }
     }
 
     fun toggleFullscreenPreview() {
@@ -2505,7 +2607,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val targetLayer = state.selectedLayer
             ?: state.activeProject?.layers?.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
             ?: return
-        val projectRatio = state.activeProject?.aspectRatio?.ratio ?: 1f
+        val projectRatio = state.activeProject?.resolvedAspectRatio() ?: 1f
         val timeUs = state.playback.currentTimeUs
 
         _uiState.update { it.copy(isMaskAutoFitting = true, maskAutoFitMessage = null) }
@@ -3565,98 +3667,226 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Export Flow ----
 
     fun showExportSheet(show: Boolean) {
-        _uiState.update { it.copy(showExportSheet = show, exportMessage = null) }
+        if (!show && _uiState.value.exportState is ExportState.Running) {
+            return
+        }
+        _uiState.update {
+            it.copy(
+                showExportSheet = show,
+                exportMessage = null,
+                exportState = if (!show) ExportState.Idle else it.exportState
+            )
+        }
     }
 
-    fun runExport(resolution: String, fps: Int, format: String, estimatedMb: Float) {
-        val project = _uiState.value.activeProject ?: return
-        val isAudioOnly = format.contains("Audio", ignoreCase = true)
-        val resolvedExportBg = project.canvasBackground.resolveForExport(format)
-        val bgLabel = if (isAudioOnly) {
-            "Audio"
-        } else {
-            when (resolvedExportBg) {
-                CanvasExportBackground.TRANSPARENT -> "Transparent"
-                CanvasExportBackground.SOLID_BLACK -> "Black"
-                CanvasExportBackground.SOLID_COLOR -> "Solid Color"
-                CanvasExportBackground.BLUR -> "Blur"
-                CanvasExportBackground.IMAGE -> "Image"
-            }
+    fun resetExportState() {
+        if (_uiState.value.exportState is ExportState.Running) return
+        _uiState.update { it.copy(exportState = ExportState.Idle, exportMessage = null) }
+    }
+
+    fun cancelExport() {
+        activeExportJob?.cancel()
+        activeExportJob = null
+        _uiState.update {
+            it.copy(
+                isExporting = false,
+                activeExportFormat = null,
+                exportProgress = 0f,
+                exportMessage = null,
+                exportState = ExportState.Idle
+            )
         }
-        viewModelScope.launch {
+        showToast("Export cancelled")
+    }
+
+    fun runUnifiedExport(
+        capturePreview: (suspend () -> Bitmap?)? = null,
+        previewFrameSize: IntSize = IntSize.Zero
+    ) {
+        val st = _uiState.value
+        if (st.exportState is ExportState.Running) return
+        val project = st.activeProject ?: return
+        val cfg = project.exportConfig
+        val fmt = st.selectedExportFormat
+        val context = getApplication<Application>()
+        val startedAt = System.currentTimeMillis()
+        stopPlayback()
+
+        activeExportJob?.cancel()
+        activeExportJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isExporting = true,
-                    activeExportFormat = format,
+                    activeExportFormat = fmt.historyFormat,
                     exportProgress = 0f,
-                    exportMessage = if (isAudioOnly) {
-                        "Rendering ${project.name} ($format)..."
-                    } else {
-                        "Rendering ${project.name} ($bgLabel BG)..."
-                    }
+                    exportMessage = null,
+                    exportState = ExportState.Running(
+                        format = fmt,
+                        progress = 0.02f,
+                        stageLabel = when (fmt) {
+                            ExportFormatOption.PNG -> "Capturing current preview..."
+                            ExportFormatOption.MP4 -> "Preparing video export..."
+                            ExportFormatOption.AUDIO_ONLY -> "Scanning audio tracks..."
+                        },
+                        detailLabel = "${project.name} · ${fmt.label}",
+                        startedAtMillis = startedAt
+                    )
                 )
             }
-            val safeFps = fps.coerceAtLeast(1)
-            val totalFrames = ((project.endingPointUs.coerceAtLeast(1L) * safeFps.toLong()) / 1_000_000L)
-                .coerceAtLeast(1L)
-            val sampleSteps = 20
-            for (step in 1..sampleSteps) {
-                if (!isAudioOnly) {
-                    val frameIndex = ((step.toLong() * totalFrames) / sampleSteps.toLong())
-                        .coerceIn(0L, totalFrames)
-                    val frameTsUs = KeyframeInterpolationService.frameTimestampUs(frameIndex, safeFps)
-                    for (layer in project.layers) {
-                        val layerDurUs = layer.durationUs.coerceAtLeast(50_000L)
-                        val remappedTsUs = ClipSpeedCurveService.remapLayerTimestampUs(
-                            startTimeUs = layer.startTimeUs,
-                            timelineTimeUs = frameTsUs,
-                            speedMode = layer.speedMode,
-                            speedCurve = layer.speedCurve,
-                            effectiveOutputDurationUs = layerDurUs,
-                            trackSpanDurationUs = layerDurUs
+
+            try {
+                val result = when (fmt) {
+                    ExportFormatOption.PNG -> {
+                        val captured = capturePreview?.invoke()
+                            ?: throw IllegalStateException("Could not capture the current preview frame. Please try again.")
+                        ProjectMediaExporter.exportCurrentFrameAsPng(
+                            context = context,
+                            project = project,
+                            capturedPreview = captured,
+                            onProgress = { upd ->
+                                _uiState.update { cur ->
+                                    cur.copy(
+                                        exportProgress = upd.progress,
+                                        exportState = ExportState.Running(
+                                            format = fmt,
+                                            progress = upd.progress,
+                                            stageLabel = upd.stageLabel,
+                                            detailLabel = upd.detailLabel,
+                                            currentFrame = upd.currentFrame,
+                                            totalFrames = upd.totalFrames,
+                                            startedAtMillis = startedAt
+                                        )
+                                    )
+                                }
+                            }
                         )
-                        KeyframeInterpolationService.evaluateTrackAt(
-                            track = project.keyframeTracks[layer.id],
-                            timestampUs = remappedTsUs,
-                            fallbackTransform = layer.baseTransform
+                    }
+                    ExportFormatOption.MP4 -> {
+                        val fallbackBmp = runCatching { capturePreview?.invoke() }.getOrNull()
+                        val frameW = if (previewFrameSize.width > 0) previewFrameSize.width else (fallbackBmp?.width ?: 720)
+                        val frameH = if (previewFrameSize.height > 0) previewFrameSize.height else (fallbackBmp?.height ?: 1280)
+                        ProjectMediaExporter.exportMp4Video(
+                            context = context,
+                            project = project,
+                            previewFrameWidthPx = frameW,
+                            previewFrameHeightPx = frameH,
+                            fallbackPreviewBitmap = fallbackBmp,
+                            onProgress = { upd ->
+                                _uiState.update { cur ->
+                                    cur.copy(
+                                        exportProgress = upd.progress,
+                                        exportState = ExportState.Running(
+                                            format = fmt,
+                                            progress = upd.progress,
+                                            stageLabel = upd.stageLabel,
+                                            detailLabel = upd.detailLabel,
+                                            currentFrame = upd.currentFrame,
+                                            totalFrames = upd.totalFrames,
+                                            startedAtMillis = startedAt
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                    }
+                    ExportFormatOption.AUDIO_ONLY -> {
+                        ProjectMediaExporter.exportAudioOnly(
+                            context = context,
+                            project = project,
+                            onProgress = { upd ->
+                                _uiState.update { cur ->
+                                    cur.copy(
+                                        exportProgress = upd.progress,
+                                        exportState = ExportState.Running(
+                                            format = fmt,
+                                            progress = upd.progress,
+                                            stageLabel = upd.stageLabel,
+                                            detailLabel = upd.detailLabel,
+                                            currentFrame = upd.currentFrame,
+                                            totalFrames = upd.totalFrames,
+                                            startedAtMillis = startedAt
+                                        )
+                                    )
+                                }
+                            }
                         )
                     }
                 }
-                delay(70L)
-                _uiState.update { it.copy(exportProgress = step / sampleSteps.toFloat()) }
-            }
-            val entry = ExportHistoryEntry(
-                id = UUID.randomUUID().toString(),
-                projectName = project.name,
-                resolution = resolution,
-                fps = fps,
-                format = format,
-                exportedAtMillis = System.currentTimeMillis(),
-                sizeMb = estimatedMb,
-                backgroundMode = bgLabel
-            )
-            val nextExports = listOf(entry) + _uiState.value.exportHistory
-            repository.saveExports(nextExports)
-            val doneMessage = if (isAudioOnly) {
-                "Saved $format"
-            } else {
-                when (resolvedExportBg) {
-                    CanvasExportBackground.TRANSPARENT -> "Saved $format ($resolution · Transparent BG)"
-                    CanvasExportBackground.SOLID_BLACK -> "Saved $format ($resolution @ ${fps}fps · Black BG)"
-                    else -> "Saved $format ($resolution @ ${fps}fps)"
+
+                val bgLabel = if (fmt == ExportFormatOption.AUDIO_ONLY) {
+                    "Audio"
+                } else {
+                    when (project.canvasBackground.resolveForExport(fmt.historyFormat)) {
+                        CanvasExportBackground.TRANSPARENT -> "Transparent"
+                        CanvasExportBackground.SOLID_BLACK -> "Black"
+                        CanvasExportBackground.SOLID_COLOR -> "Solid Color"
+                        CanvasExportBackground.BLUR -> "Blur"
+                        CanvasExportBackground.IMAGE -> "Image"
+                    }
                 }
-            }
-            _uiState.update {
-                it.copy(
-                    isExporting = false,
-                    activeExportFormat = null,
-                    exportProgress = 1f,
-                    exportHistory = nextExports,
-                    exportMessage = doneMessage
+                val entry = ExportHistoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    projectName = project.name,
+                    resolution = if (fmt == ExportFormatOption.AUDIO_ONLY) cfg.sampleRateLabel else cfg.resolutionLabel,
+                    fps = if (fmt == ExportFormatOption.AUDIO_ONLY) 0 else cfg.frameRate,
+                    format = fmt.historyFormat,
+                    exportedAtMillis = System.currentTimeMillis(),
+                    sizeMb = result.sizeMb,
+                    backgroundMode = bgLabel
                 )
+                val nextExports = listOf(entry) + _uiState.value.exportHistory
+                repository.saveExports(nextExports)
+
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        activeExportFormat = null,
+                        exportProgress = 1f,
+                        exportHistory = nextExports,
+                        exportMessage = "Saved to ${result.galleryFolder}",
+                        exportState = ExportState.Success(
+                            format = fmt,
+                            uri = result.uri,
+                            displayName = result.displayName,
+                            galleryFolder = result.galleryFolder,
+                            specSummary = result.specSummary,
+                            fileSizeLabel = result.fileSizeLabel,
+                            durationLabel = result.durationLabel,
+                            mimeType = result.mimeType,
+                            previewBitmap = result.previewBitmap
+                        )
+                    )
+                }
+                showToast("Saved to ${result.galleryFolder}")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        activeExportFormat = null,
+                        exportProgress = 0f,
+                        exportMessage = e.message ?: "Export failed",
+                        exportState = ExportState.Error(
+                            format = fmt,
+                            message = e.message ?: "Export failed. Please try again."
+                        )
+                    )
+                }
+            } finally {
+                activeExportJob = null
             }
-            showToast("Export complete!")
         }
+    }
+
+    fun runExport(resolution: String, fps: Int, format: String, estimatedMb: Float) {
+        val mapped = when {
+            format.contains("Audio", ignoreCase = true) -> ExportFormatOption.AUDIO_ONLY
+            format.contains("PNG", ignoreCase = true) -> ExportFormatOption.PNG
+            else -> ExportFormatOption.MP4
+        }
+        _uiState.update { it.copy(selectedExportFormat = mapped) }
+        runUnifiedExport()
     }
 
     // ---- Helpers ----

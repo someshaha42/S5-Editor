@@ -21,7 +21,8 @@ enum class AspectRatioPreset(val label: String, val ratio: Float) {
     RATIO_4_5("4:5", 4f / 5f),
     RATIO_5_8("5.8", 9f / 19.5f),
     RATIO_3_4("3:4", 3f / 4f),
-    RATIO_4_3("4:3", 4f / 3f)
+    RATIO_4_3("4:3", 4f / 3f),
+    CUSTOM("Custom", 9f / 16f)
 }
 
 @Serializable
@@ -30,6 +31,54 @@ enum class ExportResolution(val label: String, val bitrateScale: Float) {
     RES_1080P("1080p", 1.0f),
     RES_1440P("1440p", 1.4f),
     RES_2160P("2160p", 1.8f)
+}
+
+@Serializable
+enum class ExportFormatOption(val label: String, val historyFormat: String) {
+    AUDIO_ONLY("Audio only", "AAC (.m4a)"),
+    MP4("MP4", "MP4"),
+    PNG("Save as Png", "Frame PNG")
+}
+
+@Serializable
+data class ProjectExportConfig(
+    val widthPx: Int = DEFAULT_WIDTH_PX,
+    val heightPx: Int = DEFAULT_HEIGHT_PX,
+    val frameRate: Int = DEFAULT_FRAME_RATE,
+    val videoBitrateMbps: Float = DEFAULT_VIDEO_BITRATE_MBPS,
+    val container: String = DEFAULT_CONTAINER,
+    val audioCodec: String = DEFAULT_AUDIO_CODEC,
+    val audioBitrateKbps: Int = DEFAULT_AUDIO_BITRATE_KBPS,
+    val sampleRateKhz: Int = DEFAULT_SAMPLE_RATE_KHZ,
+    val audioChannels: String = DEFAULT_AUDIO_CHANNELS
+) {
+    val resolutionLabel: String get() = "$widthPx × $heightPx"
+    val frameRateLabel: String get() = "$frameRate FPS"
+    val videoBitrateLabel: String
+        get() = if (videoBitrateMbps % 1f == 0f) {
+            "${videoBitrateMbps.toInt()} Mbps"
+        } else {
+            "%.1f Mbps".format(java.util.Locale.US, videoBitrateMbps)
+        }
+    val audioBitrateLabel: String get() = "$audioBitrateKbps kbps"
+    val sampleRateLabel: String get() = "$sampleRateKhz kHz"
+
+    companion object {
+        const val DEFAULT_WIDTH_PX = 1280
+        const val DEFAULT_HEIGHT_PX = 720
+        const val DEFAULT_FRAME_RATE = 50
+        const val DEFAULT_VIDEO_BITRATE_MBPS = 7.5f
+        const val DEFAULT_CONTAINER = "MP4"
+        const val DEFAULT_AUDIO_CODEC = "AAC-LC"
+        const val DEFAULT_AUDIO_BITRATE_KBPS = 192
+        const val DEFAULT_SAMPLE_RATE_KHZ = 48
+        const val DEFAULT_AUDIO_CHANNELS = "Stereo"
+    }
+}
+
+enum class ProjectPanelMode {
+    CREATE_PROJECT,
+    EDITOR_EXPORT
 }
 
 @Serializable
@@ -1068,9 +1117,10 @@ enum class CanvasExportBackground {
 
 @Serializable
 data class CanvasBackgroundSettings(
-    val mode: CanvasBackgroundMode = CanvasBackgroundMode.CHECKERBOARD,
-    val colorArgb: Long = 0xFF000000,
+    val mode: CanvasBackgroundMode = CanvasBackgroundMode.SOLID_COLOR,
+    val colorArgb: Long = LIGHT_GREY_ARGB,
     val blurLevel: Int = 2,
+    val blurIntensity: Float = 0.5f,
     val imageUri: String? = null
 ) {
     /**
@@ -1092,6 +1142,20 @@ data class CanvasBackgroundSettings(
             CanvasBackgroundMode.IMAGE -> CanvasExportBackground.IMAGE
         }
     }
+
+    companion object {
+        const val PURE_BLACK_ARGB: Long = 0xFF000000L
+        const val PURE_WHITE_ARGB: Long = 0xFFFFFFFFL
+        const val LIGHT_GREY_ARGB: Long = 0xFFD9D9D9L
+        const val GREEN_ARGB: Long = 0xFF00B13EL
+
+        fun defaultLightGrey(): CanvasBackgroundSettings = CanvasBackgroundSettings(
+            mode = CanvasBackgroundMode.SOLID_COLOR,
+            colorArgb = LIGHT_GREY_ARGB,
+            blurLevel = 2,
+            blurIntensity = 0.5f
+        )
+    }
 }
 
 @Serializable
@@ -1101,14 +1165,26 @@ data class EditorProject(
     val createdAtMillis: Long,
     val modifiedAtMillis: Long,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+    val customAspectWidth: Int = 1080,
+    val customAspectHeight: Int = 1920,
     val coverUri: String? = null,
     val layers: List<EditorLayer> = emptyList(),
     val keyframeTracks: Map<String, KeyframeTrack> = emptyMap(),
-    val canvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings(),
+    val canvasBackground: CanvasBackgroundSettings = CanvasBackgroundSettings.defaultLightGrey(),
+    val exportConfig: ProjectExportConfig = ProjectExportConfig(),
     val sizeKb: Double = 1.8
 ) {
     val endingPointUs: Long
         get() = layers.maxOfOrNull { it.endTimeUs }?.coerceAtLeast(1_000_000L) ?: 4_500_000L
+
+    fun resolvedAspectRatio(): Float = when (aspectRatio) {
+        AspectRatioPreset.CUSTOM -> {
+            val w = customAspectWidth.coerceAtLeast(1).toFloat()
+            val h = customAspectHeight.coerceAtLeast(1).toFloat()
+            (w / h).coerceIn(0.3f, 3.0f)
+        }
+        else -> aspectRatio.ratio.coerceIn(0.3f, 3.0f)
+    }
 }
 
 @Serializable

@@ -1,6 +1,12 @@
 package com.example.features.editor
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,21 +35,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Vignette
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,12 +84,13 @@ import com.example.core.effects.UnifiedEffectData
 import com.example.core.effects.UnifiedEffectsViewModel
 import com.example.core.emboss.EmbossEffectData
 import com.example.core.emboss.EmbossPreviewViewModel
+import com.example.core.export.ExportState
 import com.example.core.model.EditorMode
-import com.example.core.model.ExportResolution
 import com.example.core.model.LayerMaskShape
 import com.example.core.model.LayerType
 import com.example.core.model.OptionPanelType
 import com.example.core.model.OverlayScreen
+import com.example.core.model.ProjectPanelMode
 import com.example.core.model.TransformState
 import com.example.core.service.TimelineTrackingService
 import kotlin.math.roundToInt
@@ -99,7 +98,6 @@ import com.example.features.audiofx.EraserMaskScreen
 import com.example.features.editor.tools.BottomToolItem
 import com.example.features.editor.tools.CurveGraphToolButton
 import com.example.features.editor.tools.DeleteLayerToolButton
-import com.example.features.editor.tools.ExportPopupOverlay
 import com.example.features.editor.tools.FullscreenPlayerOverlay
 import com.example.features.editor.tools.KeyframeToolButton
 import com.example.features.editor.tools.PlayPauseToolButton
@@ -108,15 +106,10 @@ import com.example.features.editor.tools.RedoToolButton
 import com.example.features.editor.tools.SplitClipToolButton
 import com.example.features.editor.tools.UndoToolButton
 import com.example.features.graphs.SpeedGraphEditorScreen
-import com.example.features.panels.CanvasBackgroundSurface
 import com.example.features.panels.OptionPanelSection
-import com.example.features.panels.findCanvasReferenceLayer
+import com.example.features.panels.ProjectSettingsExportPanel
 import com.example.features.panels.tools.EmbossLayerSourceLoader
-import com.example.ui.components.AspectRatioSelectorButton
-import com.example.ui.components.GlossyRedPillButton
-import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
-import com.example.ui.theme.S5Red
 
 /**
  * Main Editor Screen orchestrating the 2-Mode Layout.
@@ -130,7 +123,6 @@ fun EditorScreen(
 ) {
     val project = state.activeProject ?: return
     val palette = LocalS5Palette.current
-    var showResolutionMenu by remember { mutableStateOf(false) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
     val canvasGestureBridge = rememberCanvasGestureBridge()
     var rootLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -204,7 +196,9 @@ fun EditorScreen(
         effectTargetLayer?.mediaUri,
         effectTargetLayer?.textStyle,
         effectTargetLayer?.drawingData,
-        project.aspectRatio
+        project.aspectRatio,
+        project.customAspectWidth,
+        project.customAspectHeight
     ) {
         if (!isEffectModeActive) {
             effectSourceBitmap = null
@@ -219,7 +213,7 @@ fun EditorScreen(
                 context = context,
                 layer = target,
                 maxDecodeDim = 900,
-                targetAspectRatio = project.aspectRatio.ratio
+                targetAspectRatio = project.resolvedAspectRatio()
             )
         } else {
             EmbossLayerSourceLoader.loadDemoSampleBitmap(context)
@@ -258,7 +252,11 @@ fun EditorScreen(
         when {
             isPickerEyedropperActive -> pendingPickerEyedropperCallback = null
             state.activeOverlay != OverlayScreen.NONE -> viewModel.closeOverlay()
-            state.showExportSheet -> viewModel.showExportSheet(false)
+            state.showExportSheet -> when (state.exportState) {
+                is ExportState.Running -> viewModel.cancelExport()
+                is ExportState.Success, is ExportState.Error -> viewModel.resetExportState()
+                ExportState.Idle -> viewModel.showExportSheet(false)
+            }
             isEffectModeActive && state.isEffectSettingsOpen -> viewModel.backToEffectGallery()
             state.editorMode == EditorMode.OPTION_PANEL -> {
                 unifiedEffectsViewModel.clearPreview()
@@ -316,178 +314,8 @@ fun EditorScreen(
         } else {
             project.canvasBackground
         }
-        val bgReferenceLayer = remember(project.layers) {
-            findCanvasReferenceLayer(project.layers)
-        }
-
         Column(modifier = Modifier.fillMaxSize()) {
-            // BAR 1 — TOP BAR (Hidden in fullscreen preview for true edge-to-edge playback)
-            if (!state.isFullscreenPreview) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .background(palette.barSurface)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Position 1: Exit Button
-                    IconButton(
-                        onClick = { viewModel.goHome() },
-                        modifier = Modifier.testTag("editor_exit_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.cd_close),
-                            tint = palette.textPrimary
-                        )
-                    }
-
-                    // Position 2: Compact Canvas Background Preview Box + Arrow
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { viewModel.openOptionPanel(OptionPanelType.CANVAS_BACKGROUND) }
-                            .testTag("editor_canvas_bg_selector"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.cardSurface)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (state.activeOptionPanel == OptionPanelType.CANVAS_BACKGROUND) {
-                                        palette.selectionBorder
-                                    } else {
-                                        palette.borderSubtle
-                                    },
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .padding(start = 5.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
-                            ) {
-                                CanvasBackgroundSurface(
-                                    background = activeCanvasBackground,
-                                    referenceLayer = bgReferenceLayer,
-                                    tileSizeDp = 5.dp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Select canvas background",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Position 3 (Centered): Dynamic Canvas Aspect Ratio Selector
-                    AspectRatioSelectorButton(
-                        currentPreset = project.aspectRatio,
-                        onSelectPreset = { viewModel.setAspectRatio(it) }
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Position 4: Resolution Selector
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showResolutionMenu = true }
-                                .testTag("editor_resolution_selector"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.cardSurface)
-                                    .border(1.dp, palette.borderSubtle.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 7.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = state.exportResolution.label,
-                                    color = palette.textPrimary,
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    maxLines = 1
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Select export resolution",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showResolutionMenu,
-                            onDismissRequest = { showResolutionMenu = false },
-                            modifier = Modifier.background(palette.cardElevated)
-                        ) {
-                            ExportResolution.entries.forEach { res ->
-                                val selected = res == state.exportResolution
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = S5Red,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = res.label,
-                                                color = if (selected) S5Red else palette.textPrimary,
-                                                fontFamily = JetBrainsMonoFont,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    },
-                                    onClick = {
-                                        showResolutionMenu = false
-                                        viewModel.setExportResolution(res)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Position 5: Export Button
-                    GlossyRedPillButton(
-                        text = "Export",
-                        icon = Icons.Rounded.Upload,
-                        height = 32.dp,
-                        fontSize = 11f,
-                        onClick = { viewModel.showExportSheet(true) },
-                        modifier = Modifier.testTag("editor_export_button")
-                    )
-                }
-            }
-
-            // Workspace area (bars 2-5)
+            // Workspace area (bars 2-5) — top bar removed to maximize live canvas area
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -714,7 +542,7 @@ fun EditorScreen(
                                             depthPreviewViewModel.cancelPreviewJobOnly()
                                             embossPreviewViewModel.cancelPreviewJobOnly()
 
-                                            val targetAspect = project.aspectRatio.ratio
+                                            val targetAspect = project.resolvedAspectRatio()
                                             when {
                                                 draftUnified.type != null -> {
                                                     val liveFrame = unifiedEffectsUiState.previewFrame
@@ -1012,7 +840,7 @@ fun EditorScreen(
             }
         }
 
-        // BAR 6 — FLOATING BOTTOM TOOLBAR (Horizontally paged: Row 1 has original 6 tabs, Row 2 has Effect)
+        // BAR 6 — FLOATING BOTTOM TOOLBAR (Horizontally paged: Export is first on Page 0)
         if (!state.isFullscreenPreview && state.editorMode == EditorMode.NORMAL) {
             Column(
                 modifier = Modifier
@@ -1074,6 +902,9 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
+                            BottomToolItem(Icons.Rounded.Upload, stringResource(R.string.tool_export), "tool_export") {
+                                viewModel.showExportSheet(true)
+                            }
                             BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {
                                 viewModel.openOptionPanel(OptionPanelType.MEDIA)
                             }
@@ -1089,9 +920,6 @@ fun EditorScreen(
                             BottomToolItem(Icons.Rounded.Brush, stringResource(R.string.tool_drawing), "tool_drawing") {
                                 viewModel.openOptionPanel(OptionPanelType.DRAWING)
                             }
-                            BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
-                                viewModel.openOptionPanel(OptionPanelType.SHADOW)
-                            }
                         }
                     } else {
                         Row(
@@ -1099,8 +927,11 @@ fun EditorScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start)
                         ) {
+                            BottomToolItem(Icons.Rounded.Layers, stringResource(R.string.tool_shadow), "tool_shadow") {
+                                viewModel.openOptionPanel(OptionPanelType.SHADOW)
+                            }
                             BottomToolItem(Icons.Rounded.AutoAwesome, stringResource(R.string.tool_effect), "tool_effect") {
                                 viewModel.openOptionPanel(OptionPanelType.EFFECT)
                             }
@@ -1150,16 +981,38 @@ fun EditorScreen(
             OverlayScreen.NONE -> Unit
         }
 
-        // Export Popup Dialog (dedicated file: ExportTool.kt)
-        if (state.showExportSheet) {
-            ExportPopupOverlay(
-                selectedResolution = state.exportResolution,
+        // Full-screen Project Settings & Real Export Modal (animated slide-up, real 0%–100% progress screen)
+        AnimatedVisibility(
+            visible = state.showExportSheet,
+            enter = slideInVertically(tween(260)) { it / 6 } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(220)) { it / 6 } + fadeOut(tween(180)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(28f)
+        ) {
+            ProjectSettingsExportPanel(
+                mode = ProjectPanelMode.EDITOR_EXPORT,
+                config = project.exportConfig,
+                aspectRatio = project.aspectRatio,
+                customWidth = project.customAspectWidth,
+                customHeight = project.customAspectHeight,
                 canvasBackground = project.canvasBackground,
-                onSelectResolution = { viewModel.setExportResolution(it) },
-                isExporting = state.isExporting,
-                progress = state.exportProgress,
-                message = state.exportMessage,
-                onRunExport = { res, fps, fmt, mb -> viewModel.runExport(res, fps, fmt, mb) },
+                selectedFormat = state.selectedExportFormat,
+                exportState = state.exportState,
+                onUpdateConfig = { viewModel.updateProjectExportConfig(it) },
+                onSelectAspectRatio = { viewModel.setAspectRatio(it) },
+                onApplyCustomAspectRatio = { w, h -> viewModel.setCustomAspectRatio(w, h) },
+                onUpdateCanvasBackground = { viewModel.updateProjectCanvasBackground(it) },
+                onSelectFormat = { viewModel.selectExportFormat(it) },
+                onExportClick = {
+                    viewModel.runUnifiedExport(
+                        capturePreview = { canvasGestureBridge.capturePreviewBitmap?.invoke() },
+                        previewFrameSize = canvasGestureBridge.canvasFrameSize
+                    )
+                },
+                onCancelExport = { viewModel.cancelExport() },
+                onResetExportState = { viewModel.resetExportState() },
+                onExitToHome = { viewModel.goHome() },
                 onDismiss = { viewModel.showExportSheet(false) }
             )
         }

@@ -78,7 +78,17 @@ class ProjectRepository(private val context: Context) {
         }
     }
 
-    fun createNewProject(name: String? = null, includeDemoClip: Boolean = false): EditorProject {
+    fun createNewProject(
+        name: String? = null,
+        includeDemoClip: Boolean = false,
+        aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
+        customAspectWidth: Int = 1080,
+        customAspectHeight: Int = 1920,
+        canvasBackground: com.example.core.model.CanvasBackgroundSettings =
+            com.example.core.model.CanvasBackgroundSettings.defaultLightGrey(),
+        exportConfig: com.example.core.model.ProjectExportConfig =
+            com.example.core.model.ProjectExportConfig()
+    ): EditorProject {
         val now = System.currentTimeMillis()
         val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date(now))
         val layers = if (includeDemoClip) {
@@ -104,8 +114,12 @@ class ProjectRepository(private val context: Context) {
             name = name ?: dateStamp,
             createdAtMillis = now,
             modifiedAtMillis = now,
-            aspectRatio = AspectRatioPreset.RATIO_9_16,
+            aspectRatio = aspectRatio,
+            customAspectWidth = customAspectWidth,
+            customAspectHeight = customAspectHeight,
             layers = layers,
+            canvasBackground = canvasBackground,
+            exportConfig = exportConfig,
             sizeKb = if (includeDemoClip) 12.4 else 1.8
         )
     }

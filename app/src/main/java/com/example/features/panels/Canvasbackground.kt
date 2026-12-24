@@ -144,23 +144,27 @@ fun CanvasBackgroundSurface(
             }
         }
         CanvasBackgroundMode.BLUR -> {
-            val blurRadius = CanvasBackgroundBlurSteps[
-                background.blurLevel.coerceIn(0, CanvasBackgroundBlurSteps.lastIndex)
-            ]
+            val intensity = background.blurIntensity.coerceIn(0f, 1f)
+            val blurRadius = if (intensity <= 0.005f) {
+                0.dp
+            } else {
+                (intensity * 44f).dp
+            }
+            val blurModifier = if (blurRadius > 0.dp) modifier.blur(blurRadius) else modifier
             val blurSourceUri = background.imageUri ?: referenceLayer?.mediaUri
             if (!blurSourceUri.isNullOrBlank()) {
                 AsyncImage(
                     model = blurSourceUri,
                     contentDescription = "Blurred canvas background",
                     contentScale = ContentScale.Crop,
-                    modifier = modifier.blur(blurRadius)
+                    modifier = blurModifier
                 )
             } else if (referenceLayer?.useDemoArt == true || referenceLayer == null) {
                 Image(
                     painter = painterResource(R.drawable.img_demo_scene),
                     contentDescription = "Blurred canvas background",
                     contentScale = ContentScale.Crop,
-                    modifier = modifier.blur(blurRadius)
+                    modifier = blurModifier
                 )
             } else {
                 Box(

@@ -243,6 +243,27 @@ fun CanvasPreviewSection(
     var mediaLoadVersion by remember { mutableStateOf(0) }
     var activeMaskEraseStroke by remember { mutableStateOf<MaskStroke?>(null) }
 
+    androidx.compose.runtime.DisposableEffect(gestureBridge, canvasCaptureLayer) {
+        gestureBridge.capturePreviewBitmap = {
+            if (canvasIntSize.width <= 0 || canvasIntSize.height <= 0) {
+                null
+            } else {
+                withFrameNanos { }
+                runCatching {
+                    val raw = canvasCaptureLayer.toImageBitmap().asAndroidBitmap()
+                    if (raw.config == android.graphics.Bitmap.Config.HARDWARE || !raw.isMutable) {
+                        raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    } else {
+                        raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    }
+                }.getOrNull()
+            }
+        }
+        onDispose {
+            gestureBridge.capturePreviewBitmap = null
+        }
+    }
+
     val isMaskEyedropperOn = activeOptionPanel == OptionPanelType.DRAWING && drawingState?.isMaskEyedropperActive == true
     val needsEyedropperSample = isEyedropperActive ||
         isMaskEyedropperOn ||
@@ -350,7 +371,7 @@ fun CanvasPreviewSection(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
-            val targetRatio = project.aspectRatio.ratio.coerceIn(0.3f, 3.0f)
+            val targetRatio = project.resolvedAspectRatio().coerceIn(0.3f, 3.0f)
             val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else 1f
             val canvasModifier = if (containerRatio > targetRatio) {
                 Modifier.fillMaxHeight().aspectRatio(targetRatio)
@@ -518,7 +539,7 @@ fun CanvasPreviewSection(
                             if (!skipForLiveDrawing) {
                                 LayerObjectNode(
                                     layer = displayLayer,
-                                    projectAspectRatio = project.aspectRatio.ratio,
+                                    projectAspectRatio = project.resolvedAspectRatio(),
                                     liveTransformsState = liveTransformsState,
                                     filter = effectiveFilter,
                                     shadowEffects = effectiveShadow,

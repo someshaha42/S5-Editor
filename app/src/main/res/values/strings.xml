@@ -27,6 +27,7 @@
     <string name="tool_eq">EQ</string>
     <string name="tool_eraser">Eraser</string>
     <string name="tool_volume">Volume</string>
+    <string name="tool_export">Export</string>
     <string name="action_apply">Apply</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_reset">Reset</string>
@@ -62,4 +63,19 @@
     <string name="cd_duplicate_layer">Duplicate selected layer</string>
     <string name="cd_flip_layer">Flip layer horizontally</string>
     <string name="cd_resize_layer">Resize layer</string>
+    <string name="panel_aspect_ratio">Aspect Ratio</string>
+    <string name="panel_canvas_background">Canvas Background</string>
+    <string name="panel_intensity">Intensity</string>
+    <string name="panel_create_project">Create Project</string>
+    <string name="panel_export">Export</string>
+    <string name="panel_home">Home</string>
+    <string name="panel_settings_export_title">Settings &amp; Export</string>
+    <string name="export_processing_title">Exporting</string>
+    <string name="export_complete_title">Saved to Gallery</string>
+    <string name="export_error_title">Export Failed</string>
+    <string name="export_cancel">Cancel Export</string>
+    <string name="export_share">Share</string>
+    <string name="export_open_gallery">Open</string>
+    <string name="export_retry">Retry</string>
+    <string name="export_back_settings">Back to Settings</string>
 </resources>

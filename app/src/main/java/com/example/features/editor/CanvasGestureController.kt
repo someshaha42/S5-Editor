@@ -40,6 +40,7 @@ class CanvasGestureBridge {
     var canvasFrameBoundsInRoot: Rect = Rect.Zero
     var canvasFrameSize: IntSize by mutableStateOf(IntSize.Zero)
     val measuredTextSizes = mutableStateMapOf<String, IntSize>()
+    var capturePreviewBitmap: (suspend () -> android.graphics.Bitmap?)? = null
 
     fun resolveBaseSize(layer: EditorLayer, canvasSize: SelectionService.Size2D): SelectionService.Size2D {
         return if (layer.type == LayerType.TEXT) {
