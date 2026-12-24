@@ -139,6 +139,7 @@ fun OptionPanelSection(
     onSelectTransformRotationAxis: (TransformRotationAxis) -> Unit = {},
     onToggleTransformScaleLinked: () -> Unit = {},
     onUpdateDraftTransform: (TransformState) -> Unit = {},
+    onResetActiveTransform: () -> Unit = {},
     onUpdateDrawingState: (DrawingEditorState) -> Unit = {},
     onDrawingUndo: () -> Unit = {},
     onDrawingRedo: () -> Unit = {},
@@ -273,6 +274,19 @@ fun OptionPanelSection(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (panel == OptionPanelType.TRANSFORM) {
+                    IconButton(
+                        onClick = onResetActiveTransform,
+                        modifier = Modifier.testTag("transform_header_reset")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = stringResource(R.string.action_reset),
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
                 if (panel == OptionPanelType.DRAWING) {
                     IconButton(
                         onClick = onDrawingClear,

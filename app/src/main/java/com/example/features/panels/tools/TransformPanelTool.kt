@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,10 +74,12 @@ import com.example.core.model.TransformRotationAxis
 import com.example.core.model.TransformState
 import com.example.core.model.TransformToolTab
 import com.example.core.service.SelectionService
+import com.example.core.service.TransformDialService
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -392,6 +396,9 @@ private fun RotateTransformContent(
         TransformRotationAxis.Y -> transform.rotationYDeg
         TransformRotationAxis.Z -> transform.rotationDeg
     }
+    val dialAngleDeg = TransformDialService.layerToDialDegrees(currentAngle, rotationAxis)
+    val haptic = LocalHapticFeedback.current
+    val latestHaptic by rememberUpdatedState(haptic)
     var lastPointerAngleDeg by remember { mutableFloatStateOf(0f) }
 
     Column(
@@ -447,21 +454,39 @@ private fun RotateTransformContent(
                             atan2((down.position.y - cy).toDouble(), (down.position.x - cx).toDouble())
                         ).toFloat()
 
+                        val startLayerAngle = when (latestAxis) {
+                            TransformRotationAxis.X -> latestTransform.rotationXDeg
+                            TransformRotationAxis.Y -> latestTransform.rotationYDeg
+                            TransformRotationAxis.Z -> latestTransform.rotationDeg
+                        }
+                        val detentSession = TransformDialService.DialDetentSession(
+                            startDialDeg = TransformDialService.layerToDialDegrees(startLayerAngle, latestAxis)
+                        )
+
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                             if (change == null || !change.pressed) break
                             change.consume()
+                            val dx = change.position.x - cx
+                            val dy = change.position.y - cy
+                            if (dx * dx + dy * dy < 100f) continue
                             val nextPointerAngleDeg = Math.toDegrees(
-                                atan2((change.position.y - cy).toDouble(), (change.position.x - cx).toDouble())
+                                atan2(dy.toDouble(), dx.toDouble())
                             ).toFloat()
                             val deltaDeg = SelectionService.unwrapAngleDeltaDeg(lastPointerAngleDeg, nextPointerAngleDeg)
                             lastPointerAngleDeg = nextPointerAngleDeg
+
+                            val step = detentSession.step(deltaDeg, change.uptimeMillis)
+                            if (step.justLatchedDetent) {
+                                latestHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            val nextLayerAngle = TransformDialService.dialToLayerDegrees(step.dialAngleDeg, latestAxis)
                             val t = latestTransform
                             val updated = when (latestAxis) {
-                                TransformRotationAxis.X -> t.copy(rotationXDeg = t.rotationXDeg + deltaDeg)
-                                TransformRotationAxis.Y -> t.copy(rotationYDeg = t.rotationYDeg + deltaDeg)
-                                TransformRotationAxis.Z -> t.copy(rotationDeg = t.rotationDeg + deltaDeg)
+                                TransformRotationAxis.X -> t.copy(rotationXDeg = nextLayerAngle)
+                                TransformRotationAxis.Y -> t.copy(rotationYDeg = nextLayerAngle)
+                                TransformRotationAxis.Z -> t.copy(rotationDeg = nextLayerAngle)
                             }
                             latestOnUpdate(updated)
                         }
@@ -483,8 +508,13 @@ private fun RotateTransformContent(
                     style = Stroke(width = trackStroke)
                 )
 
-                // Golden progress arc showing swept angle (wraps within 360° visually)
-                val sweep = (currentAngle % 360f)
+                // Golden progress arc showing wheel sweep (1 full wheel turn = 180° X/Y or 360° Z)
+                val rawMod = dialAngleDeg % 360f
+                val sweep = when {
+                    dialAngleDeg > 0f && abs(rawMod) < 0.01f -> 360f
+                    dialAngleDeg < 0f && abs(rawMod) < 0.01f -> -360f
+                    else -> rawMod
+                }
                 drawArc(
                     color = TransformAccentGold,
                     startAngle = 0f,

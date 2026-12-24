@@ -796,6 +796,7 @@ fun EditorScreen(
                                     onSelectTransformRotationAxis = { viewModel.selectTransformRotationAxis(it) },
                                     onToggleTransformScaleLinked = { viewModel.toggleTransformScaleLinked() },
                                     onUpdateDraftTransform = { viewModel.updateDraftTransform(it) },
+                                    onResetActiveTransform = { viewModel.resetActiveTransformTab() },
                                     onUpdateDrawingState = { viewModel.updateDrawingEditorState(it) },
                                     onDrawingUndo = { viewModel.undoDrawingStroke() },
                                     onDrawingRedo = { viewModel.redoDrawingStroke() },

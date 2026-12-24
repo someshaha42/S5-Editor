@@ -54,7 +54,7 @@ object KeyframeInterpolationService {
     private fun lerpAngleDouble(startDeg: Float, endDeg: Float, progress: Double): Float {
         val s = finiteDouble(startDeg, 0.0)
         val e = finiteDouble(endDeg, 0.0)
-        val result = if (abs(e - s) > 360.0) {
+        val result = if (abs(e - s) >= 360.0) {
             lerpDouble(s, e, progress)
         } else {
             lerpAngleShortestDouble(s, e, progress)

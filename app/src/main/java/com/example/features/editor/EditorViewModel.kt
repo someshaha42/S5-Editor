@@ -2193,6 +2193,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         transformStateService.set(layer.id, sanitized)
     }
 
+    fun resetActiveTransformTab() {
+        val state = _uiState.value
+        val current = state.draftTransform
+        val reset = when (state.transformTab) {
+            TransformToolTab.MOVE -> when (state.transformMoveAxis) {
+                TransformMoveAxis.XY -> current.copy(positionX = 0f, positionY = 0f)
+                TransformMoveAxis.Z -> current.copy(positionZ = 0f)
+            }
+            TransformToolTab.ROTATE -> when (state.transformRotationAxis) {
+                TransformRotationAxis.X -> current.copy(rotationXDeg = 0f)
+                TransformRotationAxis.Y -> current.copy(rotationYDeg = 0f)
+                TransformRotationAxis.Z -> current.copy(rotationDeg = 0f)
+            }
+            TransformToolTab.SCALE -> current.copy(scaleX = 1f, scaleY = 1f)
+        }
+        updateDraftTransform(reset)
+    }
+
     fun updateDraftFade(fadeIn: Float, fadeOut: Float) {
         _uiState.update { it.copy(draftFadeIn = fadeIn, draftFadeOut = fadeOut) }
     }
