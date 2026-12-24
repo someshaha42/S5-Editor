@@ -371,7 +371,7 @@ fun CanvasPreviewSection(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             val targetRatio = project.resolvedAspectRatio().coerceIn(0.3f, 3.0f)

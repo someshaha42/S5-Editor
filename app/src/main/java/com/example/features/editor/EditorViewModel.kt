@@ -124,7 +124,8 @@ data class S5UiState(
     val activeOverlay: OverlayScreen = OverlayScreen.NONE,
     val isFullscreenPreview: Boolean = false,
     val isLayoutAdjustMode: Boolean = false,
-    val splitterFraction: Float = 0.62f,
+    val splitterFraction: Float = 0.65f,
+    val optionSplitterFraction: Float = 0.44f,
     val timelineZoomPxPerSec: Float = 68f,
     val playback: PlaybackState = PlaybackState(),
     val settings: EditorSettings = EditorSettings(),
@@ -490,8 +491,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dragSplitterBy(deltaFraction: Float) {
         _uiState.update { state ->
-            if (state.editorMode == EditorMode.OPTION_PANEL) state
-            else state.copy(splitterFraction = (state.splitterFraction + deltaFraction).coerceIn(0.28f, 0.78f))
+            if (!deltaFraction.isFinite()) return@update state
+            if (state.editorMode == EditorMode.OPTION_PANEL) {
+                state.copy(optionSplitterFraction = (state.optionSplitterFraction + deltaFraction).coerceIn(0.28f, 0.64f))
+            } else {
+                state.copy(splitterFraction = (state.splitterFraction + deltaFraction).coerceIn(0.28f, 0.78f))
+            }
         }
     }
 

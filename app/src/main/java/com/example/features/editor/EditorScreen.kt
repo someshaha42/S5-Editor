@@ -101,7 +101,6 @@ import com.example.features.editor.tools.DeleteLayerToolButton
 import com.example.features.editor.tools.FullscreenPlayerOverlay
 import com.example.features.editor.tools.KeyframeToolButton
 import com.example.features.editor.tools.PlayPauseToolButton
-import com.example.features.editor.tools.RedBeadedSplitterBar
 import com.example.features.editor.tools.RedoToolButton
 import com.example.features.editor.tools.SplitClipToolButton
 import com.example.features.editor.tools.UndoToolButton
@@ -325,7 +324,7 @@ fun EditorScreen(
                 val isOptionMode = state.editorMode == EditorMode.OPTION_PANEL
                 val canvasWeight = when {
                     state.isFullscreenPreview -> 1f
-                    isOptionMode -> 0.44f
+                    isOptionMode -> state.optionSplitterFraction.coerceIn(0.28f, 0.64f)
                     else -> state.splitterFraction.coerceIn(0.28f, 0.78f)
                 }
 
@@ -409,39 +408,23 @@ fun EditorScreen(
                 )
 
                 if (!state.isFullscreenPreview) {
-                    // BAR 5 — SPLITTER BAR (dedicated file: SplitterBarTool.kt)
-                    RedBeadedSplitterBar(
-                        isLocked = isOptionMode,
-                        onDragDeltaPx = { deltaPx -> viewModel.dragSplitterBy(deltaPx / workspaceHeightPx) },
-                        onToggleFullscreen = { viewModel.toggleFullscreenPreview() }
-                    )
-
-                    // Lower workspace: Control Bar is ALWAYS visible above BOTH Timeline and every Option Panel.
+                    // Lower workspace: Control Bar sits cleanly right under Canvas (no splitter line or gap).
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight((1f - canvasWeight).coerceAtLeast(0.32f))
+                            .weight((1f - canvasWeight).coerceAtLeast(0.22f))
                     ) {
-                        // BAR 3 — CONTROL BAR (Always visible: Undo, Redo, Delete | Play/Pause + Time | Split, Keyframe, Curve Graph)
+                        // BAR 3 — SINGLE-LINE CONTROL BAR: Undo, Redo, Delete | [ Play/Fullscreen | Stretch ] | Split, Keyframe, Curve Graph
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp)
+                                .height(48.dp)
                                 .background(palette.barSurface)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(palette.divider)
-                            )
-                            // Left 3 controls: Undo, Redo, Delete
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth(0.5f)
-                                    .padding(end = 34.dp),
+                                    .fillMaxSize()
+                                    .padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 UndoToolButton(
@@ -458,26 +441,16 @@ fun EditorScreen(
                                     onClick = { viewModel.deleteSelectedLayer() },
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
 
-                            // Center Play/Pause + Time Readout
-                            PlayPauseToolButton(
-                                isPlaying = state.playback.isPlaying,
-                                currentTimeUs = state.playback.currentTimeUs,
-                                onTogglePlayPause = { viewModel.togglePlayPause() },
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .zIndex(2f)
-                            )
+                                PlayPauseToolButton(
+                                    isPlaying = state.playback.isPlaying,
+                                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                                    onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
+                                    onDragSplitterDeltaPx = { deltaPx ->
+                                        viewModel.dragSplitterBy(deltaPx / workspaceHeightPx)
+                                    }
+                                )
 
-                            // Right 3 controls: Split, Keyframe Add/Remove, Curve Graph
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .fillMaxWidth(0.5f)
-                                    .padding(start = 34.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
                                 SplitClipToolButton(
                                     onClick = { viewModel.splitSelectedLayerAtPlayhead() },
                                     modifier = Modifier.weight(1f)
@@ -499,6 +472,14 @@ fun EditorScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(palette.divider)
+                            )
                         }
 
                         if (isOptionMode && state.activeOptionPanel != null) {

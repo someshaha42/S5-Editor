@@ -35,9 +35,9 @@ fun KeyframeToolButton(
             color = palette.textPrimary,
             isRemoveMode = isRemoveMode,
             modifier = if (isRemoveMode) {
-                Modifier.size(width = 42.dp, height = 44.dp)
+                Modifier.size(width = 28.dp, height = 28.dp)
             } else {
-                Modifier.size(width = 30.dp, height = 34.dp)
+                Modifier.size(width = 24.dp, height = 26.dp)
             }
         )
     }

@@ -334,7 +334,6 @@ fun TimelineBarSection(
                         enabled = draggingLayerId == null && activeTrimLayerId == null && !isPinchZooming,
                         overscrollEffect = null
                     )
-                    .padding(top = 4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxHeight(),
