@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.export.AppExportManager
+import com.example.core.export.ExportCacheStore
 import com.example.core.export.ExportState
 import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectType
@@ -426,6 +427,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteProject(projectId: String) {
+        ExportCacheStore.deleteProjectCache(getApplication(), projectId)
         _uiState.update { state ->
             val remaining = state.projects.filterNot { it.id == projectId }
             state.copy(

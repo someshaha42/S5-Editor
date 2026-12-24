@@ -215,8 +215,65 @@ object ProjectMediaExporter {
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
         val tempFinalFile = File(context.cacheDir, buildFileName(project.name, "mp4"))
 
+        val exportFingerprint = ExportCacheStore.computeFingerprint(project)
+
         var thumbnail: Bitmap? = null
         try {
+            // FAST PATH 0: No project changes since last export -> copy cached MP4 directly without re-rendering!
+            val cachedEntry = ExportCacheStore.findMatchingCachedFile(context, project.id, exportFingerprint)
+            if (cachedEntry != null) {
+                val copyResult = runCatching {
+                    val fileName = tempFinalFile.name
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = 0.35f,
+                            stageLabel = "Copying previous export...",
+                            detailLabel = "No edits detected · $specSummary",
+                            currentFrame = 0,
+                            totalFrames = totalFrames
+                        )
+                    )
+                    val savedUri = saveFileToMediaStore(
+                        context = context,
+                        sourceFile = cachedEntry.mp4File,
+                        displayName = fileName,
+                        mimeType = "video/mp4",
+                        relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
+                        mediaType = MediaStoreType.VIDEO
+                    )
+                    val sizeBytes = cachedEntry.mp4File.length().coerceAtLeast(1L)
+                    val thumb = fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
+                        ?: grabQuickVideoThumbnail(cachedEntry.mp4File)
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = 1f,
+                            stageLabel = "Copied to Gallery!",
+                            detailLabel = fileName,
+                            currentFrame = totalFrames,
+                            totalFrames = totalFrames
+                        )
+                    )
+                    ExportOutputResult(
+                        uri = savedUri,
+                        displayName = fileName,
+                        galleryFolder = "Movies/$GALLERY_ALBUM",
+                        specSummary = cachedEntry.specSummary.ifBlank { specSummary },
+                        sizeBytes = sizeBytes,
+                        sizeMb = sizeBytes / (1024f * 1024f),
+                        mimeType = "video/mp4",
+                        durationLabel = formatDuration(cachedEntry.durationUs),
+                        previewBitmap = thumb
+                    )
+                }.getOrElse { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    ExportCacheStore.deleteProjectCache(context, project.id)
+                    null
+                }
+                if (copyResult != null) {
+                    return@withContext copyResult
+                }
+            }
+
             // FAST PATH 1: Direct MP4 stream-copy to local file, then publish safely to MediaStore
             val directRemuxLayer = FastGlVideoExporter.canDirectRemuxVideo(
                 context = context,
@@ -273,6 +330,14 @@ object ProjectMediaExporter {
                         mimeType = "video/mp4",
                         relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
                         mediaType = MediaStoreType.VIDEO
+                    )
+                    ExportCacheStore.saveCachedExport(
+                        context = context,
+                        projectId = project.id,
+                        fingerprint = exportFingerprint,
+                        sourceMp4 = tempFinalFile,
+                        specSummary = specSummary,
+                        durationUs = actualDurUs
                     )
                     val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
                     thumbnail = fallbackPreviewBitmap?.let { createThumbnail(it, 720) }
@@ -469,6 +534,14 @@ object ProjectMediaExporter {
                     relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
                     mediaType = MediaStoreType.VIDEO
                 )
+                ExportCacheStore.saveCachedExport(
+                    context = context,
+                    projectId = project.id,
+                    fingerprint = exportFingerprint,
+                    sourceMp4 = tempFinalFile,
+                    specSummary = specSummary,
+                    durationUs = durationUs
+                )
                 uri to tempFinalFile.length().coerceAtLeast(1L)
             } else {
                 val src = if (hasAudio) tempVideoOnly else tempFinalFile
@@ -488,6 +561,14 @@ object ProjectMediaExporter {
                     mimeType = "video/mp4",
                     relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
                     mediaType = MediaStoreType.VIDEO
+                )
+                ExportCacheStore.saveCachedExport(
+                    context = context,
+                    projectId = project.id,
+                    fingerprint = exportFingerprint,
+                    sourceMp4 = src,
+                    specSummary = specSummary,
+                    durationUs = durationUs
                 )
                 uri to src.length().coerceAtLeast(1L)
             }
