@@ -65,9 +65,9 @@ object FastGlVideoExporter {
         project: EditorProject,
         outW: Int,
         outH: Int,
-        targetFps: Int = 30,
+        targetFps: Int = 25,
         targetAudioChannels: Int = 2,
-        targetAudioSampleRate: Int = 48_000
+        targetAudioSampleRate: Int = 44_100
     ): EditorLayer? {
         val visibleVisuals = project.layers.filter { !it.isHidden && it.type != LayerType.AUDIO }
         if (visibleVisuals.size != 1) return null
@@ -410,7 +410,7 @@ object FastGlVideoExporter {
                     val inputFormat = extractor.getTrackFormat(videoTrackIdx)
                     val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
 
-                    // Configure encoder with universally compatible keys (fallback to 30fps if device rejects higher fps)
+                    // Configure encoder strictly at requested locked frame rate (25 FPS)
                     val configured = createSafeSurfaceAvcEncoder(outW, outH, effectiveFps, bitrateBps)
                     encoder = configured.first
                     effectiveFps = configured.second

@@ -62,6 +62,8 @@ data class ProjectExportConfig(
     val sampleRateLabel: String get() = "$sampleRateKhz kHz"
 
     fun normalizedAudio(): ProjectExportConfig = copy(
+        frameRate = DEFAULT_FRAME_RATE,
+        audioBitrateKbps = DEFAULT_AUDIO_BITRATE_KBPS,
         sampleRateKhz = DEFAULT_SAMPLE_RATE_KHZ,
         audioChannels = DEFAULT_AUDIO_CHANNELS
     )
@@ -69,13 +71,13 @@ data class ProjectExportConfig(
     companion object {
         const val DEFAULT_WIDTH_PX = 1280
         const val DEFAULT_HEIGHT_PX = 720
-        const val DEFAULT_FRAME_RATE = 30
+        const val DEFAULT_FRAME_RATE = 25
         const val DEFAULT_VIDEO_BITRATE_MBPS = 5f
         const val DEFAULT_CONTAINER = "MP4"
         const val DEFAULT_AUDIO_CODEC = "AAC-LC"
-        const val DEFAULT_AUDIO_BITRATE_KBPS = 128
-        const val DEFAULT_SAMPLE_RATE_KHZ = 48
-        const val DEFAULT_SAMPLE_RATE_HZ = 48_000
+        const val DEFAULT_AUDIO_BITRATE_KBPS = 96
+        const val DEFAULT_SAMPLE_RATE_KHZ = 44
+        const val DEFAULT_SAMPLE_RATE_HZ = 44_100
         const val DEFAULT_AUDIO_CHANNELS = "Stereo"
 
         fun fixed(): ProjectExportConfig = ProjectExportConfig(

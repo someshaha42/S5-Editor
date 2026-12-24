@@ -200,15 +200,15 @@ object ProjectMediaExporter {
         currentCoroutineContext().ensureActive()
         val config = project.exportConfig.normalizedAudio()
         val (outW, outH) = resolveExportDimensions(project.resolvedAspectRatio(), config)
-        val fps = config.frameRate.coerceIn(15, 60)
+        val fps = ProjectExportConfig.DEFAULT_FRAME_RATE // Locked: 25 FPS only
         val bitrateBps = (config.videoBitrateMbps * 1_000_000f).roundToInt().coerceIn(500_000, 40_000_000)
-        // Strictly maintain Stereo (2 Channels: L/R) at 48,000 Hz (48 kHz)
+        // Strictly maintain Stereo (2 Channels: L/R) at 44,100 Hz (44 kHz), 96 kbps, hardware audio codecs only
         val targetChannels = 2
         val targetSampleRateHz = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
-        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels}"
+        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels} · HW Audio"
 
         // Resolve source media on device: hide genuinely deleted files while keeping hidden/dot-prefixed/trashed copies.
         val resolvedMedia = SourceMediaResolver.resolveAll(context, project.layers)
@@ -227,7 +227,7 @@ object ProjectMediaExporter {
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
         val tempFinalFile = File(context.cacheDir, buildFileName(project.name, "mp4"))
 
-        val exportFingerprint = ExportCacheStore.computeFingerprint(project)
+        val exportFingerprint = ExportCacheStore.computeFingerprint(project.copy(exportConfig = config))
 
         var thumbnail: Bitmap? = null
         try {
@@ -398,7 +398,9 @@ object ProjectMediaExporter {
                             }
                             tempAudioFile.exists() && tempAudioFile.length() > 0L
                         }.getOrElse { err ->
-                            if (err is kotlinx.coroutines.CancellationException) throw err
+                            if (err is kotlinx.coroutines.CancellationException || err is HardwareAudioCodecUnavailableException) {
+                                throw err
+                            }
                             false
                         }
                     }
@@ -1094,7 +1096,7 @@ object ProjectMediaExporter {
             context = context,
             audioLayers = audioLayers.map { StreamingStereoAudioMixer.AudioLayerSource(it.layer, it.uri) },
             projectDurationUs = projectDurationUs,
-            audioBitrateKbps = config.audioBitrateKbps,
+            audioBitrateKbps = ProjectExportConfig.DEFAULT_AUDIO_BITRATE_KBPS,
             outputFile = outputFile,
             onAudioProgress = onAudioProgress
         )

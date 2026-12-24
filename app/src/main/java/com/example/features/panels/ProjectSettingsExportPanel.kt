@@ -475,7 +475,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 2. Frame Rate (Fixed: 30 FPS)
+                        // 2. Frame Rate (Fixed: 25 FPS)
                         SpecRow(
                             leadingIcon = { FpsBadgeIcon() },
                             label = "Frame Rate",
@@ -503,7 +503,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 5. Audio Codec (Fixed: AAC-LC for universal Android MP4 support)
+                        // 5. Audio Codec (Fixed: AAC-LC)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.VolumeUp, null, tint = TextLight, modifier = Modifier.size(19.dp))
@@ -513,7 +513,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 6. Audio Bitrate (Fixed: 128 kbps)
+                        // 6. Audio Bitrate (Fixed: 96 kbps)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
@@ -523,7 +523,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 7. Sample Rate (Fixed: 48 kHz)
+                        // 7. Sample Rate (Fixed: 44 kHz)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
@@ -539,7 +539,17 @@ private fun SettingsAndExportSetupContent(
                                 Icon(Icons.Rounded.MusicNote, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Audio Channels",
-                            value = fixedConfig.audioChannels
+                            value = "${fixedConfig.audioChannels} (L/R)"
+                        )
+                        HorizontalHairline()
+
+                        // 9. Audio Engine (Fixed: Processor Hardware Encoder & Decoder only)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.VolumeUp, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Audio Engine",
+                            value = "Hardware Only"
                         )
                     }
                 }

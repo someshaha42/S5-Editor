@@ -17,23 +17,25 @@ import java.nio.ByteOrder
 import kotlin.math.min
 
 /**
- * Memory-efficient, chunked streaming audio mixer and AAC-LC encoder.
+ * Memory-efficient, chunked streaming audio mixer and hardware AAC-LC encoder.
  *
  * Strictly outputs:
  * - Audio Channels: Stereo (2 Channels: L/R)
- * - Sample Rate: 48,000 Hz (48 kHz)
+ * - Sample Rate: 44,100 Hz (44 kHz)
+ * - Audio Bitrate: 96 kbps
+ * - Processor hardware-only audio encoder and decoder (software codecs disabled)
  * - Preserves exact stereo separation and original loudness (1.0x gain).
  *
- * Unlike loading the full timeline into a massive FloatArray (~345 MB for 15 min @ 48 kHz Stereo),
- * this processes 1-second windows (~384 KB working buffer) so long exports have near-zero RAM/GC
+ * Unlike loading the full timeline into a massive FloatArray (~317 MB for 15 min @ 44.1 kHz Stereo),
+ * this processes 1-second windows (~353 KB working buffer) so long exports have near-zero RAM/GC
  * overhead and start encoding immediately.
  */
 internal object StreamingStereoAudioMixer {
 
     private const val AUDIO_MIME = "audio/mp4a-latm"
-    private const val TARGET_SAMPLE_RATE = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ // 48,000 Hz
+    private const val TARGET_SAMPLE_RATE = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ // 44,100 Hz
     private const val TARGET_CHANNELS = 2 // Strictly Stereo (L/R)
-    private const val CHUNK_FRAMES = 48_000 // 1 second per mix window (~384 KB FloatArray)
+    private const val CHUNK_FRAMES = 44_100 // 1 second per mix window (~353 KB FloatArray)
     private const val ENCODER_FRAME_BATCH = 1024
 
     data class AudioLayerSource(
@@ -49,7 +51,7 @@ internal object StreamingStereoAudioMixer {
         outputFile: File,
         onAudioProgress: (Float) -> Unit
     ) {
-        val targetBitrate = (audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
+        val targetBitrate = ProjectExportConfig.DEFAULT_AUDIO_BITRATE_KBPS * 1000 // Locked: 96 kbps
         val totalFrames = ((projectDurationUs.toDouble() / 1_000_000.0) * TARGET_SAMPLE_RATE)
             .toLong()
             .coerceAtLeast(1L)
@@ -79,8 +81,7 @@ internal object StreamingStereoAudioMixer {
             setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
-        val encoder = MediaCodec.createEncoderByType(AUDIO_MIME)
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val encoder = HardwareAudioCodecSelector.createAndConfigureHardwareEncoder(AUDIO_MIME, format)
 
         val muxer = StreamingM4aMuxer(outputFile)
         val bufferInfo = MediaCodec.BufferInfo()
@@ -305,14 +306,17 @@ internal object StreamingStereoAudioMixer {
                 srcCh = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                 ext.selectTrack(trackIdx)
 
-                val dec = MediaCodec.createDecoderByType(mime)
-                dec.configure(trackFormat, null, null, 0)
+                val dec = HardwareAudioCodecSelector.createAndConfigureHardwareDecoder(mime, trackFormat)
                 dec.start()
                 extractor = ext
                 decoder = dec
             } catch (ce: CancellationException) {
                 runCatching { ext.release() }
                 throw ce
+            } catch (hwErr: HardwareAudioCodecUnavailableException) {
+                runCatching { ext.release() }
+                release()
+                throw hwErr
             } catch (_: Exception) {
                 runCatching { ext.release() }
                 release()

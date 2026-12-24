@@ -64,9 +64,10 @@ object ExportCacheStore {
             modifiedAtMillis = 0L,
             coverUri = null,
             sizeKb = 0.0,
+            exportConfig = project.exportConfig.normalizedAudio(),
             keyframeTracks = project.keyframeTracks.toSortedMap()
         )
-        val payload = json.encodeToString(canonical)
+        val payload = "${json.encodeToString(canonical)}|25fps_44khz_96kbps_stereo_hw"
         val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
