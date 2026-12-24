@@ -25,7 +25,12 @@ internal class SequentialVideoFrameReader(
     private val uriString: String
 ) {
     private var extractor: MediaExtractor? = null
+    private var videoFormat: MediaFormat? = null
+    private var videoMime: String? = null
     private var decoder: MediaCodec? = null
+    private var activeDecoderName: String? = null
+    private val decoderState = PipelineCodecState(PipelineRole.VIDEO_DECODER)
+    private var decoderCandidates: List<CodecCandidate> = emptyList()
     private var fallbackRetriever: MediaMetadataRetriever? = null
     private var useFallbackOnly = false
     private var initialized = false
@@ -98,27 +103,63 @@ internal class SequentialVideoFrameReader(
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             ext.selectTrack(vTrack)
 
-            val dec = MediaCodec.createDecoderByType(mime)
-            try {
-                // Request maximum offline decode throughput; safely strip hints if rejected by device codec
-                fmt.setInteger(MediaFormat.KEY_PRIORITY, 0)
-                fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-                dec.configure(fmt, null, null, 0)
-            } catch (_: Exception) {
-                dec.reset()
-                fmt.removeKey(MediaFormat.KEY_OPERATING_RATE)
-                fmt.removeKey(MediaFormat.KEY_PRIORITY)
-                dec.configure(fmt, null, null, 0)
-            }
-            dec.start()
+            videoFormat = fmt
+            videoMime = mime
+            decoderCandidates = HybridCodecSelector.discoverCandidates(mime, PipelineRole.VIDEO_DECODER)
+
+            val selected = HybridCodecSelector.createAndConfigureDecoder(
+                mime = mime,
+                format = fmt,
+                surface = null,
+                state = decoderState,
+                allCandidates = decoderCandidates
+            )
+            selected.codec.start()
             extractor = ext
-            decoder = dec
+            decoder = selected.codec
+            activeDecoderName = selected.candidate.name
         } catch (_: Exception) {
             runCatching { ext.release() }
             runCatching { decoder?.release() }
             extractor = null
             decoder = null
+            activeDecoderName = null
             useFallbackOnly = true
+        }
+    }
+
+    private fun fallbackVideoDecoderAt(resumePtsUs: Long, reason: String): Boolean {
+        val ext = extractor ?: return false
+        val fmt = videoFormat ?: return false
+        val mime = videoMime ?: return false
+
+        activeDecoderName?.let { failed ->
+            decoderState.markCandidateFailed(failed, reason, isRuntimeFailure = true)
+        }
+        runCatching { decoder?.stop() }
+        runCatching { decoder?.release() }
+        decoder = null
+        activeDecoderName = null
+
+        return try {
+            val selected = HybridCodecSelector.createAndConfigureDecoder(
+                mime = mime,
+                format = fmt,
+                surface = null,
+                state = decoderState,
+                allCandidates = decoderCandidates
+            )
+            val safeSeekUs = resumePtsUs.coerceAtLeast(0L)
+            ext.seekTo(safeSeekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            selected.codec.start()
+            decoder = selected.codec
+            activeDecoderName = selected.candidate.name
+            inputDone = false
+            outputDone = false
+            true
+        } catch (_: Exception) {
+            useFallbackOnly = true
+            false
         }
     }
 
@@ -137,74 +178,87 @@ internal class SequentialVideoFrameReader(
     }
 
     private fun decodeForwardTo(targetUs: Long): Bitmap? {
-        val dec = decoder ?: return null
         val ext = extractor ?: return null
         var nonOutputLoops = 0
         var eosWaitLoops = 0
 
-        while (!outputDone && nonOutputLoops < 800) {
-            // Keep decoder input queue fed
-            while (!inputDone) {
-                val inIdx = dec.dequeueInputBuffer(0L)
-                if (inIdx < 0) break
-                val inBuf = dec.getInputBuffer(inIdx) ?: break
-                val size = ext.readSampleData(inBuf, 0)
-                if (size < 0) {
-                    dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    inputDone = true
-                } else {
-                    dec.queueInputBuffer(inIdx, 0, size, ext.sampleTime, 0)
-                    ext.advance()
-                }
-            }
-
-            val outIdx = dec.dequeueOutputBuffer(bufInfo, 2_000L)
-            when {
-                outIdx >= 0 -> {
-                    nonOutputLoops = 0
-                    eosWaitLoops = 0
-                    val eos = (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    val ptsUs = bufInfo.presentationTimeUs.coerceAtLeast(0L)
-                    val wantThisFrame = bufInfo.size > 0 && (ptsUs + 12_000L >= targetUs || eos)
-
-                    if (wantThisFrame) {
-                        val img = runCatching { dec.getOutputImage(outIdx) }.getOrNull()
-                        if (img != null) {
-                            convertYuvImageToBitmap(img)
-                            img.close()
-                            currentPtsUs = ptsUs
-                            hasDecodedFrame = true
-                            dec.releaseOutputBuffer(outIdx, false)
-                            if (eos) outputDone = true
-                            return activeBitmap()
-                        } else {
-                            // Device codec did not expose getOutputImage; fall back safely
-                            dec.releaseOutputBuffer(outIdx, false)
-                            useFallbackOnly = true
-                            return getFallbackFrame(targetUs)
-                        }
+        while (!outputDone && !useFallbackOnly && nonOutputLoops < 800) {
+            val dec = decoder ?: return null
+            try {
+                // Keep decoder input queue fed
+                while (!inputDone) {
+                    val inIdx = dec.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    val inBuf = dec.getInputBuffer(inIdx) ?: break
+                    val size = ext.readSampleData(inBuf, 0)
+                    if (size < 0) {
+                        dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
                     } else {
-                        // Skip intermediate frame cheaply without any YUV->RGB conversion
-                        currentPtsUs = ptsUs
-                        dec.releaseOutputBuffer(outIdx, false)
-                        if (eos) {
-                            outputDone = true
-                            break
-                        }
+                        dec.queueInputBuffer(inIdx, 0, size, ext.sampleTime, 0)
+                        ext.advance()
                     }
                 }
-                outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    nonOutputLoops++
-                    if (inputDone) {
-                        eosWaitLoops++
-                        if (eosWaitLoops > 80) {
-                            outputDone = true
-                            break
+
+                val outIdx = dec.dequeueOutputBuffer(bufInfo, 2_000L)
+                when {
+                    outIdx >= 0 -> {
+                        nonOutputLoops = 0
+                        eosWaitLoops = 0
+                        val eos = (bufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        val ptsUs = bufInfo.presentationTimeUs.coerceAtLeast(0L)
+                        // Suppress duplicate or older frames after runtime fallback seek.
+                        if (hasDecodedFrame && ptsUs <= currentPtsUs && !eos) {
+                            dec.releaseOutputBuffer(outIdx, false)
+                            continue
+                        }
+                        val wantThisFrame = bufInfo.size > 0 && (ptsUs + 12_000L >= targetUs || eos)
+
+                        if (wantThisFrame) {
+                            val img = runCatching { dec.getOutputImage(outIdx) }.getOrNull()
+                            if (img != null) {
+                                convertYuvImageToBitmap(img)
+                                img.close()
+                                currentPtsUs = ptsUs
+                                hasDecodedFrame = true
+                                decoderState.commitPts(ptsUs)
+                                dec.releaseOutputBuffer(outIdx, false)
+                                if (eos) outputDone = true
+                                return activeBitmap()
+                            } else {
+                                dec.releaseOutputBuffer(outIdx, false)
+                                if (!fallbackVideoDecoderAt(decoderState.lastCommittedPtsOrZero(), "getOutputImage returned null")) {
+                                    return getFallbackFrame(targetUs)
+                                }
+                                continue
+                            }
+                        } else {
+                            // Skip intermediate frame cheaply without any YUV->RGB conversion
+                            currentPtsUs = ptsUs
+                            dec.releaseOutputBuffer(outIdx, false)
+                            if (eos) {
+                                outputDone = true
+                                break
+                            }
                         }
                     }
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        nonOutputLoops++
+                        if (inputDone) {
+                            eosWaitLoops++
+                            if (eosWaitLoops > 80) {
+                                outputDone = true
+                                break
+                            }
+                        }
+                    }
+                    else -> {
+                        nonOutputLoops++
+                    }
                 }
-                else -> {
-                    nonOutputLoops++
+            } catch (e: Exception) {
+                if (!fallbackVideoDecoderAt(decoderState.lastCommittedPtsOrZero(), e.message ?: "runtime video decode error")) {
+                    return getFallbackFrame(targetUs)
                 }
             }
         }

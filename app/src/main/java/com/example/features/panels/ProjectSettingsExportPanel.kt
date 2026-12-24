@@ -424,7 +424,195 @@ private fun SettingsAndExportSetupContent(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // SECTION 1: FIXED & LOCKED OUTPUT SPECIFICATIONS (8 non-modifiable rows)
+                // SECTION 1: ASPECT RATIO (Default: 9:16)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SectionCardBg)
+                        .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SectionHeaderLabel(stringResource(R.string.panel_aspect_ratio))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val presets = listOf(
+                            AspectRatioPreset.RATIO_9_16 to "9:16",
+                            AspectRatioPreset.RATIO_16_9 to "16:9",
+                            AspectRatioPreset.RATIO_4_5 to "4:5",
+                            AspectRatioPreset.CUSTOM to "Custom"
+                        )
+                        presets.forEach { (preset, label) ->
+                            AspectRatioCard(
+                                preset = preset,
+                                label = label,
+                                selected = aspectRatio == preset,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onSelectAspectRatio(preset)
+                                    if (preset == AspectRatioPreset.CUSTOM &&
+                                        customWidthText.isBlank() &&
+                                        customHeightText.isBlank()
+                                    ) {
+                                        customWidthText = customWidth.toString()
+                                        customHeightText = customHeight.toString()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = aspectRatio == AspectRatioPreset.CUSTOM,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CustomRatioBox(
+                                value = customWidthText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(5)
+                                    customWidthText = digits
+                                    val w = digits.toIntOrNull()
+                                    val h = customHeightText.toIntOrNull()
+                                    if (w != null && w > 0 && h != null && h > 0) {
+                                        onApplyCustomAspectRatio(w, h)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "custom_aspect_width_input"
+                            )
+                            Text(
+                                text = "×",
+                                color = TextLight,
+                                fontFamily = InterFont,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            CustomRatioBox(
+                                value = customHeightText,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(5)
+                                    customHeightText = digits
+                                    val w = customWidthText.toIntOrNull()
+                                    val h = digits.toIntOrNull()
+                                    if (w != null && w > 0 && h != null && h > 0) {
+                                        onApplyCustomAspectRatio(w, h)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "custom_aspect_height_input"
+                            )
+                        }
+                    }
+                }
+
+                // SECTION 2: CANVAS BACKGROUND (Default: Light Grey #D9D9D9)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SectionCardBg)
+                        .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SectionHeaderLabel(stringResource(R.string.panel_canvas_background))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BACKGROUND_SWATCHES.forEach { swatch ->
+                            val isSelected = when (swatch.mode) {
+                                CanvasBackgroundMode.BLUR -> canvasBackground.mode == CanvasBackgroundMode.BLUR
+                                CanvasBackgroundMode.SOLID_COLOR ->
+                                    canvasBackground.mode == CanvasBackgroundMode.SOLID_COLOR &&
+                                        (canvasBackground.colorArgb and 0xFFFFFFFFL) == ((swatch.colorArgb ?: 0L) and 0xFFFFFFFFL)
+                                else -> false
+                            }
+                            BackgroundSwatchItem(
+                                swatch = swatch,
+                                selected = isSelected,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (swatch.mode == CanvasBackgroundMode.BLUR) {
+                                        onUpdateCanvasBackground(
+                                            canvasBackground.copy(
+                                                mode = CanvasBackgroundMode.BLUR,
+                                                blurIntensity = canvasBackground.blurIntensity.coerceIn(0f, 1f)
+                                            )
+                                        )
+                                    } else {
+                                        onUpdateCanvasBackground(
+                                            canvasBackground.copy(
+                                                mode = CanvasBackgroundMode.SOLID_COLOR,
+                                                colorArgb = swatch.colorArgb ?: CanvasBackgroundSettings.LIGHT_GREY_ARGB
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = canvasBackground.mode == CanvasBackgroundMode.BLUR,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.panel_intensity),
+                                    color = TextLight,
+                                    fontFamily = InterFont,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "${(canvasBackground.blurIntensity.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                                    color = AccentYellow,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            CheckeredIntensitySlider(
+                                value = canvasBackground.blurIntensity.coerceIn(0f, 1f),
+                                onValueChange = { next ->
+                                    val level = (next * 4f).roundToInt().coerceIn(0, 4)
+                                    onUpdateCanvasBackground(
+                                        canvasBackground.copy(
+                                            mode = CanvasBackgroundMode.BLUR,
+                                            blurIntensity = next,
+                                            blurLevel = level
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // SECTION 3: FIXED & LOCKED OUTPUT SPECIFICATIONS (non-modifiable rows)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -603,202 +791,24 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 9. Audio Engine (Fixed: Processor Hardware Encoder & Decoder only)
+                        // 9. Video Engine (Fixed: Direct Surface + Async Callback, HW-First with Auto SW Fallback)
+                        SpecRow(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.VideoFile, null, tint = TextLight, modifier = Modifier.size(18.dp))
+                            },
+                            label = "Video Engine",
+                            value = "HW-First · Auto SW"
+                        )
+                        HorizontalHairline()
+
+                        // 10. Audio Engine (Fixed: Independent HW-First with Auto SW Fallback)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.VolumeUp, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Audio Engine",
-                            value = "Hardware Only"
+                            value = "HW-First · Auto SW"
                         )
-                    }
-                }
-
-                // SECTION 2: ASPECT RATIO (Default: 9:16)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SectionCardBg)
-                        .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SectionHeaderLabel(stringResource(R.string.panel_aspect_ratio))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val presets = listOf(
-                            AspectRatioPreset.RATIO_9_16 to "9:16",
-                            AspectRatioPreset.RATIO_16_9 to "16:9",
-                            AspectRatioPreset.RATIO_4_5 to "4:5",
-                            AspectRatioPreset.CUSTOM to "Custom"
-                        )
-                        presets.forEach { (preset, label) ->
-                            AspectRatioCard(
-                                preset = preset,
-                                label = label,
-                                selected = aspectRatio == preset,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    onSelectAspectRatio(preset)
-                                    if (preset == AspectRatioPreset.CUSTOM &&
-                                        customWidthText.isBlank() &&
-                                        customHeightText.isBlank()
-                                    ) {
-                                        customWidthText = customWidth.toString()
-                                        customHeightText = customHeight.toString()
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = aspectRatio == AspectRatioPreset.CUSTOM,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CustomRatioBox(
-                                value = customWidthText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(5)
-                                    customWidthText = digits
-                                    val w = digits.toIntOrNull()
-                                    val h = customHeightText.toIntOrNull()
-                                    if (w != null && w > 0 && h != null && h > 0) {
-                                        onApplyCustomAspectRatio(w, h)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                testTag = "custom_aspect_width_input"
-                            )
-                            Text(
-                                text = "×",
-                                color = TextLight,
-                                fontFamily = InterFont,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            CustomRatioBox(
-                                value = customHeightText,
-                                onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(5)
-                                    customHeightText = digits
-                                    val w = customWidthText.toIntOrNull()
-                                    val h = digits.toIntOrNull()
-                                    if (w != null && w > 0 && h != null && h > 0) {
-                                        onApplyCustomAspectRatio(w, h)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                testTag = "custom_aspect_height_input"
-                            )
-                        }
-                    }
-                }
-
-                // SECTION 3: CANVAS BACKGROUND (Default: Light Grey #D9D9D9)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SectionCardBg)
-                        .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SectionHeaderLabel(stringResource(R.string.panel_canvas_background))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BACKGROUND_SWATCHES.forEach { swatch ->
-                            val isSelected = when (swatch.mode) {
-                                CanvasBackgroundMode.BLUR -> canvasBackground.mode == CanvasBackgroundMode.BLUR
-                                CanvasBackgroundMode.SOLID_COLOR ->
-                                    canvasBackground.mode == CanvasBackgroundMode.SOLID_COLOR &&
-                                        (canvasBackground.colorArgb and 0xFFFFFFFFL) == ((swatch.colorArgb ?: 0L) and 0xFFFFFFFFL)
-                                else -> false
-                            }
-                            BackgroundSwatchItem(
-                                swatch = swatch,
-                                selected = isSelected,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (swatch.mode == CanvasBackgroundMode.BLUR) {
-                                        onUpdateCanvasBackground(
-                                            canvasBackground.copy(
-                                                mode = CanvasBackgroundMode.BLUR,
-                                                blurIntensity = canvasBackground.blurIntensity.coerceIn(0f, 1f)
-                                            )
-                                        )
-                                    } else {
-                                        onUpdateCanvasBackground(
-                                            canvasBackground.copy(
-                                                mode = CanvasBackgroundMode.SOLID_COLOR,
-                                                colorArgb = swatch.colorArgb ?: CanvasBackgroundSettings.LIGHT_GREY_ARGB
-                                            )
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = canvasBackground.mode == CanvasBackgroundMode.BLUR,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.panel_intensity),
-                                    color = TextLight,
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "${(canvasBackground.blurIntensity.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-                                    color = AccentYellow,
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                            CheckeredIntensitySlider(
-                                value = canvasBackground.blurIntensity.coerceIn(0f, 1f),
-                                onValueChange = { next ->
-                                    val level = (next * 4f).roundToInt().coerceIn(0, 4)
-                                    onUpdateCanvasBackground(
-                                        canvasBackground.copy(
-                                            mode = CanvasBackgroundMode.BLUR,
-                                            blurIntensity = next,
-                                            blurLevel = level
-                                        )
-                                    )
-                                }
-                            )
-                        }
                     }
                 }
 

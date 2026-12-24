@@ -380,6 +380,7 @@ object FastGlVideoExporter {
         previewFrameH: Int,
         progressWeight: Float,
         specSummary: String,
+        videoEncoderState: PipelineCodecState = PipelineCodecState(PipelineRole.VIDEO_ENCODER),
         onProgress: (ExportProgressUpdate) -> Unit
     ) {
         val uri = Uri.parse(videoLayer.mediaUri!!)
@@ -387,266 +388,375 @@ object FastGlVideoExporter {
         val sourceInfo = probeVideoSource(context, uri)
             ?: error("Unable to read source video metadata.")
 
-        // Run the entire EGL + SurfaceTexture + MediaCodec loop on ONE dedicated thread.
-        // Dispatchers.Default is multi-threaded and drops EGLContext whenever the coroutine hops workers!
+        val encoderCandidates = HybridCodecSelector.discoverCandidates(VIDEO_MIME, PipelineRole.VIDEO_ENCODER)
+        if (encoderCandidates.isEmpty()) {
+            throw SurfaceInputUnsupportedException("No H.264 video encoder found on this device.")
+        }
+
+        // Run EGL + SurfaceTexture rendering on ONE dedicated GL thread (never hops workers).
+        // The encoder callback runs independently on AsyncVideoEncoderSession's HandlerThread.
         val glExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "S5FastGlExportThread").apply { isDaemon = true }
         }
         val glDispatcher = glExecutor.asCoroutineDispatcher()
         try {
             withContext(glDispatcher) {
-                var effectiveFps = fps.coerceIn(15, 60)
-                val extractor = MediaExtractor()
-                var decoder: MediaCodec? = null
-                var encoder: MediaCodec? = null
-                var encoderInputSurface: Surface? = null
-                var decoderSurface: Surface? = null
-                var surfaceTexture: SurfaceTexture? = null
-                val muxerSession = SingleTrackMuxerSession(outputFile)
-                var eglHelper: EglSurfaceRenderer? = null
-                var handlerThread: HandlerThread? = null
+                var lastEncoderError: Exception? = null
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val encCandidate = videoEncoderState.selectNextCandidate(
+                        allCandidates = encoderCandidates,
+                        requireSurfaceInput = true
+                    ) ?: throw (lastEncoderError ?: SurfaceInputUnsupportedException(
+                        "No remaining Surface-capable H.264 encoder available."
+                    ))
 
-                try {
-                    extractor.setDataSource(context, uri, null)
-                    val videoTrackIdx = (0 until extractor.trackCount).firstOrNull {
-                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-                    } ?: error("Video track missing.")
-                    extractor.selectTrack(videoTrackIdx)
-                    val inputFormat = extractor.getTrackFormat(videoTrackIdx)
-                    val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
+                    outputFile.delete()
+                    videoEncoderState.resetPtsForFreshRestart()
 
-                    // Configure encoder strictly at requested locked frame rate (25 FPS)
-                    val configured = createSafeSurfaceAvcEncoder(outW, outH, effectiveFps, bitrateBps)
-                    encoder = configured.first
-                    effectiveFps = configured.second
-                    encoderInputSurface = encoder.createInputSurface()
-                    encoder.start()
-
+                    val effectiveFps = fps.coerceIn(15, 60)
                     val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * effectiveFps).roundToInt())
                     val frameDurationUs = 1_000_000L / effectiveFps
 
-                    eglHelper = EglSurfaceRenderer(encoderInputSurface, outW, outH)
-                    eglHelper.initGl(backgroundBitmap, overlayBitmap, videoLayer.filter)
+                    val encoderSession = try {
+                        AsyncVideoEncoderSession.start(
+                            candidate = encCandidate,
+                            width = outW,
+                            height = outH,
+                            fps = effectiveFps,
+                            bitrateBps = bitrateBps,
+                            useSurface = true,
+                            outputFile = outputFile,
+                            ptsState = videoEncoderState
+                        )
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        lastEncoderError = e
+                        videoEncoderState.markCandidateFailed(
+                            codecName = encCandidate.name,
+                            reason = e.message ?: "GL surface encoder init failed",
+                            isRuntimeFailure = false
+                        )
+                        continue
+                    }
 
-                    handlerThread = HandlerThread("S5FastGlDecoder").apply { start() }
-                    val handler = Handler(handlerThread.looper)
+                    val extractor = MediaExtractor()
+                    var decoder: MediaCodec? = null
+                    var activeDecoderName: String? = null
+                    val decoderState = PipelineCodecState(PipelineRole.VIDEO_DECODER)
+                    var decoderCandidates: List<CodecCandidate> = emptyList()
+                    var inputFormat: MediaFormat? = null
+                    var inputMime: String? = null
+                    var decoderSurface: Surface? = null
+                    var surfaceTexture: SurfaceTexture? = null
+                    var eglHelper: EglSurfaceRenderer? = null
+                    var handlerThread: HandlerThread? = null
 
-                    val frameSync = Object()
-                    var frameAvailable = false
-                    surfaceTexture = SurfaceTexture(eglHelper.oesTextureId).apply {
-                        setDefaultBufferSize(sourceInfo.rawWidth, sourceInfo.rawHeight)
-                        setOnFrameAvailableListener({
+                    try {
+                        val encSurface = encoderSession.inputSurface
+                            ?: throw SurfaceInputUnsupportedException("Encoder ${encCandidate.name} returned null Surface.")
+
+                        extractor.setDataSource(context, uri, null)
+                        val videoTrackIdx = (0 until extractor.trackCount).firstOrNull {
+                            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                        } ?: error("Video track missing.")
+                        extractor.selectTrack(videoTrackIdx)
+                        val trackFmt = extractor.getTrackFormat(videoTrackIdx)
+                        val trackMime = trackFmt.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
+                        inputFormat = trackFmt
+                        inputMime = trackMime
+                        decoderCandidates = HybridCodecSelector.discoverCandidates(trackMime, PipelineRole.VIDEO_DECODER)
+
+                        eglHelper = EglSurfaceRenderer(encSurface, outW, outH)
+                        eglHelper.initGl(backgroundBitmap, overlayBitmap, videoLayer.filter)
+
+                        handlerThread = HandlerThread("S5FastGlDecoder").apply { start() }
+                        val handler = Handler(handlerThread.looper)
+
+                        val frameSync = Object()
+                        var frameAvailable = false
+                        surfaceTexture = SurfaceTexture(eglHelper.oesTextureId).apply {
+                            setDefaultBufferSize(sourceInfo.rawWidth, sourceInfo.rawHeight)
+                            setOnFrameAvailableListener({
+                                synchronized(frameSync) {
+                                    frameAvailable = true
+                                    frameSync.notifyAll()
+                                }
+                            }, handler)
+                        }
+                        decoderSurface = Surface(surfaceTexture)
+
+                        val selectedDecoder = HybridCodecSelector.createAndConfigureDecoder(
+                            mime = trackMime,
+                            format = trackFmt,
+                            surface = decoderSurface,
+                            state = decoderState,
+                            allCandidates = decoderCandidates
+                        )
+                        selectedDecoder.codec.start()
+                        decoder = selectedDecoder.codec
+                        activeDecoderName = selectedDecoder.candidate.name
+
+                        val decBufInfo = MediaCodec.BufferInfo()
+                        var decoderInputDone = false
+                        var decoderOutputDone = false
+                        var currentDecodedPtsUs = -1L
+                        var hasDecodedFrame = false
+
+                        val scaleXFromPreview = outW.toFloat() / previewFrameW.coerceAtLeast(1).toFloat()
+                        val scaleYFromPreview = outH.toFloat() / previewFrameH.coerceAtLeast(1).toFloat()
+                        val layerDurUs = videoLayer.durationUs.coerceAtLeast(50_000L)
+                        val keyframeTrack = project.keyframeTracks[videoLayer.id]
+                        val srcAspect = sourceInfo.displayWidth.toFloat() / sourceInfo.displayHeight.toFloat().coerceAtLeast(1f)
+                        val dstAspect = outW.toFloat() / outH.toFloat().coerceAtLeast(1f)
+                        val startWallMs = System.currentTimeMillis()
+                        var lastEmitMs = 0L
+
+                        fun fallbackGlDecoderAt(resumePtsUs: Long, reason: String): Boolean {
+                            val fmt = inputFormat ?: return false
+                            val mime = inputMime ?: return false
+                            val surf = decoderSurface ?: return false
+                            activeDecoderName?.let { failedName ->
+                                decoderState.markCandidateFailed(failedName, reason, isRuntimeFailure = true)
+                            }
+                            runCatching { decoder?.stop() }
+                            runCatching { decoder?.release() }
+                            decoder = null
+                            activeDecoderName = null
+                            return try {
+                                val next = HybridCodecSelector.createAndConfigureDecoder(
+                                    mime = mime,
+                                    format = fmt,
+                                    surface = surf,
+                                    state = decoderState,
+                                    allCandidates = decoderCandidates
+                                )
+                                extractor.seekTo(resumePtsUs.coerceAtLeast(0L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                                next.codec.start()
+                                decoder = next.codec
+                                activeDecoderName = next.candidate.name
+                                decoderInputDone = false
+                                decoderOutputDone = false
+                                synchronized(frameSync) { frameAvailable = false }
+                                true
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }
+
+                        fun awaitFrameAndUpdateTexture(): Boolean {
                             synchronized(frameSync) {
-                                frameAvailable = true
-                                frameSync.notifyAll()
+                                val deadline = System.currentTimeMillis() + 1_500L
+                                while (!frameAvailable) {
+                                    val remaining = deadline - System.currentTimeMillis()
+                                    if (remaining <= 0L) return false
+                                    runCatching { frameSync.wait(remaining) }
+                                }
+                                frameAvailable = false
                             }
-                        }, handler)
-                    }
-                    decoderSurface = Surface(surfaceTexture)
+                            surfaceTexture.updateTexImage()
+                            return true
+                        }
 
-                    decoder = MediaCodec.createDecoderByType(inputMime)
-                    inputFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    inputFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-                    configureCodecSafe(decoder, inputFormat, decoderSurface, 0)
-                    decoder.start()
-
-            val encBufInfo = MediaCodec.BufferInfo()
-            val decBufInfo = MediaCodec.BufferInfo()
-
-            var decoderInputDone = false
-            var decoderOutputDone = false
-            var currentDecodedPtsUs = -1L
-            var hasDecodedFrame = false
-
-            val scaleXFromPreview = outW.toFloat() / previewFrameW.coerceAtLeast(1).toFloat()
-            val scaleYFromPreview = outH.toFloat() / previewFrameH.coerceAtLeast(1).toFloat()
-            val layerDurUs = videoLayer.durationUs.coerceAtLeast(50_000L)
-            val keyframeTrack = project.keyframeTracks[videoLayer.id]
-            val srcAspect = sourceInfo.displayWidth.toFloat() / sourceInfo.displayHeight.toFloat().coerceAtLeast(1f)
-            val dstAspect = outW.toFloat() / outH.toFloat().coerceAtLeast(1f)
-            val startWallMs = System.currentTimeMillis()
-            var lastEmitMs = 0L
-
-            fun awaitFrameAndUpdateTexture(): Boolean {
-                synchronized(frameSync) {
-                    val deadline = System.currentTimeMillis() + 1_500L
-                    while (!frameAvailable) {
-                        val remaining = deadline - System.currentTimeMillis()
-                        if (remaining <= 0L) return false
-                        runCatching { frameSync.wait(remaining) }
-                    }
-                    frameAvailable = false
-                }
-                surfaceTexture.updateTexImage()
-                return true
-            }
-
-            fun feedDecoderInputs() {
-                while (!decoderInputDone) {
-                    val inIdx = decoder.dequeueInputBuffer(0L)
-                    if (inIdx < 0) break
-                    val inBuf = decoder.getInputBuffer(inIdx)
-                    val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
-                    if (sampleSize < 0) {
-                        decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        decoderInputDone = true
-                    } else {
-                        decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                        extractor.advance()
-                    }
-                }
-            }
-
-            fun decodeNextFrame(minTargetPtsUs: Long): Boolean {
-                var eosWaitLoops = 0
-                var nonOutputLoops = 0
-                while (!decoderOutputDone) {
-                    // Keep hardware decoder input queue 100% saturated
-                    feedDecoderInputs()
-
-                    val outIdx = decoder.dequeueOutputBuffer(decBufInfo, 1_000L)
-                    when {
-                        outIdx >= 0 -> {
-                            eosWaitLoops = 0
-                            nonOutputLoops = 0
-                            val eos = (decBufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                            val ptsUs = decBufInfo.presentationTimeUs.coerceAtLeast(0L)
-                            val shouldRender = decBufInfo.size > 0 && (ptsUs + 12_000L >= minTargetPtsUs || eos)
-                            currentDecodedPtsUs = ptsUs
-                            decoder.releaseOutputBuffer(outIdx, shouldRender)
-                            if (eos) decoderOutputDone = true
-                            if (shouldRender) {
-                                if (awaitFrameAndUpdateTexture()) {
-                                    hasDecodedFrame = true
-                                    return true
+                        fun feedDecoderInputs(activeDec: MediaCodec) {
+                            while (!decoderInputDone) {
+                                val inIdx = activeDec.dequeueInputBuffer(0L)
+                                if (inIdx < 0) break
+                                val inBuf = activeDec.getInputBuffer(inIdx)
+                                val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                                if (sampleSize < 0) {
+                                    activeDec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    decoderInputDone = true
+                                } else {
+                                    activeDec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                    extractor.advance()
                                 }
                             }
                         }
-                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            nonOutputLoops++
-                            if (decoderInputDone) {
-                                eosWaitLoops++
-                                if (eosWaitLoops > 100) {
-                                    decoderOutputDone = true
-                                    break
+
+                        fun decodeNextFrame(minTargetPtsUs: Long): Boolean {
+                            var eosWaitLoops = 0
+                            var nonOutputLoops = 0
+                            while (!decoderOutputDone) {
+                                val activeDec = decoder ?: return false
+                                try {
+                                    feedDecoderInputs(activeDec)
+                                    val outIdx = activeDec.dequeueOutputBuffer(decBufInfo, 1_000L)
+                                    when {
+                                        outIdx >= 0 -> {
+                                            eosWaitLoops = 0
+                                            nonOutputLoops = 0
+                                            val eos = (decBufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                                            val ptsUs = decBufInfo.presentationTimeUs.coerceAtLeast(0L)
+                                            // Prevent duplicate/regressed frames after runtime decoder fallback seek.
+                                            if (hasDecodedFrame && ptsUs <= currentDecodedPtsUs && !eos) {
+                                                activeDec.releaseOutputBuffer(outIdx, false)
+                                                continue
+                                            }
+                                            val shouldRender = decBufInfo.size > 0 && (ptsUs + 12_000L >= minTargetPtsUs || eos)
+                                            currentDecodedPtsUs = ptsUs
+                                            activeDec.releaseOutputBuffer(outIdx, shouldRender)
+                                            if (eos) decoderOutputDone = true
+                                            if (shouldRender && awaitFrameAndUpdateTexture()) {
+                                                hasDecodedFrame = true
+                                                decoderState.commitPts(ptsUs)
+                                                return true
+                                            }
+                                        }
+                                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                                            nonOutputLoops++
+                                            if (decoderInputDone) {
+                                                eosWaitLoops++
+                                                if (eosWaitLoops > 100) {
+                                                    decoderOutputDone = true
+                                                    break
+                                                }
+                                            } else if (nonOutputLoops > 1500) {
+                                                if (!fallbackGlDecoderAt(decoderState.lastCommittedPtsOrZero(), "decoder stalled")) {
+                                                    break
+                                                }
+                                                nonOutputLoops = 0
+                                            }
+                                        }
+                                        else -> {
+                                            nonOutputLoops++
+                                            if (nonOutputLoops > 1500) {
+                                                decoderOutputDone = true
+                                                break
+                                            }
+                                        }
+                                    }
+                                } catch (decErr: Exception) {
+                                    // Independent Video Decoder fallback — encoder & audio remain untouched!
+                                    if (!fallbackGlDecoderAt(decoderState.lastCommittedPtsOrZero(), decErr.message ?: "runtime decode error")) {
+                                        decoderOutputDone = true
+                                        return false
+                                    }
                                 }
-                            } else if (nonOutputLoops > 1500) {
-                                break
+                            }
+                            return false
+                        }
+
+                        // Pull the very first decoded frame immediately
+                        decodeNextFrame(0L)
+
+                        val activeContext = currentCoroutineContext()
+                        val activeCheck: () -> Unit = { activeContext.ensureActive() }
+                        for (i in 0 until totalFrames) {
+                            activeContext.ensureActive()
+                            encoderSession.awaitBackpressure(activeCheck)
+
+                            val outTimeUs = i * frameDurationUs
+                            val inLayer = outTimeUs in videoLayer.startTimeUs..videoLayer.endTimeUs
+
+                            if (inLayer) {
+                                val remappedUs = ClipSpeedCurveService.remapLayerTimestampUs(
+                                    startTimeUs = videoLayer.startTimeUs,
+                                    timelineTimeUs = outTimeUs,
+                                    speedMode = videoLayer.speedMode,
+                                    speedCurve = videoLayer.speedCurve,
+                                    effectiveOutputDurationUs = layerDurUs,
+                                    trackSpanDurationUs = layerDurUs
+                                )
+                                val targetSourcePtsUs = (remappedUs - videoLayer.startTimeUs).coerceAtLeast(0L)
+
+                                while (!decoderOutputDone && (!hasDecodedFrame || currentDecodedPtsUs + 12_000L < targetSourcePtsUs)) {
+                                    if (!decodeNextFrame(targetSourcePtsUs)) break
+                                }
+
+                                val transform = SelectionService.sanitizeTransform(
+                                    KeyframeInterpolationService.evaluateTrackAt(
+                                        track = keyframeTrack,
+                                        timestampUs = remappedUs,
+                                        fallbackTransform = videoLayer.baseTransform
+                                    )
+                                )
+                                eglHelper.drawFrame(
+                                    surfaceTexture = surfaceTexture,
+                                    drawVideo = hasDecodedFrame,
+                                    backgroundColorArgb = backgroundColorArgb,
+                                    srcAspect = srcAspect,
+                                    dstAspect = dstAspect,
+                                    transform = transform,
+                                    scaleXFromPreview = scaleXFromPreview,
+                                    scaleYFromPreview = scaleYFromPreview,
+                                    outW = outW,
+                                    outH = outH
+                                )
+                            } else {
+                                eglHelper.drawFrame(
+                                    surfaceTexture = surfaceTexture,
+                                    drawVideo = false,
+                                    backgroundColorArgb = backgroundColorArgb,
+                                    srcAspect = srcAspect,
+                                    dstAspect = dstAspect,
+                                    transform = videoLayer.baseTransform,
+                                    scaleXFromPreview = scaleXFromPreview,
+                                    scaleYFromPreview = scaleYFromPreview,
+                                    outW = outW,
+                                    outH = outH
+                                )
+                            }
+
+                            eglHelper.setPresentationTime(outTimeUs * 1000L)
+                            eglHelper.swapBuffers()
+
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
+                                val elapsedSec = ((nowMs - startWallMs) / 1000f).coerceAtLeast(0.05f)
+                                val speedFps = ((i + 1) / elapsedSec).roundToInt()
+                                val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
+                                val modeTag = if (encCandidate.tier == CodecTier.HARDWARE) "HW" else "SW"
+                                onProgress(
+                                    ExportProgressUpdate(
+                                        progress = p.coerceIn(0.04f, progressWeight),
+                                        stageLabel = "Exporting (Direct Surface · $modeTag)...",
+                                        detailLabel = "Frame ${i + 1} / $totalFrames · ~${speedFps} fps · $specSummary",
+                                        currentFrame = i + 1,
+                                        totalFrames = totalFrames
+                                    )
+                                )
+                                lastEmitMs = nowMs
                             }
                         }
-                        else -> {
-                            nonOutputLoops++
-                            if (nonOutputLoops > 1500) {
-                                decoderOutputDone = true
-                                break
-                            }
-                        }
+
+                        encoderSession.signalEndOfStream((totalFrames * frameDurationUs), activeCheck)
+                        encoderSession.awaitCompletion(timeoutMs = 20_000L)
+                        return@withContext
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        encoderSession.cancel()
+                        throw ce
+                    } catch (encErr: CodecRuntimeFallbackException) {
+                        lastEncoderError = encErr
+                        videoEncoderState.markCandidateFailed(
+                            codecName = encCandidate.name,
+                            reason = encErr.message ?: "runtime encoder error",
+                            isRuntimeFailure = true
+                        )
+                        outputFile.delete()
+                        // Retry loop switches automatically to next untried Surface-capable encoder (SW).
+                    } catch (otherErr: Exception) {
+                        lastEncoderError = otherErr
+                        videoEncoderState.markCandidateFailed(
+                            codecName = encCandidate.name,
+                            reason = otherErr.message ?: "GL pipeline error",
+                            isRuntimeFailure = true
+                        )
+                        outputFile.delete()
+                    } finally {
+                        runCatching { surfaceTexture?.setOnFrameAvailableListener(null) }
+                        runCatching { decoder?.stop() }
+                        runCatching { decoder?.release() }
+                        runCatching { decoderSurface?.release() }
+                        runCatching { surfaceTexture?.release() }
+                        runCatching { handlerThread?.quitSafely() }
+                        runCatching { eglHelper?.release() }
+                        encoderSession.release()
+                        runCatching { extractor.release() }
                     }
                 }
-                return false
             }
-
-            // Pull the very first decoded frame immediately
-            decodeNextFrame(0L)
-
-            for (i in 0 until totalFrames) {
-                currentCoroutineContext().ensureActive()
-                val outTimeUs = i * frameDurationUs
-                val inLayer = outTimeUs in videoLayer.startTimeUs..videoLayer.endTimeUs
-
-                if (inLayer) {
-                    val remappedUs = ClipSpeedCurveService.remapLayerTimestampUs(
-                        startTimeUs = videoLayer.startTimeUs,
-                        timelineTimeUs = outTimeUs,
-                        speedMode = videoLayer.speedMode,
-                        speedCurve = videoLayer.speedCurve,
-                        effectiveOutputDurationUs = layerDurUs,
-                        trackSpanDurationUs = layerDurUs
-                    )
-                    val targetSourcePtsUs = (remappedUs - videoLayer.startTimeUs).coerceAtLeast(0L)
-
-                    // Advance sequential decoder, dropping skipped intermediate frames without touching GPU
-                    while (!decoderOutputDone && (!hasDecodedFrame || currentDecodedPtsUs + 12_000L < targetSourcePtsUs)) {
-                        if (!decodeNextFrame(targetSourcePtsUs)) break
-                    }
-
-                    val transform = SelectionService.sanitizeTransform(
-                        KeyframeInterpolationService.evaluateTrackAt(
-                            track = keyframeTrack,
-                            timestampUs = remappedUs,
-                            fallbackTransform = videoLayer.baseTransform
-                        )
-                    )
-                    eglHelper.drawFrame(
-                        surfaceTexture = surfaceTexture,
-                        drawVideo = hasDecodedFrame,
-                        backgroundColorArgb = backgroundColorArgb,
-                        srcAspect = srcAspect,
-                        dstAspect = dstAspect,
-                        transform = transform,
-                        scaleXFromPreview = scaleXFromPreview,
-                        scaleYFromPreview = scaleYFromPreview,
-                        outW = outW,
-                        outH = outH
-                    )
-                } else {
-                    eglHelper.drawFrame(
-                        surfaceTexture = surfaceTexture,
-                        drawVideo = false,
-                        backgroundColorArgb = backgroundColorArgb,
-                        srcAspect = srcAspect,
-                        dstAspect = dstAspect,
-                        transform = videoLayer.baseTransform,
-                        scaleXFromPreview = scaleXFromPreview,
-                        scaleYFromPreview = scaleYFromPreview,
-                        outW = outW,
-                        outH = outH
-                    )
-                }
-
-                eglHelper.setPresentationTime(outTimeUs * 1000L)
-                eglHelper.swapBuffers()
-
-                drainEncoderFast(encoder, muxerSession, encBufInfo, endOfStream = false)
-
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
-                    val elapsedSec = ((nowMs - startWallMs) / 1000f).coerceAtLeast(0.05f)
-                    val speedFps = ((i + 1) / elapsedSec).roundToInt()
-                    val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
-                    onProgress(
-                        ExportProgressUpdate(
-                            progress = p.coerceIn(0.04f, progressWeight),
-                            stageLabel = "Exporting (GPU fast path)...",
-                            detailLabel = "Frame ${i + 1} / $totalFrames · ~${speedFps} fps · $specSummary",
-                            currentFrame = i + 1,
-                            totalFrames = totalFrames
-                        )
-                    )
-                    lastEmitMs = nowMs
-                }
-            }
-
-            encoder.signalEndOfInputStream()
-            drainEncoderFast(encoder, muxerSession, encBufInfo, endOfStream = true)
-            if (muxerSession.samplesWritten == 0) {
-                error("Hardware GL encoder produced no frames.")
-            }
-            } finally {
-                runCatching { surfaceTexture?.setOnFrameAvailableListener(null) }
-                runCatching { decoder?.stop() }
-                runCatching { decoder?.release() }
-                runCatching { decoderSurface?.release() }
-                runCatching { surfaceTexture?.release() }
-                runCatching { handlerThread?.quitSafely() }
-                runCatching { eglHelper?.release() }
-                runCatching { encoder?.stop() }
-                runCatching { encoder?.release() }
-                runCatching { encoderInputSurface?.release() }
-                muxerSession.stopAndRelease()
-                runCatching { extractor.release() }
-            }
-        }
         } finally {
             glDispatcher.close()
             glExecutor.shutdown()

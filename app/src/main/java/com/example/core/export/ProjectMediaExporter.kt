@@ -208,7 +208,7 @@ object ProjectMediaExporter {
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
-        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} ${config.bitrateMode} · GOP ${config.keyframeIntervalSec}s · BT.709 · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels} · HW Audio"
+        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} ${config.bitrateMode} · GOP ${config.keyframeIntervalSec}s · BT.709 · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels} · Hybrid"
 
         // Resolve source media on device: hide genuinely deleted files while keeping hidden/dot-prefixed/trashed copies.
         val resolvedMedia = SourceMediaResolver.resolveAll(context, project.layers)
@@ -398,16 +398,15 @@ object ProjectMediaExporter {
                             }
                             tempAudioFile.exists() && tempAudioFile.length() > 0L
                         }.getOrElse { err ->
-                            if (err is kotlinx.coroutines.CancellationException || err is HardwareAudioCodecUnavailableException) {
-                                throw err
-                            }
+                            if (err is kotlinx.coroutines.CancellationException) throw err
                             false
                         }
                     }
                 } else null
 
+                val videoEncoderState = PipelineCodecState(PipelineRole.VIDEO_ENCODER)
                 try {
-                    // FAST PATH 2: Hardware MediaCodec Decoder -> SurfaceTexture -> EGL/GLES20 -> Hardware H.264 Encoder
+                    // FAST PATH 2: Direct Surface GPU rendering + Async MediaCodec Callback + Dedicated Encoder Thread
                     val glVideoLayer = renderer.findSingleFastGlVideoLayer()
                     var usedFastGl = false
                     if (glVideoLayer != null) {
@@ -430,6 +429,7 @@ object ProjectMediaExporter {
                                 previewFrameH = previewFrameHeightPx.coerceAtLeast(1),
                                 progressWeight = videoProgressWeight,
                                 specSummary = specSummary,
+                                videoEncoderState = videoEncoderState,
                                 onProgress = onProgress
                             )
                             usedFastGl = videoTarget.exists() && videoTarget.length() > 0L
@@ -442,7 +442,7 @@ object ProjectMediaExporter {
                         }
                     }
 
-                    // FALLBACK PATH: Optimized Surface / YUV420 encoding for multi-video, masked video, or static scenes
+                    // HYBRID FALLBACK PATH: Async Surface (if supported) or Async YUV420 ByteBuffer (SW-safe)
                     if (!usedFastGl) {
                         thumbnail = encodeVideoTrack(
                             outputFile = videoTarget,
@@ -455,6 +455,7 @@ object ProjectMediaExporter {
                             renderer = renderer,
                             specSummary = specSummary,
                             progressWeight = videoProgressWeight,
+                            videoEncoderState = videoEncoderState,
                             onProgress = onProgress
                         )
                     }
@@ -592,25 +593,109 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        videoEncoderState: PipelineCodecState,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
-        return try {
-            encodeVideoWithSurface(
-                outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, onProgress
-            )
-        } catch (surfaceErr: Exception) {
-            if (surfaceErr is kotlinx.coroutines.CancellationException) throw surfaceErr
-            outputFile.delete()
-            encodeVideoWithByteBuffers(
-                outputFile, width, height, fps, bitrateBps, totalFrames,
-                frameDurationUs, renderer, specSummary, progressWeight, onProgress
-            )
+        val candidates = HybridCodecSelector.discoverCandidates(VIDEO_MIME, PipelineRole.VIDEO_ENCODER)
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("No compatible H.264 encoder found on this device for ${width}×${height}.")
         }
+
+        // Track tried candidates across both GL Surface and fallback paths so no codec loops infinitely.
+        var lastError: Exception? = null
+        val byteBufferState = PipelineCodecState(PipelineRole.VIDEO_ENCODER)
+        if (videoEncoderState.snapshot().hardwareExhausted) {
+            byteBufferState.markHardwareExhausted("Previous hardware encoder failed")
+        }
+
+        // Phase A: Try untried Surface-capable candidates using Async Direct Surface rendering.
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val candidate = videoEncoderState.selectNextCandidate(
+                allCandidates = candidates,
+                requireSurfaceInput = true
+            ) ?: break
+            outputFile.delete()
+            videoEncoderState.resetPtsForFreshRestart()
+            try {
+                return encodeVideoWithSurface(
+                    outputFile = outputFile,
+                    candidate = candidate,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitrateBps = bitrateBps,
+                    totalFrames = totalFrames,
+                    frameDurationUs = frameDurationUs,
+                    renderer = renderer,
+                    specSummary = specSummary,
+                    progressWeight = progressWeight,
+                    videoEncoderState = videoEncoderState,
+                    onProgress = onProgress
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                lastError = err
+                videoEncoderState.markCandidateFailed(
+                    codecName = candidate.name,
+                    reason = err.message ?: "surface encode failed",
+                    isRuntimeFailure = true
+                )
+                byteBufferState.markCandidateFailed(
+                    codecName = candidate.name,
+                    reason = err.message ?: "surface encode failed",
+                    isRuntimeFailure = true
+                )
+                outputFile.delete()
+            }
+        }
+
+        // Phase B: Compatible ByteBuffer 8-bit YUV420 async path (for SW encoders without Surface input
+        // or after Surface encoder failures). Never forces Direct Surface onto an incompatible SW encoder.
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val candidate = byteBufferState.selectNextCandidate(
+                allCandidates = candidates,
+                forceSoftware = byteBufferState.snapshot().hardwareExhausted
+            ) ?: break
+            outputFile.delete()
+            byteBufferState.resetPtsForFreshRestart()
+            try {
+                return encodeVideoWithByteBuffers(
+                    outputFile = outputFile,
+                    candidate = candidate,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitrateBps = bitrateBps,
+                    totalFrames = totalFrames,
+                    frameDurationUs = frameDurationUs,
+                    renderer = renderer,
+                    specSummary = specSummary,
+                    progressWeight = progressWeight,
+                    encoderState = byteBufferState,
+                    onProgress = onProgress
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                lastError = err
+                byteBufferState.markCandidateFailed(
+                    codecName = candidate.name,
+                    reason = err.message ?: "byte-buffer encode failed",
+                    isRuntimeFailure = true
+                )
+                outputFile.delete()
+            }
+        }
+
+        throw lastError ?: IllegalStateException("All hardware and software H.264 encoders failed for ${width}×${height}.")
     }
 
     private suspend fun encodeVideoWithSurface(
         outputFile: File,
+        candidate: CodecCandidate,
         width: Int,
         height: Int,
         fps: Int,
@@ -620,24 +705,24 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        videoEncoderState: PipelineCodecState,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
-        val (encoder, effectiveFps) = createCompatibleAvcEncoder(
+        val session = AsyncVideoEncoderSession.start(
+            candidate = candidate,
             width = width,
             height = height,
-            requestedFps = fps,
+            fps = fps,
             bitrateBps = bitrateBps,
-            useSurface = true
-        ).let { it.encoder to it.fps }
-        val effectiveTotalFrames = if (effectiveFps == fps) {
-            totalFrames
-        } else {
-            max(1, ((totalFrames.toLong() * frameDurationUs) / 1_000_000.0 * effectiveFps).roundToInt())
-        }
-        val effectiveFrameDurUs = 1_000_000L / effectiveFps
-        val inputSurface = encoder.createInputSurface()
-        val muxerSession = SingleTrackMuxerSession(outputFile)
-        val bufferInfo = MediaCodec.BufferInfo()
+            useSurface = true,
+            outputFile = outputFile,
+            ptsState = videoEncoderState
+        )
+        val inputSurface = session.inputSurface
+            ?: run {
+                session.release()
+                throw SurfaceInputUnsupportedException("Encoder ${candidate.name} returned null Surface.")
+            }
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
         val isStaticScene = renderer.isCompletelyStaticScene()
@@ -645,61 +730,65 @@ object ProjectMediaExporter {
         val startMs = System.currentTimeMillis()
         var lastEmitMs = 0L
 
+        val activeContext = currentCoroutineContext()
+        val activeCheck: () -> Unit = { activeContext.ensureActive() }
         try {
-            encoder.start()
-            for (i in 0 until effectiveTotalFrames) {
-                currentCoroutineContext().ensureActive()
-                val timeUs = i * effectiveFrameDurUs
+            val modeTag = if (candidate.tier == CodecTier.HARDWARE) "HW" else "SW"
+            for (i in 0 until totalFrames) {
+                activeContext.ensureActive()
+                session.awaitBackpressure(activeCheck)
+
+                val timeUs = i * frameDurationUs
                 if (!isStaticScene || !renderedStaticOnce) {
                     renderer.renderFrameAt(frameCanvas, timeUs)
                     renderedStaticOnce = true
                 }
 
                 val surfaceCanvas = inputSurface.lockCanvas(null)
-                    ?: throw IllegalStateException("Input surface lockCanvas returned null")
+                    ?: throw CodecRuntimeFallbackException(
+                        role = PipelineRole.VIDEO_ENCODER,
+                        failedCodecName = candidate.name,
+                        message = "Input surface lockCanvas returned null"
+                    )
                 try {
                     surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, null)
                 } finally {
                     inputSurface.unlockCanvasAndPost(surfaceCanvas)
                 }
 
-                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastEmitMs >= 60L || i == effectiveTotalFrames - 1) {
+                if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
                     val elapsedSec = ((nowMs - startMs) / 1000f).coerceAtLeast(0.05f)
                     val throughputFps = ((i + 1) / elapsedSec).roundToInt()
-                    val p = ((i + 1).toFloat() / effectiveTotalFrames.toFloat()) * progressWeight
+                    val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
                     onProgress(
                         ExportProgressUpdate(
                             progress = p.coerceIn(0.03f, progressWeight),
-                            stageLabel = "Encoding video...",
-                            detailLabel = "Frame ${i + 1} / $effectiveTotalFrames · ~${throughputFps} fps · $specSummary",
+                            stageLabel = "Encoding video (Surface · $modeTag)...",
+                            detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary",
                             currentFrame = i + 1,
-                            totalFrames = effectiveTotalFrames
+                            totalFrames = totalFrames
                         )
                     )
                     lastEmitMs = nowMs
                 }
             }
 
-            encoder.signalEndOfInputStream()
-            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
-            if (muxerSession.samplesWritten == 0) {
-                throw IllegalStateException("Surface video encoder produced no frames.")
-            }
+            session.signalEndOfStream(totalFrames * frameDurationUs, activeCheck)
+            session.awaitCompletion(timeoutMs = 20_000L)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            session.cancel()
+            throw ce
         } finally {
             if (!frameBitmap.isRecycled) frameBitmap.recycle()
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            runCatching { inputSurface.release() }
-            muxerSession.stopAndRelease()
+            session.release()
         }
         return null
     }
 
     private suspend fun encodeVideoWithByteBuffers(
         outputFile: File,
+        candidate: CodecCandidate,
         width: Int,
         height: Int,
         fps: Int,
@@ -709,29 +798,23 @@ object ProjectMediaExporter {
         renderer: ProjectFrameRenderer,
         specSummary: String,
         progressWeight: Float,
+        encoderState: PipelineCodecState,
         onProgress: (ExportProgressUpdate) -> Unit
     ): Bitmap? {
-        val chosen = createCompatibleAvcEncoder(
+        val session = AsyncVideoEncoderSession.start(
+            candidate = candidate,
             width = width,
             height = height,
-            requestedFps = fps,
+            fps = fps,
             bitrateBps = bitrateBps,
-            useSurface = false
+            useSurface = false,
+            outputFile = outputFile,
+            ptsState = encoderState
         )
-        val encoder = chosen.encoder
-        val colorFormat = chosen.colorFormat
-        val effectiveFps = chosen.fps
+        val colorFormat = session.colorFormat
         val isFlexible = colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
         val isSemiPlanar = colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
-        val effectiveTotalFrames = if (effectiveFps == fps) {
-            totalFrames
-        } else {
-            max(1, ((totalFrames.toLong() * frameDurationUs) / 1_000_000.0 * effectiveFps).roundToInt())
-        }
-        val effectiveFrameDurUs = 1_000_000L / effectiveFps
 
-        val muxerSession = SingleTrackMuxerSession(outputFile)
-        val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
         val argb = IntArray(width * height)
@@ -741,11 +824,15 @@ object ProjectMediaExporter {
         val startMs = System.currentTimeMillis()
         var lastEmitMs = 0L
 
+        val activeContext = currentCoroutineContext()
+        val activeCheck: () -> Unit = { activeContext.ensureActive() }
         try {
-            encoder.start()
-            for (i in 0 until effectiveTotalFrames) {
-                currentCoroutineContext().ensureActive()
-                val timeUs = i * effectiveFrameDurUs
+            val modeTag = if (candidate.tier == CodecTier.HARDWARE) "HW" else "SW"
+            for (i in 0 until totalFrames) {
+                activeContext.ensureActive()
+                session.awaitBackpressure(activeCheck)
+
+                val timeUs = i * frameDurationUs
                 if (!isStaticScene || !renderedStaticOnce) {
                     renderer.renderFrameAt(frameCanvas, timeUs)
                     frameBitmap.getPixels(argb, 0, width, 0, 0, width, height)
@@ -755,86 +842,61 @@ object ProjectMediaExporter {
                     renderedStaticOnce = true
                 }
 
-                var inIndex = encoder.dequeueInputBuffer(20_000L)
-                var waitAttempts = 0
-                while (inIndex < 0 && waitAttempts < 15) {
-                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-                    inIndex = encoder.dequeueInputBuffer(15_000L)
-                    waitAttempts++
-                }
+                val inIndex = session.awaitInputBufferIndex(isActiveCheck = activeCheck, timeoutMs = 5_000L)
                 if (inIndex >= 0) {
                     if (isFlexible) {
-                        val img = runCatching { encoder.getInputImage(inIndex) }.getOrNull()
+                        val img = runCatching { session.encoder.getInputImage(inIndex) }.getOrNull()
                         if (img != null) {
                             fillImageFromArgb(argb, width, height, img)
-                            encoder.queueInputBuffer(inIndex, 0, width * height * 3 / 2, timeUs, 0)
+                            session.encoder.queueInputBuffer(inIndex, 0, width * height * 3 / 2, timeUs, 0)
                         } else {
-                            val inBuf = encoder.getInputBuffer(inIndex)
+                            val inBuf = session.encoder.getInputBuffer(inIndex)
                             val fallbackYuv = ByteArray(width * height * 3 / 2)
                             encodeArgbToYuv420(argb, fallbackYuv, width, height, semiPlanar = true)
                             if (inBuf != null) {
                                 inBuf.clear()
                                 val count = min(fallbackYuv.size, inBuf.capacity())
                                 inBuf.put(fallbackYuv, 0, count)
-                                encoder.queueInputBuffer(inIndex, 0, count, timeUs, 0)
+                                session.encoder.queueInputBuffer(inIndex, 0, count, timeUs, 0)
                             }
                         }
                     } else {
-                        val inBuf = encoder.getInputBuffer(inIndex)
+                        val inBuf = session.encoder.getInputBuffer(inIndex)
                         if (inBuf != null) {
                             inBuf.clear()
                             val count = min(yuvBytes.size, inBuf.capacity())
                             inBuf.put(yuvBytes, 0, count)
-                            encoder.queueInputBuffer(inIndex, 0, count, timeUs, 0)
+                            session.encoder.queueInputBuffer(inIndex, 0, count, timeUs, 0)
                         }
                     }
                 }
 
-                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastEmitMs >= 60L || i == effectiveTotalFrames - 1) {
+                if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
                     val elapsedSec = ((nowMs - startMs) / 1000f).coerceAtLeast(0.05f)
                     val throughputFps = ((i + 1) / elapsedSec).roundToInt()
-                    val p = ((i + 1).toFloat() / effectiveTotalFrames.toFloat()) * progressWeight
+                    val p = ((i + 1).toFloat() / totalFrames.toFloat()) * progressWeight
                     onProgress(
                         ExportProgressUpdate(
                             progress = p.coerceIn(0.03f, progressWeight),
-                            stageLabel = "Encoding video...",
-                            detailLabel = "Frame ${i + 1} / $effectiveTotalFrames · ~${throughputFps} fps · $specSummary",
+                            stageLabel = "Encoding video (YUV420 · $modeTag)...",
+                            detailLabel = "Frame ${i + 1} / $totalFrames · ~${throughputFps} fps · $specSummary",
                             currentFrame = i + 1,
-                            totalFrames = effectiveTotalFrames
+                            totalFrames = totalFrames
                         )
                     )
                     lastEmitMs = nowMs
                 }
             }
 
-            var eosSent = false
-            var attempts = 0
-            while (!eosSent && attempts < 25) {
-                val inIndex = encoder.dequeueInputBuffer(15_000L)
-                if (inIndex >= 0) {
-                    encoder.queueInputBuffer(
-                        inIndex, 0, 0,
-                        effectiveTotalFrames * effectiveFrameDurUs,
-                        MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                    )
-                    eosSent = true
-                } else {
-                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-                    attempts++
-                }
-            }
-            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
-            if (muxerSession.samplesWritten == 0) {
-                throw IllegalStateException("Video encoder produced no frames.")
-            }
+            session.signalEndOfStream(totalFrames * frameDurationUs, activeCheck)
+            session.awaitCompletion(timeoutMs = 20_000L)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            session.cancel()
+            throw ce
         } finally {
             if (!frameBitmap.isRecycled) frameBitmap.recycle()
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            muxerSession.stopAndRelease()
+            session.release()
         }
         return null
     }
