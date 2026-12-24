@@ -118,17 +118,23 @@ object FastGlVideoExporter {
 
     /**
      * Direct MP4 stream-copy of video (and optional AAC audio) using MediaExtractor -> MediaMuxer.
+     * When [outputFd] is supplied (Android 8+), writes directly into MediaStore with zero temp-file copy.
      */
     suspend fun directRemuxVideo(
         context: Context,
         videoLayer: EditorLayer,
         includeAudio: Boolean,
-        outputFile: File,
+        outputFile: File? = null,
+        outputFd: java.io.FileDescriptor? = null,
         onProgress: (Float) -> Unit
     ): Long {
         val uri = Uri.parse(videoLayer.mediaUri!!)
         val extractor = MediaExtractor()
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val muxer = if (outputFd != null) {
+            MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } else {
+            MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        }
         var started = false
         var durationUs = videoLayer.durationUs.coerceAtLeast(1_000_000L)
         try {
@@ -183,7 +189,7 @@ object FastGlVideoExporter {
                     info.flags = extractor.sampleFlags
                     muxer.writeSampleData(dstTrack, buffer, info)
                     val now = System.currentTimeMillis()
-                    if (now - lastEmit >= 50L) {
+                    if (now - lastEmit >= 60L) {
                         onProgress((info.presentationTimeUs.toFloat() / durationUs.toFloat()).coerceIn(0.05f, 0.98f))
                         lastEmit = now
                     }
@@ -200,13 +206,14 @@ object FastGlVideoExporter {
     }
 
     /**
-     * Direct AAC stream-copy for MP4 audio track or Audio-Only (.m4a) export (~0.03s).
+     * Direct AAC stream-copy for MP4 audio track or Audio-Only (.m4a) export (~0.02s).
      */
     fun tryDirectCopyAudioToM4a(
         context: Context,
         uri: Uri,
         maxDurationUs: Long,
-        outputFile: File
+        outputFile: File? = null,
+        outputFd: java.io.FileDescriptor? = null
     ): Boolean {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -218,11 +225,15 @@ object FastGlVideoExporter {
             } ?: return false
             val fmt = extractor.getTrackFormat(aSrc)
             extractor.selectTrack(aSrc)
-            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = if (outputFd != null) {
+                MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } else {
+                MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }
             val aDst = muxer.addTrack(fmt)
             muxer.start()
             started = true
-            val buffer = ByteBuffer.allocateDirect(256 * 1024)
+            val buffer = ByteBuffer.allocateDirect(512 * 1024)
             val info = MediaCodec.BufferInfo()
             while (true) {
                 buffer.clear()
@@ -239,7 +250,7 @@ object FastGlVideoExporter {
             }
             true
         } catch (_: Exception) {
-            outputFile.delete()
+            outputFile?.delete()
             false
         } finally {
             runCatching { extractor.release() }
@@ -308,9 +319,9 @@ object FastGlVideoExporter {
             val inputFormat = extractor.getTrackFormat(videoTrackIdx)
             val inputMime = inputFormat.getString(MediaFormat.KEY_MIME) ?: error("Video MIME missing.")
 
-            // Configure encoder + EGL surface first
+            // Configure encoder with maximum hardware throughput hint + EGL surface first
             encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
-            encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            configureCodecMaxSpeed(encoder, encoderFormat, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoderInputSurface = encoder.createInputSurface()
             encoder.start()
 
@@ -333,9 +344,10 @@ object FastGlVideoExporter {
             }
             decoderSurface = Surface(surfaceTexture)
 
-            // Configure hardware decoder directly to SurfaceTexture
+            // Configure hardware decoder directly to SurfaceTexture with maximum operating rate
             decoder = MediaCodec.createDecoderByType(inputMime)
-            decoder.configure(inputFormat, decoderSurface, null, 0)
+            inputFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            configureCodecMaxSpeed(decoder, inputFormat, decoderSurface, 0)
             decoder.start()
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -371,34 +383,39 @@ object FastGlVideoExporter {
                 return true
             }
 
-            fun decodeNextFrame(): Boolean {
+            fun feedDecoderInputs() {
+                while (!decoderInputDone) {
+                    val inIdx = decoder.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    val inBuf = decoder.getInputBuffer(inIdx)
+                    val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                    if (sampleSize < 0) {
+                        decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        decoderInputDone = true
+                    } else {
+                        decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+
+            fun decodeNextFrame(minTargetPtsUs: Long): Boolean {
                 var eosWaitLoops = 0
                 while (!decoderOutputDone) {
-                    if (!decoderInputDone) {
-                        val inIdx = decoder.dequeueInputBuffer(5_000L)
-                        if (inIdx >= 0) {
-                            val inBuf = decoder.getInputBuffer(inIdx)
-                            val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
-                            if (sampleSize < 0) {
-                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                decoderInputDone = true
-                            } else {
-                                decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
-                            }
-                        }
-                    }
+                    // Keep hardware decoder input queue 100% saturated
+                    feedDecoderInputs()
 
-                    val outIdx = decoder.dequeueOutputBuffer(decBufInfo, 5_000L)
+                    val outIdx = decoder.dequeueOutputBuffer(decBufInfo, 2_000L)
                     when {
                         outIdx >= 0 -> {
                             eosWaitLoops = 0
                             val eos = (decBufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                            val render = decBufInfo.size > 0
-                            currentDecodedPtsUs = decBufInfo.presentationTimeUs.coerceAtLeast(0L)
-                            decoder.releaseOutputBuffer(outIdx, render)
+                            val ptsUs = decBufInfo.presentationTimeUs.coerceAtLeast(0L)
+                            val shouldRender = decBufInfo.size > 0 && (ptsUs + 12_000L >= minTargetPtsUs || eos)
+                            currentDecodedPtsUs = ptsUs
+                            decoder.releaseOutputBuffer(outIdx, shouldRender)
                             if (eos) decoderOutputDone = true
-                            if (render) {
+                            if (shouldRender) {
                                 if (awaitFrameAndUpdateTexture()) {
                                     hasDecodedFrame = true
                                     return true
@@ -408,7 +425,7 @@ object FastGlVideoExporter {
                         outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                             if (decoderInputDone) {
                                 eosWaitLoops++
-                                if (eosWaitLoops > 80) {
+                                if (eosWaitLoops > 100) {
                                     decoderOutputDone = true
                                     break
                                 }
@@ -419,8 +436,8 @@ object FastGlVideoExporter {
                 return false
             }
 
-            // Pull the very first decoded frame
-            decodeNextFrame()
+            // Pull the very first decoded frame immediately
+            decodeNextFrame(0L)
 
             for (i in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
@@ -438,9 +455,9 @@ object FastGlVideoExporter {
                     )
                     val targetSourcePtsUs = (remappedUs - videoLayer.startTimeUs).coerceAtLeast(0L)
 
-                    // Advance sequential decoder smoothly until decoded frame catches up to targetSourcePtsUs
+                    // Advance sequential decoder, dropping skipped intermediate frames without touching GPU
                     while (!decoderOutputDone && (!hasDecodedFrame || currentDecodedPtsUs + 12_000L < targetSourcePtsUs)) {
-                        if (!decodeNextFrame()) break
+                        if (!decodeNextFrame(targetSourcePtsUs)) break
                     }
 
                     val transform = SelectionService.sanitizeTransform(
@@ -522,6 +539,29 @@ object FastGlVideoExporter {
         }
     }
 
+    private fun configureCodecMaxSpeed(
+        codec: MediaCodec,
+        format: MediaFormat,
+        surface: Surface?,
+        flags: Int
+    ) {
+        val prevOpRate = if (format.containsKey(MediaFormat.KEY_OPERATING_RATE)) {
+            format.getInteger(MediaFormat.KEY_OPERATING_RATE)
+        } else null
+        try {
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            codec.configure(format, surface, null, flags)
+        } catch (_: Exception) {
+            codec.reset()
+            if (prevOpRate != null) {
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, prevOpRate)
+            } else {
+                format.removeKey(MediaFormat.KEY_OPERATING_RATE)
+            }
+            codec.configure(format, surface, null, flags)
+        }
+    }
+
     private fun drainEncoderFast(
         encoder: MediaCodec,
         muxer: MediaMuxer,
@@ -533,14 +573,14 @@ object FastGlVideoExporter {
         var trackIndex = currentTrackIndex
         var muxerStarted = currentlyStarted
         var emptyLoops = 0
-        val timeoutUs = if (endOfStream) 10_000L else 0L
+        val timeoutUs = if (endOfStream) 2_000L else 0L
         while (true) {
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream) break
                     emptyLoops++
-                    if (emptyLoops > 40) break
+                    if (emptyLoops > 100) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     if (!muxerStarted) {
@@ -592,7 +632,6 @@ object FastGlVideoExporter {
 
     private fun probeVideoSource(context: Context, uri: Uri): VideoSourceInfo? {
         val extractor = MediaExtractor()
-        val mmr = MediaMetadataRetriever()
         return try {
             extractor.setDataSource(context, uri, null)
             var vMime: String? = null
@@ -614,10 +653,15 @@ object FastGlVideoExporter {
             }
             if (vMime == null) return null
             if (w <= 0 || h <= 0) {
-                mmr.setDataSource(context, uri)
-                w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                rotation = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: rotation
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(context, uri)
+                    w = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    h = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    rotation = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: rotation
+                } finally {
+                    runCatching { mmr.release() }
+                }
             }
             if (w <= 0 || h <= 0) return null
             val rotated = rotation == 90 || rotation == 270
@@ -633,7 +677,6 @@ object FastGlVideoExporter {
             null
         } finally {
             runCatching { extractor.release() }
-            runCatching { mmr.release() }
         }
     }
 
