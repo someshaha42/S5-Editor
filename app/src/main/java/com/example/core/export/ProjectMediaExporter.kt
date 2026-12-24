@@ -196,14 +196,14 @@ object ProjectMediaExporter {
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
-        val config = project.exportConfig
+        val config = ProjectExportConfig.fixed()
         val (outW, outH) = resolveExportDimensions(project.resolvedAspectRatio(), config)
         val fps = config.frameRate.coerceIn(15, 60)
         val bitrateBps = (config.videoBitrateMbps * 1_000_000f).roundToInt().coerceIn(500_000, 40_000_000)
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
-        val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel}"
+        val specSummary = "$outW × $outH · $fps FPS · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels}"
 
         val tempVideoOnly = File(context.cacheDir, "s5_vid_${System.currentTimeMillis()}.mp4")
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
@@ -326,7 +326,9 @@ object ProjectMediaExporter {
                                 context = context,
                                 uri = singleAudio!!.uri,
                                 maxDurationUs = durationUs,
-                                outputFile = tempAudioFile
+                                outputFile = tempAudioFile,
+                                requiredChannels = 1,
+                                requiredSampleRate = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
                             )
                             if (!copied) {
                                 encodeAudioMixToM4a(
@@ -968,7 +970,11 @@ object ProjectMediaExporter {
         outputFile: File,
         onAudioProgress: (Float) -> Unit
     ) {
-        val targetSampleRate = (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
+        val targetSampleRate = if (config.sampleRateKhz == 44) {
+            ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
+        } else {
+            (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
+        }
         val targetChannels = if (config.audioChannels.equals("Mono", ignoreCase = true)) 1 else 2
         val targetBitrate = (config.audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
         val totalFrames = ((projectDurationUs.toDouble() / 1_000_000.0) * targetSampleRate).toInt().coerceAtLeast(1)
@@ -1057,7 +1063,13 @@ object ProjectMediaExporter {
                 val bytesToWrite = framesToWrite * targetChannels * 2
                 val ptsUs = (frameCursor.toLong() * 1_000_000L) / targetSampleRate.toLong()
 
-                val inIndex = encoder.dequeueInputBuffer(2_000L)
+                var inIndex = encoder.dequeueInputBuffer(2_000L)
+                var waitAttempts = 0
+                while (inIndex < 0 && waitAttempts < 10) {
+                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
+                    inIndex = encoder.dequeueInputBuffer(10_000L)
+                    waitAttempts++
+                }
                 if (inIndex >= 0) {
                     val inBuf = encoder.getInputBuffer(inIndex)
                     inBuf?.clear()

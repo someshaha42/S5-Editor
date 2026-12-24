@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -142,14 +143,6 @@ private val TextLight = Color(0xFFF4F7FC)
 private val TextDim = Color(0xFFB3C0D4)
 private val TextMutedHex = Color(0xFF8392A8)
 private val DarkOnYellow = Color(0xFF111827)
-
-private enum class EditableSpecField {
-    RESOLUTION,
-    FRAME_RATE,
-    VIDEO_BITRATE,
-    AUDIO_BITRATE,
-    SAMPLE_RATE
-}
 
 private data class BackgroundSwatchSpec(
     val id: String,
@@ -399,25 +392,13 @@ private fun SettingsAndExportSetupContent(
     onExportClick: () -> Unit,
     onCreateProjectClick: () -> Unit
 ) {
-    var editingField by remember { mutableStateOf<EditableSpecField?>(null) }
+    val fixedConfig = ProjectExportConfig.fixed()
     var customWidthText by remember(customWidth) {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customWidth.toString() else "")
     }
     var customHeightText by remember(customHeight) {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customHeight.toString() else "")
     }
-
-    var resWText by remember(config.widthPx, editingField) { mutableStateOf(config.widthPx.toString()) }
-    var resHText by remember(config.heightPx, editingField) { mutableStateOf(config.heightPx.toString()) }
-    var fpsText by remember(config.frameRate, editingField) { mutableStateOf(config.frameRate.toString()) }
-    var vBitrateText by remember(config.videoBitrateMbps, editingField) {
-        mutableStateOf(
-            if (config.videoBitrateMbps % 1f == 0f) config.videoBitrateMbps.toInt().toString()
-            else String.format(Locale.US, "%.1f", config.videoBitrateMbps)
-        )
-    }
-    var aBitrateText by remember(config.audioBitrateKbps, editingField) { mutableStateOf(config.audioBitrateKbps.toString()) }
-    var sampleRateText by remember(config.sampleRateKhz, editingField) { mutableStateOf(config.sampleRateKhz.toString()) }
 
     LaunchedEffect(aspectRatio) {
         if (aspectRatio == AspectRatioPreset.CUSTOM && customWidthText.isBlank() && customHeightText.isBlank()) {
@@ -443,9 +424,40 @@ private fun SettingsAndExportSetupContent(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // SECTION 1: LOCKED DEFAULT TECHNICAL SPECS (8 rows)
+                // SECTION 1: FIXED & LOCKED OUTPUT SPECIFICATIONS (8 non-modifiable rows)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeaderLabel("Output Specifications")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        SectionHeaderLabel("Output Specifications")
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = ControlBg,
+                            modifier = Modifier.testTag("specs_fixed_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Fixed settings",
+                                    tint = AccentYellow,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "FIXED",
+                                    color = AccentYellow,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -453,404 +465,81 @@ private fun SettingsAndExportSetupContent(
                             .background(SectionCardBg)
                             .border(1.dp, CardBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                     ) {
-                        // 1. Resolution (Pencil + Reset)
+                        // 1. Resolution (Fixed: 720p)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.AspectRatio, null, tint = TextLight, modifier = Modifier.size(19.dp))
                             },
                             label = "Resolution",
-                            value = config.resolutionLabel,
-                            isEditable = true,
-                            isModified = config.widthPx != ProjectExportConfig.DEFAULT_WIDTH_PX ||
-                                config.heightPx != ProjectExportConfig.DEFAULT_HEIGHT_PX,
-                            isEditing = editingField == EditableSpecField.RESOLUTION,
-                            editTag = "spec_edit_resolution",
-                            resetTag = "spec_reset_resolution",
-                            onToggleEdit = {
-                                editingField = if (editingField == EditableSpecField.RESOLUTION) null else EditableSpecField.RESOLUTION
-                            },
-                            onReset = {
-                                onUpdateConfig(
-                                    config.copy(
-                                        widthPx = ProjectExportConfig.DEFAULT_WIDTH_PX,
-                                        heightPx = ProjectExportConfig.DEFAULT_HEIGHT_PX
-                                    )
-                                )
-                                if (editingField == EditableSpecField.RESOLUTION) editingField = null
-                            }
+                            value = fixedConfig.resolutionLabel
                         )
-                        AnimatedVisibility(
-                            visible = editingField == EditableSpecField.RESOLUTION,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(InlineEditorBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        Triple("720p", 1280, 720),
-                                        Triple("1080p", 1920, 1080),
-                                        Triple("1440p", 2560, 1440),
-                                        Triple("4K", 3840, 2160)
-                                    ).forEach { (label, w, h) ->
-                                        val sel = config.widthPx == w && config.heightPx == h
-                                        InlineOptionChip(label, sel) {
-                                            onUpdateConfig(config.copy(widthPx = w, heightPx = h))
-                                            editingField = null
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactNumberField(
-                                        value = resWText,
-                                        onValueChange = { resWText = it.filter(Char::isDigit).take(4) },
-                                        placeholder = "W",
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "res_width_input"
-                                    )
-                                    Text("×", color = TextDim, fontSize = 14.sp)
-                                    CompactNumberField(
-                                        value = resHText,
-                                        onValueChange = { resHText = it.filter(Char::isDigit).take(4) },
-                                        placeholder = "H",
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "res_height_input"
-                                    )
-                                    SmallRoundAction(
-                                        icon = Icons.Rounded.Check,
-                                        contentDescription = "Apply resolution",
-                                        bg = AccentYellow,
-                                        tint = DarkOnYellow,
-                                        testTag = "res_apply_btn"
-                                    ) {
-                                        val w = resWText.toIntOrNull()?.coerceIn(144, 3840) ?: config.widthPx
-                                        val h = resHText.toIntOrNull()?.coerceIn(144, 3840) ?: config.heightPx
-                                        onUpdateConfig(config.copy(widthPx = w, heightPx = h))
-                                        editingField = null
-                                    }
-                                }
-                            }
-                        }
                         HorizontalHairline()
 
-                        // 2. Frame Rate (Pencil + Reset)
+                        // 2. Frame Rate (Fixed: 30 FPS)
                         SpecRow(
                             leadingIcon = { FpsBadgeIcon() },
                             label = "Frame Rate",
-                            value = config.frameRateLabel,
-                            isEditable = true,
-                            isModified = config.frameRate != ProjectExportConfig.DEFAULT_FRAME_RATE,
-                            isEditing = editingField == EditableSpecField.FRAME_RATE,
-                            editTag = "spec_edit_fps",
-                            resetTag = "spec_reset_fps",
-                            onToggleEdit = {
-                                editingField = if (editingField == EditableSpecField.FRAME_RATE) null else EditableSpecField.FRAME_RATE
-                            },
-                            onReset = {
-                                onUpdateConfig(config.copy(frameRate = ProjectExportConfig.DEFAULT_FRAME_RATE))
-                                if (editingField == EditableSpecField.FRAME_RATE) editingField = null
-                            }
+                            value = fixedConfig.frameRateLabel
                         )
-                        AnimatedVisibility(
-                            visible = editingField == EditableSpecField.FRAME_RATE,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(InlineEditorBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(24, 30, 50, 60).forEach { fps ->
-                                        InlineOptionChip("$fps FPS", config.frameRate == fps) {
-                                            onUpdateConfig(config.copy(frameRate = fps))
-                                            editingField = null
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactNumberField(
-                                        value = fpsText,
-                                        onValueChange = { fpsText = it.filter(Char::isDigit).take(3) },
-                                        placeholder = "FPS",
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "fps_input"
-                                    )
-                                    SmallRoundAction(
-                                        icon = Icons.Rounded.Check,
-                                        contentDescription = "Apply FPS",
-                                        bg = AccentYellow,
-                                        tint = DarkOnYellow,
-                                        testTag = "fps_apply_btn"
-                                    ) {
-                                        val fps = fpsText.toIntOrNull()?.coerceIn(15, 60) ?: config.frameRate
-                                        onUpdateConfig(config.copy(frameRate = fps))
-                                        editingField = null
-                                    }
-                                }
-                            }
-                        }
                         HorizontalHairline()
 
-                        // 3. Video Bitrate (Pencil + Reset)
+                        // 3. Video Bitrate (Fixed: 7.5 Mbps)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Outlined.PlayArrow, null, tint = TextLight, modifier = Modifier.size(20.dp))
                             },
                             label = "Video Bitrate",
-                            value = config.videoBitrateLabel,
-                            isEditable = true,
-                            isModified = kotlin.math.abs(config.videoBitrateMbps - ProjectExportConfig.DEFAULT_VIDEO_BITRATE_MBPS) > 0.01f,
-                            isEditing = editingField == EditableSpecField.VIDEO_BITRATE,
-                            editTag = "spec_edit_vbitrate",
-                            resetTag = "spec_reset_vbitrate",
-                            onToggleEdit = {
-                                editingField = if (editingField == EditableSpecField.VIDEO_BITRATE) null else EditableSpecField.VIDEO_BITRATE
-                            },
-                            onReset = {
-                                onUpdateConfig(config.copy(videoBitrateMbps = ProjectExportConfig.DEFAULT_VIDEO_BITRATE_MBPS))
-                                if (editingField == EditableSpecField.VIDEO_BITRATE) editingField = null
-                            }
+                            value = fixedConfig.videoBitrateLabel
                         )
-                        AnimatedVisibility(
-                            visible = editingField == EditableSpecField.VIDEO_BITRATE,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(InlineEditorBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(4f, 7.5f, 12f, 20f).forEach { mbps ->
-                                        val lbl = if (mbps % 1f == 0f) "${mbps.toInt()} Mbps" else "$mbps Mbps"
-                                        InlineOptionChip(lbl, kotlin.math.abs(config.videoBitrateMbps - mbps) < 0.05f) {
-                                            onUpdateConfig(config.copy(videoBitrateMbps = mbps))
-                                            editingField = null
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactNumberField(
-                                        value = vBitrateText,
-                                        onValueChange = { ch -> vBitrateText = ch.filter { it.isDigit() || it == '.' }.take(5) },
-                                        placeholder = "Mbps",
-                                        isDecimal = true,
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "vbitrate_input"
-                                    )
-                                    SmallRoundAction(
-                                        icon = Icons.Rounded.Check,
-                                        contentDescription = "Apply video bitrate",
-                                        bg = AccentYellow,
-                                        tint = DarkOnYellow,
-                                        testTag = "vbitrate_apply_btn"
-                                    ) {
-                                        val mbps = vBitrateText.toFloatOrNull()?.coerceIn(1f, 40f) ?: config.videoBitrateMbps
-                                        onUpdateConfig(config.copy(videoBitrateMbps = mbps))
-                                        editingField = null
-                                    }
-                                }
-                            }
-                        }
                         HorizontalHairline()
 
-                        // 4. Container (Locked)
+                        // 4. Container (Fixed: MP4)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.VideoFile, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Container",
-                            value = config.container,
-                            isEditable = false
+                            value = fixedConfig.container
                         )
                         HorizontalHairline()
 
-                        // 5. Audio Codec (Locked)
+                        // 5. Audio Codec (Fixed: AAC-LC for universal Android MP4 support)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.VolumeUp, null, tint = TextLight, modifier = Modifier.size(19.dp))
                             },
                             label = "Audio Codec",
-                            value = config.audioCodec,
-                            isEditable = false
+                            value = fixedConfig.audioCodec
                         )
                         HorizontalHairline()
 
-                        // 6. Audio Bitrate (Pencil + Reset)
+                        // 6. Audio Bitrate (Fixed: 128 kbps)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Audio Bitrate",
-                            value = config.audioBitrateLabel,
-                            isEditable = true,
-                            isModified = config.audioBitrateKbps != ProjectExportConfig.DEFAULT_AUDIO_BITRATE_KBPS,
-                            isEditing = editingField == EditableSpecField.AUDIO_BITRATE,
-                            editTag = "spec_edit_abitrate",
-                            resetTag = "spec_reset_abitrate",
-                            onToggleEdit = {
-                                editingField = if (editingField == EditableSpecField.AUDIO_BITRATE) null else EditableSpecField.AUDIO_BITRATE
-                            },
-                            onReset = {
-                                onUpdateConfig(config.copy(audioBitrateKbps = ProjectExportConfig.DEFAULT_AUDIO_BITRATE_KBPS))
-                                if (editingField == EditableSpecField.AUDIO_BITRATE) editingField = null
-                            }
+                            value = fixedConfig.audioBitrateLabel
                         )
-                        AnimatedVisibility(
-                            visible = editingField == EditableSpecField.AUDIO_BITRATE,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(InlineEditorBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(128, 192, 256, 320).forEach { kbps ->
-                                        InlineOptionChip("$kbps kbps", config.audioBitrateKbps == kbps) {
-                                            onUpdateConfig(config.copy(audioBitrateKbps = kbps))
-                                            editingField = null
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactNumberField(
-                                        value = aBitrateText,
-                                        onValueChange = { aBitrateText = it.filter(Char::isDigit).take(4) },
-                                        placeholder = "kbps",
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "abitrate_input"
-                                    )
-                                    SmallRoundAction(
-                                        icon = Icons.Rounded.Check,
-                                        contentDescription = "Apply audio bitrate",
-                                        bg = AccentYellow,
-                                        tint = DarkOnYellow,
-                                        testTag = "abitrate_apply_btn"
-                                    ) {
-                                        val kbps = aBitrateText.toIntOrNull()?.coerceIn(64, 320) ?: config.audioBitrateKbps
-                                        onUpdateConfig(config.copy(audioBitrateKbps = kbps))
-                                        editingField = null
-                                    }
-                                }
-                            }
-                        }
                         HorizontalHairline()
 
-                        // 7. Sample Rate (Pencil + Reset)
+                        // 7. Sample Rate (Fixed: 44 kHz / 44.1 kHz standard)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Sample Rate",
-                            value = config.sampleRateLabel,
-                            isEditable = true,
-                            isModified = config.sampleRateKhz != ProjectExportConfig.DEFAULT_SAMPLE_RATE_KHZ,
-                            isEditing = editingField == EditableSpecField.SAMPLE_RATE,
-                            editTag = "spec_edit_samplerate",
-                            resetTag = "spec_reset_samplerate",
-                            onToggleEdit = {
-                                editingField = if (editingField == EditableSpecField.SAMPLE_RATE) null else EditableSpecField.SAMPLE_RATE
-                            },
-                            onReset = {
-                                onUpdateConfig(config.copy(sampleRateKhz = ProjectExportConfig.DEFAULT_SAMPLE_RATE_KHZ))
-                                if (editingField == EditableSpecField.SAMPLE_RATE) editingField = null
-                            }
+                            value = fixedConfig.sampleRateLabel
                         )
-                        AnimatedVisibility(
-                            visible = editingField == EditableSpecField.SAMPLE_RATE,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(InlineEditorBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf(44, 48).forEach { khz ->
-                                        InlineOptionChip("$khz kHz", config.sampleRateKhz == khz) {
-                                            onUpdateConfig(config.copy(sampleRateKhz = khz))
-                                            editingField = null
-                                        }
-                                    }
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CompactNumberField(
-                                        value = sampleRateText,
-                                        onValueChange = { sampleRateText = it.filter(Char::isDigit).take(3) },
-                                        placeholder = "kHz",
-                                        modifier = Modifier.weight(1f),
-                                        testTag = "samplerate_input"
-                                    )
-                                    SmallRoundAction(
-                                        icon = Icons.Rounded.Check,
-                                        contentDescription = "Apply sample rate",
-                                        bg = AccentYellow,
-                                        tint = DarkOnYellow,
-                                        testTag = "samplerate_apply_btn"
-                                    ) {
-                                        val khz = sampleRateText.toIntOrNull()?.coerceIn(16, 48) ?: config.sampleRateKhz
-                                        onUpdateConfig(config.copy(sampleRateKhz = khz))
-                                        editingField = null
-                                    }
-                                }
-                            }
-                        }
                         HorizontalHairline()
 
-                        // 8. Audio Channels (Locked)
+                        // 8. Audio Channels (Fixed: Mono)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.MusicNote, null, tint = TextLight, modifier = Modifier.size(18.dp))
                             },
                             label = "Audio Channels",
-                            value = config.audioChannels,
-                            isEditable = false
+                            value = fixedConfig.audioChannels
                         )
                     }
                 }
@@ -1668,20 +1357,13 @@ private fun SectionHeaderLabel(text: String) {
 private fun SpecRow(
     leadingIcon: @Composable () -> Unit,
     label: String,
-    value: String,
-    isEditable: Boolean,
-    isModified: Boolean = false,
-    isEditing: Boolean = false,
-    editTag: String = "",
-    resetTag: String = "",
-    onToggleEdit: () -> Unit = {},
-    onReset: () -> Unit = {}
+    value: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(50.dp)
-            .padding(start = 14.dp, end = 6.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1703,51 +1385,19 @@ private fun SpecRow(
         )
         Text(
             text = value,
-            color = if (isModified) AccentYellow else TextLight,
+            color = TextLight,
             fontFamily = InterFont,
             fontWeight = FontWeight.Bold,
             fontSize = 14.5.sp,
             maxLines = 1
         )
-        if (isEditable) {
-            Spacer(Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(if (isEditing) AccentYellow else ControlBg)
-                    .clickable(onClick = onToggleEdit)
-                    .testTag(editTag),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = "Edit $label",
-                    tint = if (isEditing) DarkOnYellow else TextLight,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(ControlBg)
-                    .clickable(onClick = onReset)
-                    .testTag(resetTag),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Reset $label to default",
-                    tint = if (isModified) AccentYellow else TextLight,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        } else {
-            Spacer(Modifier.width(86.dp))
-        }
+        Spacer(Modifier.width(10.dp))
+        Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = "$label is fixed",
+            tint = TextMutedHex,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }
 

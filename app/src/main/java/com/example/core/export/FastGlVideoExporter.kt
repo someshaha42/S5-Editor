@@ -113,7 +113,13 @@ object FastGlVideoExporter {
         if (abs(srcAspect - dstAspect) > 0.06f) return null
         val maxSideMatch = abs(max(info.displayWidth, info.displayHeight) - max(outW, outH)) <= 64
         if (!maxSideMatch) return null
-        val audioOk = audioLayers.isEmpty() || info.audioMime == null || info.audioMime == AUDIO_MIME
+        val fpsOk = info.frameRate <= 0 || info.frameRate in 28..31
+        if (!fpsOk) return null
+        val audioOk = audioLayers.isEmpty() || info.audioMime == null || (
+            info.audioMime == AUDIO_MIME &&
+                info.audioChannels == 1 &&
+                info.audioSampleRate == 44_100
+            )
         if (!audioOk) return null
 
         return videoLayer
@@ -265,7 +271,9 @@ object FastGlVideoExporter {
         uri: Uri,
         maxDurationUs: Long,
         outputFile: File? = null,
-        outputFd: java.io.FileDescriptor? = null
+        outputFd: java.io.FileDescriptor? = null,
+        requiredChannels: Int = -1,
+        requiredSampleRate: Int = -1
     ): Boolean {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -277,6 +285,14 @@ object FastGlVideoExporter {
                 extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) == AUDIO_MIME
             } ?: return false
             val fmt = extractor.getTrackFormat(aSrc)
+            if (requiredChannels > 0) {
+                val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else -1
+                if (ch != requiredChannels) return false
+            }
+            if (requiredSampleRate > 0) {
+                val sr = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else -1
+                if (sr != requiredSampleRate) return false
+            }
             extractor.selectTrack(aSrc)
 
             val buffer = ByteBuffer.allocateDirect(512 * 1024)
@@ -729,6 +745,9 @@ object FastGlVideoExporter {
     private data class VideoSourceInfo(
         val mime: String,
         val audioMime: String?,
+        val audioChannels: Int,
+        val audioSampleRate: Int,
+        val frameRate: Int,
         val rawWidth: Int,
         val rawHeight: Int,
         val displayWidth: Int,
@@ -741,6 +760,9 @@ object FastGlVideoExporter {
             extractor.setDataSource(context, uri, null)
             var vMime: String? = null
             var aMime: String? = null
+            var aChannels = -1
+            var aSampleRate = -1
+            var vFrameRate = -1
             var w = 0
             var h = 0
             var rotation = 0
@@ -752,8 +774,13 @@ object FastGlVideoExporter {
                     if (fmt.containsKey(MediaFormat.KEY_WIDTH)) w = fmt.getInteger(MediaFormat.KEY_WIDTH)
                     if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) h = fmt.getInteger(MediaFormat.KEY_HEIGHT)
                     if (fmt.containsKey(MediaFormat.KEY_ROTATION)) rotation = fmt.getInteger(MediaFormat.KEY_ROTATION)
+                    if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        vFrameRate = fmt.getInteger(MediaFormat.KEY_FRAME_RATE)
+                    }
                 } else if (aMime == null && m.startsWith("audio/")) {
                     aMime = m
+                    if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) aChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) aSampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 }
             }
             if (vMime == null) return null
@@ -773,6 +800,9 @@ object FastGlVideoExporter {
             VideoSourceInfo(
                 mime = vMime,
                 audioMime = aMime,
+                audioChannels = aChannels,
+                audioSampleRate = aSampleRate,
+                frameRate = vFrameRate,
                 rawWidth = w,
                 rawHeight = h,
                 displayWidth = if (rotated) h else w,

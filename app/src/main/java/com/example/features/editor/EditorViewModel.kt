@@ -304,7 +304,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateCreateProjectConfig(config: ProjectExportConfig) {
-        _uiState.update { it.copy(createProjectConfig = config) }
+        _uiState.update { it.copy(createProjectConfig = ProjectExportConfig.fixed()) }
     }
 
     fun setCreateProjectAspectRatio(preset: AspectRatioPreset) {
@@ -467,7 +467,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateProjectExportConfig(config: ProjectExportConfig) {
-        updateActiveProject(pushUndo = false) { it.copy(exportConfig = config) }
+        updateActiveProject(pushUndo = false) { it.copy(exportConfig = ProjectExportConfig.fixed()) }
     }
 
     fun updateProjectCanvasBackground(background: CanvasBackgroundSettings) {
@@ -3701,7 +3701,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val st = _uiState.value
         if (st.exportState is ExportState.Running) return
         val project = st.activeProject ?: return
-        val cfg = project.exportConfig
+        val cfg = ProjectExportConfig.fixed()
         val fmt = ExportFormatOption.MP4
         val context = getApplication<Application>()
         val startedAt = System.currentTimeMillis()

@@ -64,13 +64,26 @@ data class ProjectExportConfig(
     companion object {
         const val DEFAULT_WIDTH_PX = 1280
         const val DEFAULT_HEIGHT_PX = 720
-        const val DEFAULT_FRAME_RATE = 50
+        const val DEFAULT_FRAME_RATE = 30
         const val DEFAULT_VIDEO_BITRATE_MBPS = 7.5f
         const val DEFAULT_CONTAINER = "MP4"
         const val DEFAULT_AUDIO_CODEC = "AAC-LC"
-        const val DEFAULT_AUDIO_BITRATE_KBPS = 192
-        const val DEFAULT_SAMPLE_RATE_KHZ = 48
-        const val DEFAULT_AUDIO_CHANNELS = "Stereo"
+        const val DEFAULT_AUDIO_BITRATE_KBPS = 128
+        const val DEFAULT_SAMPLE_RATE_KHZ = 44
+        const val DEFAULT_SAMPLE_RATE_HZ = 44_100
+        const val DEFAULT_AUDIO_CHANNELS = "Mono"
+
+        fun fixed(): ProjectExportConfig = ProjectExportConfig(
+            widthPx = DEFAULT_WIDTH_PX,
+            heightPx = DEFAULT_HEIGHT_PX,
+            frameRate = DEFAULT_FRAME_RATE,
+            videoBitrateMbps = DEFAULT_VIDEO_BITRATE_MBPS,
+            container = DEFAULT_CONTAINER,
+            audioCodec = DEFAULT_AUDIO_CODEC,
+            audioBitrateKbps = DEFAULT_AUDIO_BITRATE_KBPS,
+            sampleRateKhz = DEFAULT_SAMPLE_RATE_KHZ,
+            audioChannels = DEFAULT_AUDIO_CHANNELS
+        )
     }
 }
 
