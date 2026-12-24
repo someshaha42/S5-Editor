@@ -233,7 +233,7 @@ fun ProjectSettingsExportPanel(
                         IconButton(
                             onClick = {
                                 when (activeScreenState) {
-                                    is ExportState.Running -> onCancelExport()
+                                    is ExportState.Running -> onDismiss()
                                     is ExportState.Success, is ExportState.Error -> onResetExportState()
                                     ExportState.Idle -> onDismiss()
                                 }
@@ -980,7 +980,7 @@ private fun ExportProcessingScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Saving directly to your device Gallery. Keep the app open.",
+                text = "Exporting in background. Tap Export anytime to view progress.",
                 color = TextMutedHex,
                 fontFamily = InterFont,
                 fontSize = 12.sp,

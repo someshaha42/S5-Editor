@@ -42,8 +42,12 @@ class MainActivity : ComponentActivity() {
             S5EditorTheme(themeMode = state.settings.themeMode) {
                 when (state.route) {
                     AppRoute.HOME -> {
-                        BackHandler(enabled = state.showCreateProjectSheet) {
-                            viewModel.dismissCreateProjectPanel()
+                        BackHandler(enabled = state.showCreateProjectSheet || state.isExporting) {
+                            if (state.showCreateProjectSheet) {
+                                viewModel.dismissCreateProjectPanel()
+                            } else if (state.isExporting) {
+                                moveTaskToBack(true)
+                            }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
                             HomeScreen(
@@ -57,7 +61,8 @@ class MainActivity : ComponentActivity() {
                                 onChangeSort = { viewModel.setSortOrder(it) },
                                 onToggleSelectMode = { viewModel.toggleHomeSelectionMode() },
                                 onToggleSelectProject = { viewModel.toggleHomeProjectSelection(it) },
-                                onDeleteSelected = { viewModel.deleteSelectedHomeProjects() }
+                                onDeleteSelected = { viewModel.deleteSelectedHomeProjects() },
+                                onOpenActiveExport = { viewModel.openActiveExport() }
                             )
                             AnimatedVisibility(
                                 visible = state.showCreateProjectSheet,

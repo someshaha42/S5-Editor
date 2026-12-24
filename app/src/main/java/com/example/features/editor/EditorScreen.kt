@@ -252,8 +252,11 @@ fun EditorScreen(
             isPickerEyedropperActive -> pendingPickerEyedropperCallback = null
             state.activeOverlay != OverlayScreen.NONE -> viewModel.closeOverlay()
             state.showExportSheet -> when (state.exportState) {
-                is ExportState.Running -> viewModel.cancelExport()
-                is ExportState.Success, is ExportState.Error -> viewModel.resetExportState()
+                is ExportState.Running -> viewModel.showExportSheet(false)
+                is ExportState.Success, is ExportState.Error -> {
+                    viewModel.resetExportState()
+                    viewModel.showExportSheet(false)
+                }
                 ExportState.Idle -> viewModel.showExportSheet(false)
             }
             isEffectModeActive && state.isEffectSettingsOpen -> viewModel.backToEffectGallery()
@@ -883,7 +886,12 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            BottomToolItem(Icons.Rounded.Upload, stringResource(R.string.tool_export), "tool_export") {
+                            val exportLabel = if (state.isExporting) {
+                                "${(state.exportProgress * 100f).toInt().coerceIn(0, 100)}%"
+                            } else {
+                                stringResource(R.string.tool_export)
+                            }
+                            BottomToolItem(Icons.Rounded.Upload, exportLabel, "tool_export") {
                                 viewModel.showExportSheet(true)
                             }
                             BottomToolItem(Icons.Rounded.PlayArrow, stringResource(R.string.tool_media), "tool_media") {

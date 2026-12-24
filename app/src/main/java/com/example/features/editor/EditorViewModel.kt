@@ -6,8 +6,8 @@ import android.net.Uri
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.export.AppExportManager
 import com.example.core.export.ExportState
-import com.example.core.export.ProjectMediaExporter
 import com.example.core.depth.DepthEffectData
 import com.example.core.depth.DepthEffectType
 import com.example.core.effects.UnifiedEffectData
@@ -144,6 +144,8 @@ data class S5UiState(
     val exportResolution: ExportResolution = ExportResolution.RES_1080P,
     val isExporting: Boolean = false,
     val activeExportFormat: String? = null,
+    val activeExportProjectId: String? = null,
+    val activeExportProjectName: String? = null,
     val exportProgress: Float = 0f,
     val exportMessage: String? = null,
     val statusToast: String? = null,
@@ -231,7 +233,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var activeGestureObjectId: String? = null
     private var activeGestureSource: TransformSource = TransformSource.TWO_FINGER_PINCH_ROTATE
     private var activeGestureDirty: Boolean = false
-    private var activeExportJob: Job? = null
+    private var lastHandledExportCompletionId: Long = AppExportManager.state.value.completionEventId
 
     init {
         viewModelScope.launch {
@@ -244,6 +246,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     settings = loadedSettings,
                     exportHistory = loadedExports
                 )
+            }
+        }
+        viewModelScope.launch {
+            AppExportManager.state.collect { snapshot ->
+                val justCompleted = snapshot.completionEventId > lastHandledExportCompletionId
+                if (justCompleted) {
+                    lastHandledExportCompletionId = snapshot.completionEventId
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        exportState = snapshot.exportState,
+                        isExporting = snapshot.isExporting,
+                        activeExportFormat = snapshot.activeExportFormat,
+                        activeExportProjectId = snapshot.projectId,
+                        activeExportProjectName = snapshot.projectName,
+                        exportProgress = snapshot.exportProgress,
+                        exportMessage = snapshot.exportMessage,
+                        exportHistory = snapshot.latestHistory ?: cur.exportHistory
+                    )
+                }
+                if (justCompleted && !snapshot.lastSavedFolder.isNullOrBlank()) {
+                    showToast("Saved to ${snapshot.lastSavedFolder}")
+                }
             }
         }
     }
@@ -3668,26 +3693,43 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Export Flow ----
 
     fun showExportSheet(show: Boolean) {
-        if (!show && _uiState.value.exportState is ExportState.Running) {
-            return
+        if (!show) {
+            val running = AppExportManager.isRunning()
+            _uiState.update {
+                it.copy(
+                    showExportSheet = false,
+                    exportMessage = null
+                )
+            }
+            if (running) {
+                showToast("Exporting in background")
+            } else {
+                AppExportManager.resetIfNotRunning()
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    showExportSheet = true,
+                    exportMessage = null
+                )
+            }
         }
-        _uiState.update {
-            it.copy(
-                showExportSheet = show,
-                exportMessage = null,
-                exportState = if (!show) ExportState.Idle else it.exportState
-            )
+    }
+
+    fun openActiveExport() {
+        val targetId = AppExportManager.state.value.projectId ?: _uiState.value.activeProjectId
+        if (targetId != null && _uiState.value.activeProjectId != targetId) {
+            openProject(targetId)
         }
+        showExportSheet(true)
     }
 
     fun resetExportState() {
-        if (_uiState.value.exportState is ExportState.Running) return
-        _uiState.update { it.copy(exportState = ExportState.Idle, exportMessage = null) }
+        AppExportManager.resetIfNotRunning()
     }
 
     fun cancelExport() {
-        activeExportJob?.cancel()
-        activeExportJob = null
+        AppExportManager.cancelExport()
         _uiState.update {
             it.copy(
                 isExporting = false,
@@ -3704,120 +3746,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         capturePreview: (suspend () -> Bitmap?)? = null,
         previewFrameSize: IntSize = IntSize.Zero
     ) {
-        val st = _uiState.value
-        if (st.exportState is ExportState.Running) return
-        val project = st.activeProject ?: return
-        val cfg = project.exportConfig
-        val fmt = ExportFormatOption.MP4
-        val context = getApplication<Application>()
-        val startedAt = System.currentTimeMillis()
+        if (AppExportManager.isRunning()) {
+            _uiState.update { it.copy(showExportSheet = true) }
+            return
+        }
+        val project = _uiState.value.activeProject ?: return
+        val application = getApplication<Application>()
         stopPlayback()
 
-        activeExportJob?.cancel()
-        activeExportJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isExporting = true,
-                    activeExportFormat = fmt.historyFormat,
-                    exportProgress = 0f,
-                    exportMessage = null,
-                    exportState = ExportState.Running(
-                        format = fmt,
-                        progress = 0.02f,
-                        stageLabel = "Preparing video export...",
-                        detailLabel = "${project.name} · ${fmt.label}",
-                        startedAtMillis = startedAt
-                    )
-                )
+        viewModelScope.launch {
+            if (AppExportManager.isRunning()) {
+                _uiState.update { it.copy(showExportSheet = true) }
+                return@launch
             }
-
-            try {
-                val fallbackBmp = runCatching { capturePreview?.invoke() }.getOrNull()
-                val frameW = if (previewFrameSize.width > 0) previewFrameSize.width else (fallbackBmp?.width ?: 720)
-                val frameH = if (previewFrameSize.height > 0) previewFrameSize.height else (fallbackBmp?.height ?: 1280)
-                val result = ProjectMediaExporter.exportMp4Video(
-                    context = context,
-                    project = project,
-                    previewFrameWidthPx = frameW,
-                    previewFrameHeightPx = frameH,
-                    fallbackPreviewBitmap = fallbackBmp,
-                    onProgress = { upd ->
-                        _uiState.update { cur ->
-                            cur.copy(
-                                exportProgress = upd.progress,
-                                exportState = ExportState.Running(
-                                    format = fmt,
-                                    progress = upd.progress,
-                                    stageLabel = upd.stageLabel,
-                                    detailLabel = upd.detailLabel,
-                                    currentFrame = upd.currentFrame,
-                                    totalFrames = upd.totalFrames,
-                                    startedAtMillis = startedAt
-                                )
-                            )
-                        }
-                    }
-                )
-
-                val bgLabel = when (project.canvasBackground.resolveForExport(fmt.historyFormat)) {
-                    CanvasExportBackground.TRANSPARENT -> "Transparent"
-                    CanvasExportBackground.SOLID_BLACK -> "Black"
-                    CanvasExportBackground.SOLID_COLOR -> "Solid Color"
-                    CanvasExportBackground.BLUR -> "Blur"
-                    CanvasExportBackground.IMAGE -> "Image"
-                }
-                val entry = ExportHistoryEntry(
-                    id = UUID.randomUUID().toString(),
-                    projectName = project.name,
-                    resolution = cfg.resolutionLabel,
-                    fps = cfg.frameRate,
-                    format = fmt.historyFormat,
-                    exportedAtMillis = System.currentTimeMillis(),
-                    sizeMb = result.sizeMb,
-                    backgroundMode = bgLabel
-                )
-                val nextExports = listOf(entry) + _uiState.value.exportHistory
-                repository.saveExports(nextExports)
-
-                _uiState.update {
-                    it.copy(
-                        isExporting = false,
-                        activeExportFormat = null,
-                        exportProgress = 1f,
-                        exportHistory = nextExports,
-                        exportMessage = "Saved to ${result.galleryFolder}",
-                        exportState = ExportState.Success(
-                            format = fmt,
-                            uri = result.uri,
-                            displayName = result.displayName,
-                            galleryFolder = result.galleryFolder,
-                            specSummary = result.specSummary,
-                            fileSizeLabel = result.fileSizeLabel,
-                            durationLabel = result.durationLabel,
-                            mimeType = result.mimeType,
-                            previewBitmap = result.previewBitmap
-                        )
-                    )
-                }
-                showToast("Saved to ${result.galleryFolder}")
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isExporting = false,
-                        activeExportFormat = null,
-                        exportProgress = 0f,
-                        exportMessage = e.message ?: "Export failed",
-                        exportState = ExportState.Error(
-                            format = fmt,
-                            message = e.message ?: "Export failed. Please try again."
-                        )
-                    )
-                }
-            } finally {
-                activeExportJob = null
-            }
+            val fallbackBmp = runCatching { capturePreview?.invoke() }.getOrNull()
+            val frameW = if (previewFrameSize.width > 0) previewFrameSize.width else (fallbackBmp?.width ?: 720)
+            val frameH = if (previewFrameSize.height > 0) previewFrameSize.height else (fallbackBmp?.height ?: 1280)
+            AppExportManager.startExport(
+                application = application,
+                project = project,
+                previewFrameWidthPx = frameW,
+                previewFrameHeightPx = frameH,
+                fallbackPreviewBitmap = fallbackBmp
+            )
+            _uiState.update { it.copy(showExportSheet = true) }
         }
     }
 
