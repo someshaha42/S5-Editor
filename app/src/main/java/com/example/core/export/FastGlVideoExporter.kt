@@ -440,6 +440,8 @@ object FastGlVideoExporter {
                     decoderSurface = Surface(surfaceTexture)
 
                     decoder = MediaCodec.createDecoderByType(inputMime)
+                    inputFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    inputFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                     configureCodecSafe(decoder, inputFormat, decoderSurface, 0)
                     decoder.start()
 
@@ -497,7 +499,7 @@ object FastGlVideoExporter {
                     // Keep hardware decoder input queue 100% saturated
                     feedDecoderInputs()
 
-                    val outIdx = decoder.dequeueOutputBuffer(decBufInfo, 2_000L)
+                    val outIdx = decoder.dequeueOutputBuffer(decBufInfo, 1_000L)
                     when {
                         outIdx >= 0 -> {
                             eosWaitLoops = 0
@@ -655,20 +657,34 @@ object FastGlVideoExporter {
         val fpsCandidates = if (requestedFps > 30) listOf(requestedFps, 30) else listOf(requestedFps)
         var lastError: Exception? = null
         for (fps in fpsCandidates) {
-            val format = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            }
             val encoder = try {
                 MediaCodec.createEncoderByType(VIDEO_MIME)
             } catch (e: Exception) {
                 lastError = e
                 continue
             }
+            val fastFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            }
             try {
-                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                encoder.configure(fastFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return encoder to fps
+            } catch (_: Exception) {
+                runCatching { encoder.reset() }
+            }
+            val baseFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+            try {
+                encoder.configure(baseFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 return encoder to fps
             } catch (e: Exception) {
                 lastError = e

@@ -254,41 +254,41 @@ object ProjectMediaExporter {
                 )
                 val fileName = tempFinalFile.name
                 var actualDurUs = durationUs
-                val remuxOk = try {
-                    actualDurUs = FastGlVideoExporter.directRemuxVideo(
+                val remuxResult: Pair<Uri, Long>? = try {
+                    writeDirectlyToMediaStore(
                         context = context,
-                        videoLayer = directRemuxLayer,
-                        includeAudio = includeAudio,
-                        outputFile = tempFinalFile,
-                        outputFd = null,
-                        onProgress = { p ->
-                            onProgress(
-                                ExportProgressUpdate(
-                                    progress = 0.08f + p * 0.84f,
-                                    stageLabel = "Fast exporting MP4...",
-                                    detailLabel = "${(p * 100f).roundToInt()}% · $specSummary",
-                                    currentFrame = (p * totalFrames).roundToInt(),
-                                    totalFrames = totalFrames
-                                )
-                            )
-                        }
-                    )
-                    tempFinalFile.exists() && tempFinalFile.length() > 0L
-                } catch (remuxErr: Exception) {
-                    if (remuxErr is kotlinx.coroutines.CancellationException) throw remuxErr
-                    tempFinalFile.delete()
-                    false
-                }
-                if (remuxOk) {
-                    val savedUri = saveFileToMediaStore(
-                        context = context,
-                        sourceFile = tempFinalFile,
                         displayName = fileName,
                         mimeType = "video/mp4",
                         relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
-                        mediaType = MediaStoreType.VIDEO
-                    )
-                    val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
+                        mediaType = MediaStoreType.VIDEO,
+                        fallbackFile = tempFinalFile
+                    ) { fd, file ->
+                        actualDurUs = FastGlVideoExporter.directRemuxVideo(
+                            context = context,
+                            videoLayer = directRemuxLayer,
+                            includeAudio = includeAudio,
+                            outputFile = file,
+                            outputFd = fd,
+                            onProgress = { p ->
+                                onProgress(
+                                    ExportProgressUpdate(
+                                        progress = 0.08f + p * 0.84f,
+                                        stageLabel = "Fast exporting MP4...",
+                                        detailLabel = "${(p * 100f).roundToInt()}% · $specSummary",
+                                        currentFrame = (p * totalFrames).roundToInt(),
+                                        totalFrames = totalFrames
+                                    )
+                                )
+                            }
+                        )
+                    }
+                } catch (remuxErr: Exception) {
+                    if (remuxErr is kotlinx.coroutines.CancellationException) throw remuxErr
+                    tempFinalFile.delete()
+                    null
+                }
+                if (remuxResult != null) {
+                    val (savedUri, sizeBytes) = remuxResult
                     val durationText = formatDuration(actualDurUs)
                     ExportCacheStore.saveExportMetadata(
                         context = context,
@@ -320,7 +320,7 @@ object ProjectMediaExporter {
                         sizeBytes = sizeBytes,
                         sizeMb = sizeBytes / (1024f * 1024f),
                         mimeType = "video/mp4",
-                        durationLabel = formatDuration(actualDurUs),
+                        durationLabel = durationText,
                         previewBitmap = thumbnail
                     )
                 }
@@ -487,16 +487,16 @@ object ProjectMediaExporter {
                         totalFrames = totalFrames
                     )
                 )
-                muxVideoAndAudio(tempVideoOnly, tempAudioFile, outputFile = tempFinalFile, outputFd = null)
-                val uri = saveFileToMediaStore(
+                val (uri, sizeBytes) = writeDirectlyToMediaStore(
                     context = context,
-                    sourceFile = tempFinalFile,
                     displayName = fileName,
                     mimeType = "video/mp4",
                     relativeFolder = Environment.DIRECTORY_MOVIES + "/$GALLERY_ALBUM",
-                    mediaType = MediaStoreType.VIDEO
-                )
-                val sizeBytes = tempFinalFile.length().coerceAtLeast(1L)
+                    mediaType = MediaStoreType.VIDEO,
+                    fallbackFile = tempFinalFile
+                ) { fd, file ->
+                    muxVideoAndAudio(tempVideoOnly, tempAudioFile, outputFile = file, outputFd = fd)
+                }
                 ExportCacheStore.saveExportMetadata(
                     context = context,
                     projectId = project.id,
@@ -930,20 +930,34 @@ object ProjectMediaExporter {
             }
             for (colorFmt in formatsToTry) {
                 for (fps in fpsCandidates) {
-                    val format = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
-                        setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
-                        setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                    }
                     val encoder = try {
                         MediaCodec.createByCodecName(info.name)
                     } catch (e: Exception) {
                         lastError = e
                         continue
                     }
+                    val fastFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
+                        setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
+                        setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                        setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                    }
                     try {
-                        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        encoder.configure(fastFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        return ConfiguredEncoder(encoder, colorFmt, fps)
+                    } catch (_: Exception) {
+                        runCatching { encoder.reset() }
+                    }
+                    val baseFormat = MediaFormat.createVideoFormat(VIDEO_MIME, width, height).apply {
+                        setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
+                        setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                    }
+                    try {
+                        encoder.configure(baseFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                         return ConfiguredEncoder(encoder, colorFmt, fps)
                     } catch (e: Exception) {
                         lastError = e
@@ -1076,275 +1090,14 @@ object ProjectMediaExporter {
         outputFile: File,
         onAudioProgress: (Float) -> Unit
     ) {
-        // Strictly maintain Stereo (2 Channels: L/R) at 48,000 Hz (48 kHz)
-        val targetSampleRate = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
-        val targetChannels = 2
-        val targetBitrate = (config.audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
-        val totalFrames = ((projectDurationUs.toDouble() / 1_000_000.0) * targetSampleRate).toInt().coerceAtLeast(1)
-        // Float accumulator buffer capped to avoid OOM on very long timelines (up to ~12 min @ 48kHz stereo)
-        val mixBuffer = FloatArray(totalFrames * targetChannels)
-
-        audioLayers.forEachIndexed { idx, entry ->
-            currentCoroutineContext().ensureActive()
-            val layer = entry.layer
-            val pcm = decodeLayerPcm(context, entry.uri, layer.durationUs)
-            if (pcm.samples.isNotEmpty()) {
-                val srcRate = pcm.sampleRate
-                val srcCh = pcm.channels
-                val srcFrames = pcm.samples.size / srcCh
-                val startOutFrame = ((layer.startTimeUs.toDouble() / 1_000_000.0) * targetSampleRate).toInt().coerceAtLeast(0)
-                val maxOutFrames = ((layer.durationUs.toDouble() / 1_000_000.0) * targetSampleRate).toInt().coerceAtLeast(0)
-                val fadeInFrames = (layer.audio.fadeInSec * targetSampleRate).toInt().coerceAtLeast(0)
-                val fadeOutFrames = (layer.audio.fadeOutSec * targetSampleRate).toInt().coerceAtLeast(0)
-                val baseVol = layer.audio.volume.coerceIn(0f, 2f)
-
-                val step = srcRate.toDouble() / targetSampleRate.toDouble()
-                var srcPos = 0.0
-                var outOffset = 0
-                val fadeInInv = if (fadeInFrames > 0) 1f / fadeInFrames.toFloat() else 0f
-                val fadeOutInv = if (fadeOutFrames > 0) 1f / fadeOutFrames.toFloat() else 0f
-                val lastSrcFrame = (srcFrames - 1).coerceAtLeast(0)
-                while (outOffset < maxOutFrames && startOutFrame + outOffset < totalFrames) {
-                    val srcIdx = srcPos.toInt()
-                    if (srcIdx >= srcFrames) break
-                    val nextIdx = (srcIdx + 1).coerceAtMost(lastSrcFrame)
-                    val frac = (srcPos - srcIdx).toFloat()
-                    srcPos += step
-
-                    var gain = baseVol
-                    if (fadeInFrames > 0 && outOffset < fadeInFrames) {
-                        gain *= outOffset * fadeInInv
-                    }
-                    if (fadeOutFrames > 0 && maxOutFrames - outOffset < fadeOutFrames) {
-                        gain *= ((maxOutFrames - outOffset) * fadeOutInv).coerceIn(0f, 1f)
-                    }
-
-                    val dstBase = (startOutFrame + outOffset) * targetChannels
-                    val srcBase0 = srcIdx * srcCh
-                    val srcBase1 = nextIdx * srcCh
-                    val invScale = gain * (1f / 32768f)
-
-                    // Linear interpolation per channel preserves stereo L/R separation and original loudness
-                    val l0 = pcm.samples[srcBase0].toFloat()
-                    val l1 = pcm.samples[srcBase1].toFloat()
-                    val left = (l0 + (l1 - l0) * frac) * invScale
-                    val right = if (srcCh >= 2) {
-                        val r0 = pcm.samples[srcBase0 + 1].toFloat()
-                        val r1 = pcm.samples[srcBase1 + 1].toFloat()
-                        (r0 + (r1 - r0) * frac) * invScale
-                    } else {
-                        left
-                    }
-                    mixBuffer[dstBase] += left
-                    mixBuffer[dstBase + 1] += right
-                    outOffset++
-                }
-            }
-            onAudioProgress(((idx + 1).toFloat() / audioLayers.size.toFloat()) * 0.45f)
-        }
-
-        // Convert mixed floats -> 16-bit PCM bytes & encode to AAC-LC via MediaCodec + MediaMuxer
-        val format = MediaFormat.createAudioFormat(AUDIO_MIME, targetSampleRate, targetChannels).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-        }
-        val encoder = MediaCodec.createEncoderByType(AUDIO_MIME)
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val muxerSession = SingleTrackMuxerSession(outputFile)
-        val bufferInfo = MediaCodec.BufferInfo()
-        val chunkFrames = 1024
-        val pcmBytes = ByteArray(chunkFrames * targetChannels * 2)
-        val pcmShortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
-
-        try {
-            encoder.start()
-            var frameCursor = 0
-            var lastAudioEmitMs = 0L
-            var consecutiveNoInputStalls = 0
-            while (frameCursor < totalFrames) {
-                currentCoroutineContext().ensureActive()
-
-                var inIndex = encoder.dequeueInputBuffer(2_000L)
-                var waitAttempts = 0
-                while (inIndex < 0 && waitAttempts < 10) {
-                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-                    inIndex = encoder.dequeueInputBuffer(10_000L)
-                    waitAttempts++
-                }
-                if (inIndex >= 0) {
-                    consecutiveNoInputStalls = 0
-                    val inBuf = encoder.getInputBuffer(inIndex)
-                    if (inBuf != null) {
-                        inBuf.clear()
-                        val maxFramesInBuf = (inBuf.remaining() / (targetChannels * 2)).coerceAtLeast(1)
-                        val framesToWrite = min(chunkFrames, min(totalFrames - frameCursor, maxFramesInBuf))
-                        pcmShortBuf.clear()
-                        for (f in 0 until framesToWrite * targetChannels) {
-                            val sample = (mixBuffer[frameCursor * targetChannels + f].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-                            pcmShortBuf.putShort(sample)
-                        }
-                        val bytesToWrite = framesToWrite * targetChannels * 2
-                        val ptsUs = (frameCursor.toLong() * 1_000_000L) / targetSampleRate.toLong()
-                        inBuf.put(pcmBytes, 0, bytesToWrite)
-                        encoder.queueInputBuffer(inIndex, 0, bytesToWrite, ptsUs, 0)
-                        frameCursor += framesToWrite
-                    } else {
-                        frameCursor += min(chunkFrames, totalFrames - frameCursor)
-                    }
-                } else {
-                    consecutiveNoInputStalls++
-                    if (consecutiveNoInputStalls > 80) {
-                        throw IllegalStateException("Audio encoder input stalled.")
-                    }
-                }
-
-                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastAudioEmitMs >= 60L || frameCursor >= totalFrames) {
-                    onAudioProgress(0.45f + (frameCursor.toFloat() / totalFrames.toFloat()) * 0.55f)
-                    lastAudioEmitMs = nowMs
-                }
-            }
-
-            var eosSent = false
-            var attempts = 0
-            while (!eosSent && attempts < 20) {
-                val inIndex = encoder.dequeueInputBuffer(15_000L)
-                if (inIndex >= 0) {
-                    val ptsUs = (totalFrames.toLong() * 1_000_000L) / targetSampleRate.toLong()
-                    encoder.queueInputBuffer(inIndex, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    eosSent = true
-                } else {
-                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
-                    attempts++
-                }
-            }
-            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
-            if (muxerSession.samplesWritten == 0) {
-                throw IllegalStateException("Audio encoder produced no samples.")
-            }
-        } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
-            muxerSession.stopAndRelease()
-        }
-    }
-
-    private data class DecodedPcm(
-        val samples: ShortArray,
-        val sampleRate: Int,
-        val channels: Int
-    )
-
-    private suspend fun decodeLayerPcm(
-        context: Context,
-        uri: Uri,
-        maxDurationUs: Long
-    ): DecodedPcm {
-        val extractor = MediaExtractor()
-        var decoder: MediaCodec? = null
-        return try {
-            extractor.setDataSource(context, uri, null)
-            val audioTrackIdx = (0 until extractor.trackCount).firstOrNull { idx ->
-                extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            } ?: return DecodedPcm(ShortArray(0), 48_000, 2)
-
-            val trackFormat = extractor.getTrackFormat(audioTrackIdx)
-            val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return DecodedPcm(ShortArray(0), 48_000, 2)
-            var sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
-            var channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-            extractor.selectTrack(audioTrackIdx)
-
-            decoder = MediaCodec.createDecoderByType(mime)
-            decoder.configure(trackFormat, null, null, 0)
-            decoder.start()
-
-            val bufferInfo = MediaCodec.BufferInfo()
-            var maxSamples = (((maxDurationUs.toDouble() / 1_000_000.0) + 0.5) * sampleRate * channels).toInt().coerceAtLeast(1)
-            val chunks = ArrayList<ShortArray>()
-            var totalSamples = 0
-            var inputDone = false
-            var outputDone = false
-            var emptyOutputLoops = 0
-
-            while (!outputDone && totalSamples < maxSamples) {
-                currentCoroutineContext().ensureActive()
-                while (!inputDone) {
-                    val inIndex = decoder.dequeueInputBuffer(0L)
-                    if (inIndex < 0) break
-                    val inBuf = decoder.getInputBuffer(inIndex) ?: break
-                    val sampleSize = extractor.readSampleData(inBuf, 0)
-                    val pts = extractor.sampleTime
-                    if (sampleSize < 0 || pts < 0L || pts > maxDurationUs + 250_000L) {
-                        // Always signal EOS when truncating audio past layer duration so decoder flushes and terminates cleanly.
-                        decoder.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputDone = true
-                    } else {
-                        decoder.queueInputBuffer(inIndex, 0, sampleSize, pts, 0)
-                        if (!extractor.advance()) {
-                            // Next iteration will read sampleSize < 0 and queue EOS.
-                        }
-                    }
-                }
-                val outIndex = decoder.dequeueOutputBuffer(bufferInfo, 2_000L)
-                when {
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val fmt = decoder.outputFormat
-                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
-                        }
-                        if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                        }
-                        maxSamples = (((maxDurationUs.toDouble() / 1_000_000.0) + 0.5) * sampleRate * channels).toInt().coerceAtLeast(1)
-                    }
-                    outIndex >= 0 -> {
-                        emptyOutputLoops = 0
-                        val outBuf = decoder.getOutputBuffer(outIndex)
-                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (outBuf != null && bufferInfo.size > 0 && !isConfig) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            val shortCount = bufferInfo.size / 2
-                            val arr = ShortArray(shortCount)
-                            outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(arr)
-                            chunks.add(arr)
-                            totalSamples += shortCount
-                        }
-                        decoder.releaseOutputBuffer(outIndex, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
-                        }
-                    }
-                    else -> {
-                        emptyOutputLoops++
-                        if ((inputDone && emptyOutputLoops > 250) || emptyOutputLoops > 1500) {
-                            outputDone = true
-                        }
-                    }
-                }
-            }
-
-            val merged = ShortArray(min(totalSamples, maxSamples))
-            var offset = 0
-            for (c in chunks) {
-                val copyLen = min(c.size, merged.size - offset)
-                if (copyLen <= 0) break
-                System.arraycopy(c, 0, merged, offset, copyLen)
-                offset += copyLen
-            }
-            DecodedPcm(merged, sampleRate, channels)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            DecodedPcm(ShortArray(0), 48_000, 2)
-        } finally {
-            runCatching { decoder?.stop() }
-            runCatching { decoder?.release() }
-            runCatching { extractor.release() }
-        }
+        StreamingStereoAudioMixer.encodeStreamingMixToM4a(
+            context = context,
+            audioLayers = audioLayers.map { StreamingStereoAudioMixer.AudioLayerSource(it.layer, it.uri) },
+            projectDurationUs = projectDurationUs,
+            audioBitrateKbps = config.audioBitrateKbps,
+            outputFile = outputFile,
+            onAudioProgress = onAudioProgress
+        )
     }
 
     private suspend fun muxVideoAndAudio(
@@ -1671,7 +1424,7 @@ private class ProjectFrameRenderer(
     private val fallbackPreviewBitmap: Bitmap?
 ) {
     private val bitmapCache = HashMap<String, Bitmap>()
-    private val videoRetrievers = HashMap<String, MediaMetadataRetriever>()
+    private val videoReaders = HashMap<String, SequentialVideoFrameReader>()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val densityScale = (outW.toFloat() / previewFrameW.toFloat()).coerceIn(0.25f, 8f)
@@ -2060,30 +1813,11 @@ private class ProjectFrameRenderer(
         }.getOrNull()
     }
 
-    private val lastFrameTimeByUri = HashMap<String, Long>()
-    private val lastFrameBmpByUri = HashMap<String, Bitmap>()
-
     private fun decodeVideoFrame(uriStr: String, localTimeUs: Long): Bitmap? {
-        val bucketUs = (localTimeUs / 33_333L) * 33_333L
-        val cachedBmp = lastFrameBmpByUri[uriStr]
-        if (cachedBmp != null && !cachedBmp.isRecycled && lastFrameTimeByUri[uriStr] == bucketUs) {
-            return cachedBmp
+        val reader = videoReaders.getOrPut(uriStr) {
+            SequentialVideoFrameReader(context, uriStr)
         }
-        val decoded = runCatching {
-            val retriever = videoRetrievers.getOrPut(uriStr) {
-                MediaMetadataRetriever().apply {
-                    setDataSource(context, Uri.parse(uriStr))
-                }
-            }
-            // Always decode the original unscaled video frame so zoomed-in regions keep source detail.
-            retriever.getFrameAtTime(bucketUs, MediaMetadataRetriever.OPTION_CLOSEST)
-        }.getOrNull()
-        if (decoded != null) {
-            lastFrameBmpByUri.put(uriStr, decoded)?.takeIf { it !== decoded && !it.isRecycled }?.recycle()
-            lastFrameTimeByUri[uriStr] = bucketUs
-            return decoded
-        }
-        return null
+        return reader.getFrameAt(localTimeUs)
     }
 
     private fun ensureSoftwareBitmap(src: Bitmap): Bitmap {
@@ -2156,11 +1890,8 @@ private class ProjectFrameRenderer(
     }
 
     fun release() {
-        videoRetrievers.values.forEach { runCatching { it.release() } }
-        videoRetrievers.clear()
-        lastFrameBmpByUri.values.forEach { if (!it.isRecycled) it.recycle() }
-        lastFrameBmpByUri.clear()
-        lastFrameTimeByUri.clear()
+        videoReaders.values.forEach { runCatching { it.release() } }
+        videoReaders.clear()
         cachedBlurBitmap?.takeIf { !it.isRecycled }?.recycle()
         cachedBlurBitmap = null
         bitmapCache.values.forEach { if (!it.isRecycled) it.recycle() }
