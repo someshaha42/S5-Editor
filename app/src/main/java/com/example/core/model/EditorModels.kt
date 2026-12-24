@@ -61,6 +61,11 @@ data class ProjectExportConfig(
     val audioBitrateLabel: String get() = "$audioBitrateKbps kbps"
     val sampleRateLabel: String get() = "$sampleRateKhz kHz"
 
+    fun normalizedAudio(): ProjectExportConfig = copy(
+        sampleRateKhz = DEFAULT_SAMPLE_RATE_KHZ,
+        audioChannels = DEFAULT_AUDIO_CHANNELS
+    )
+
     companion object {
         const val DEFAULT_WIDTH_PX = 1280
         const val DEFAULT_HEIGHT_PX = 720
@@ -69,9 +74,9 @@ data class ProjectExportConfig(
         const val DEFAULT_CONTAINER = "MP4"
         const val DEFAULT_AUDIO_CODEC = "AAC-LC"
         const val DEFAULT_AUDIO_BITRATE_KBPS = 128
-        const val DEFAULT_SAMPLE_RATE_KHZ = 44
-        const val DEFAULT_SAMPLE_RATE_HZ = 44_100
-        const val DEFAULT_AUDIO_CHANNELS = "Mono"
+        const val DEFAULT_SAMPLE_RATE_KHZ = 48
+        const val DEFAULT_SAMPLE_RATE_HZ = 48_000
+        const val DEFAULT_AUDIO_CHANNELS = "Stereo"
 
         fun fixed(): ProjectExportConfig = ProjectExportConfig(
             widthPx = DEFAULT_WIDTH_PX,
@@ -1212,11 +1217,7 @@ data class ExportHistoryEntry(
 
 @Serializable
 data class EditorSettings(
-    val allowUnlimitedVideoLayers: Boolean = false,
-    val useSourceMediaFiles: Boolean = true,
-    val defaultPhotoDurationSec: Float = 4.5f,
-    val defaultTransitionDurationSec: Float = 1.5f,
-    val linkElementsToFrame: Boolean = true,
+    val objectDurationSec: Float = 5.0f,
     val themeMode: ThemeMode = ThemeMode.DARK
 )
 

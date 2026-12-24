@@ -32,8 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +53,7 @@ import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalS5Palette
 import com.example.ui.theme.S5Green
 import com.example.ui.theme.S5Red
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -108,7 +106,7 @@ fun SettingsScreen(
             }
         }
 
-        // Settings Card matching Screenshot_20261219_184644.jpg
+        // Settings Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -139,39 +137,21 @@ fun SettingsScreen(
 
             HorizontalDivider(color = palette.divider)
 
-            // Allow unlimited video layers
-            SettingsToggleRow(
-                title = stringResource(R.string.allow_unlimited_layers),
-                subtitle = null,
-                checked = settings.allowUnlimitedVideoLayers,
-                accentColor = S5Red,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(allowUnlimitedVideoLayers = v) } }
-            )
-
-            // Use source media files (red toggle!)
-            SettingsToggleRow(
-                title = stringResource(R.string.use_source_media),
-                subtitle = "ON: Source media files deleted from the Gallery app cannot be used in editing",
-                checked = settings.useSourceMediaFiles,
-                accentColor = S5Red,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(useSourceMediaFiles = v) } }
-            )
-
-            // Default photo duration slider
+            // Object duration slider (default: 5.0s; applies to photos, drawings, text, and other non-video elements)
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = stringResource(R.string.default_photo_duration),
+                        text = stringResource(R.string.object_duration),
                         color = palette.textPrimary,
                         fontFamily = InterFont,
                         fontWeight = FontWeight.Medium,
                         fontSize = 15.sp
                     )
                     Text(
-                        text = "${"%.1f".format(settings.defaultPhotoDurationSec)}s",
+                        text = "${"%.1f".format(settings.objectDurationSec)}s",
                         color = S5Red,
                         fontFamily = JetBrainsMonoFont,
                         fontWeight = FontWeight.Bold,
@@ -179,9 +159,12 @@ fun SettingsScreen(
                     )
                 }
                 Slider(
-                    value = settings.defaultPhotoDurationSec,
-                    onValueChange = { v -> onUpdateSettings { it.copy(defaultPhotoDurationSec = v) } },
-                    valueRange = 1f..10f,
+                    value = settings.objectDurationSec.coerceIn(0.5f, 15f),
+                    onValueChange = { raw ->
+                        val rounded = (raw * 10f).roundToInt() / 10f
+                        onUpdateSettings { it.copy(objectDurationSec = rounded.coerceIn(0.5f, 15f)) }
+                    },
+                    valueRange = 0.5f..15f,
                     colors = SliderDefaults.colors(
                         thumbColor = palette.textPrimary,
                         activeTrackColor = palette.textPrimary,
@@ -189,48 +172,6 @@ fun SettingsScreen(
                     )
                 )
             }
-
-            // Default transition duration slider
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.default_transition_duration),
-                        color = palette.textPrimary,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "${"%.1f".format(settings.defaultTransitionDurationSec)}s",
-                        color = S5Red,
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-                Slider(
-                    value = settings.defaultTransitionDurationSec,
-                    onValueChange = { v -> onUpdateSettings { it.copy(defaultTransitionDurationSec = v) } },
-                    valueRange = 0.2f..4f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.textPrimary,
-                        activeTrackColor = palette.textPrimary,
-                        inactiveTrackColor = palette.borderSubtle
-                    )
-                )
-            }
-
-            // Link Elements to Frame (green toggle!)
-            SettingsToggleRow(
-                title = stringResource(R.string.link_elements_to_frame),
-                subtitle = "Attach elements (stickers, text, PIP, effects, doodles, recordings, and sound effects) to a specific frame of the clip.",
-                checked = settings.linkElementsToFrame,
-                accentColor = S5Green,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(linkElementsToFrame = v) } }
-            )
 
             HorizontalDivider(color = palette.divider)
 
@@ -296,52 +237,5 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(4.dp))
         }
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String?,
-    checked: Boolean,
-    accentColor: Color,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val palette = LocalS5Palette.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                color = palette.textPrimary,
-                fontFamily = InterFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = 15.sp
-            )
-            if (subtitle != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    color = palette.textMuted,
-                    fontFamily = InterFont,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp
-                )
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onPrimaryAction,
-                checkedTrackColor = accentColor,
-                uncheckedThumbColor = palette.textSecondary,
-                uncheckedTrackColor = palette.cardElevated,
-                uncheckedBorderColor = palette.borderSubtle
-            )
-        )
     }
 }

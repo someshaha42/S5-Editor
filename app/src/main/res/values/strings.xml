@@ -39,11 +39,7 @@
     <string name="action_export_audio">Audio Only</string>
     <string name="settings_title">Settings</string>
     <string name="reset_setting">Reset setting</string>
-    <string name="allow_unlimited_layers">Allow unlimited video layers</string>
-    <string name="use_source_media">Use source media files</string>
-    <string name="default_photo_duration">Default photo duration</string>
-    <string name="default_transition_duration">Default transition duration</string>
-    <string name="link_elements_to_frame">Link Elements to Frame</string>
+    <string name="object_duration">Object duration</string>
     <string name="theme_label">Theme</string>
     <string name="cd_menu">Open navigation drawer</string>
     <string name="cd_settings">Open settings</string>

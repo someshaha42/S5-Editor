@@ -392,7 +392,7 @@ private fun SettingsAndExportSetupContent(
     onExportClick: () -> Unit,
     onCreateProjectClick: () -> Unit
 ) {
-    val fixedConfig = config
+    val fixedConfig = config.normalizedAudio()
     var customWidthText by remember {
         mutableStateOf(if (aspectRatio == AspectRatioPreset.CUSTOM) customWidth.toString() else "")
     }
@@ -523,7 +523,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 7. Sample Rate (Fixed: 44 kHz / 44.1 kHz standard)
+                        // 7. Sample Rate (Fixed: 48 kHz)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.GraphicEq, null, tint = TextLight, modifier = Modifier.size(18.dp))
@@ -533,7 +533,7 @@ private fun SettingsAndExportSetupContent(
                         )
                         HorizontalHairline()
 
-                        // 8. Audio Channels (Fixed: Mono)
+                        // 8. Audio Channels (Fixed: Stereo - 2 Channels L/R)
                         SpecRow(
                             leadingIcon = {
                                 Icon(Icons.Rounded.MusicNote, null, tint = TextLight, modifier = Modifier.size(18.dp))

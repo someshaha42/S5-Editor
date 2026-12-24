@@ -66,8 +66,8 @@ object FastGlVideoExporter {
         outW: Int,
         outH: Int,
         targetFps: Int = 30,
-        targetAudioChannels: Int = 1,
-        targetAudioSampleRate: Int = 44_100
+        targetAudioChannels: Int = 2,
+        targetAudioSampleRate: Int = 48_000
     ): EditorLayer? {
         val visibleVisuals = project.layers.filter { !it.isHidden && it.type != LayerType.AUDIO }
         if (visibleVisuals.size != 1) return null

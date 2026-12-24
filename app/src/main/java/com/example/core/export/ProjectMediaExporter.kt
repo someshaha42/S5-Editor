@@ -50,6 +50,7 @@ import com.example.features.drawing.DrawingCanvasEngine
 import com.example.features.editor.LayerEraserMaskRenderer
 import com.example.features.editor.LayerMaskRenderer
 import com.example.features.panels.findCanvasReferenceLayer
+import com.example.core.storage.SourceMediaResolver
 import com.example.features.panels.tools.EmbossLayerSourceLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -197,20 +198,30 @@ object ProjectMediaExporter {
         onProgress: (ExportProgressUpdate) -> Unit
     ): ExportOutputResult = withContext(Dispatchers.Default) {
         currentCoroutineContext().ensureActive()
-        val config = project.exportConfig
+        val config = project.exportConfig.normalizedAudio()
         val (outW, outH) = resolveExportDimensions(project.resolvedAspectRatio(), config)
         val fps = config.frameRate.coerceIn(15, 60)
         val bitrateBps = (config.videoBitrateMbps * 1_000_000f).roundToInt().coerceIn(500_000, 40_000_000)
-        val targetChannels = if (config.audioChannels.equals("Mono", ignoreCase = true)) 1 else 2
-        val targetSampleRateHz = if (config.sampleRateKhz == 44) {
-            ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
-        } else {
-            (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
-        }
+        // Strictly maintain Stereo (2 Channels: L/R) at 48,000 Hz (48 kHz)
+        val targetChannels = 2
+        val targetSampleRateHz = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
         val durationUs = project.endingPointUs.coerceAtLeast(1_000_000L)
         val totalFrames = max(1, ((durationUs.toDouble() / 1_000_000.0) * fps).roundToInt())
         val frameDurationUs = 1_000_000L / fps
         val specSummary = "$outW × $outH · $fps FPS · ${config.videoBitrateLabel} · ${config.audioBitrateLabel} · ${config.sampleRateLabel} · ${config.audioChannels}"
+
+        // Resolve source media on device: hide genuinely deleted files while keeping hidden/dot-prefixed/trashed copies.
+        val resolvedMedia = SourceMediaResolver.resolveAll(context, project.layers)
+        val effectiveLayers = project.layers.mapNotNull { layer ->
+            val info = resolvedMedia[layer.id]
+            when {
+                info == null -> layer
+                !info.exists -> null
+                info.resolvedUri != null && info.resolvedUri != layer.mediaUri -> layer.copy(mediaUri = info.resolvedUri)
+                else -> layer
+            }
+        }
+        val effectiveProject = project.copy(layers = effectiveLayers, exportConfig = config)
 
         val tempVideoOnly = File(context.cacheDir, "s5_vid_${System.currentTimeMillis()}.mp4")
         val tempAudioFile = File(context.cacheDir, "s5_aud_${System.currentTimeMillis()}.m4a")
@@ -223,7 +234,7 @@ object ProjectMediaExporter {
             // FAST PATH 1: Direct MP4 stream-copy to local file, then publish safely to MediaStore
             val directRemuxLayer = FastGlVideoExporter.canDirectRemuxVideo(
                 context = context,
-                project = project,
+                project = effectiveProject,
                 outW = outW,
                 outH = outH,
                 targetFps = fps,
@@ -325,14 +336,14 @@ object ProjectMediaExporter {
                 )
             )
 
-            val audioSources = collectAudioLayers(context, project)
+            val audioSources = collectAudioLayers(context, effectiveProject)
             val hasAudio = audioSources.isNotEmpty()
             val videoProgressWeight = if (hasAudio) 0.86f else 0.94f
             val videoTarget = if (hasAudio) tempVideoOnly else tempFinalFile
 
             val renderer = ProjectFrameRenderer(
                 context = context,
-                project = project,
+                project = effectiveProject,
                 outW = outW,
                 outH = outH,
                 previewFrameW = previewFrameWidthPx.coerceAtLeast(1),
@@ -403,7 +414,7 @@ object ProjectMediaExporter {
                         try {
                             FastGlVideoExporter.transcodeSingleVideoWithGlSurface(
                                 context = context,
-                                project = project,
+                                project = effectiveProject,
                                 videoLayer = glVideoLayer,
                                 backgroundBitmap = bgBitmap,
                                 backgroundColorArgb = bgColor,
@@ -1065,12 +1076,9 @@ object ProjectMediaExporter {
         outputFile: File,
         onAudioProgress: (Float) -> Unit
     ) {
-        val targetSampleRate = if (config.sampleRateKhz == 44) {
-            ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
-        } else {
-            (config.sampleRateKhz * 1000).coerceIn(16_000, 48_000)
-        }
-        val targetChannels = if (config.audioChannels.equals("Mono", ignoreCase = true)) 1 else 2
+        // Strictly maintain Stereo (2 Channels: L/R) at 48,000 Hz (48 kHz)
+        val targetSampleRate = ProjectExportConfig.DEFAULT_SAMPLE_RATE_HZ
+        val targetChannels = 2
         val targetBitrate = (config.audioBitrateKbps * 1000).coerceIn(64_000, 320_000)
         val totalFrames = ((projectDurationUs.toDouble() / 1_000_000.0) * targetSampleRate).toInt().coerceAtLeast(1)
         // Float accumulator buffer capped to avoid OOM on very long timelines (up to ~12 min @ 48kHz stereo)
@@ -1090,15 +1098,18 @@ object ProjectMediaExporter {
                 val fadeOutFrames = (layer.audio.fadeOutSec * targetSampleRate).toInt().coerceAtLeast(0)
                 val baseVol = layer.audio.volume.coerceIn(0f, 2f)
 
-                val stepFp = ((srcRate.toLong() shl 16) / targetSampleRate.toLong()).coerceAtLeast(1L)
-                var srcPosFp = 0L
+                val step = srcRate.toDouble() / targetSampleRate.toDouble()
+                var srcPos = 0.0
                 var outOffset = 0
                 val fadeInInv = if (fadeInFrames > 0) 1f / fadeInFrames.toFloat() else 0f
                 val fadeOutInv = if (fadeOutFrames > 0) 1f / fadeOutFrames.toFloat() else 0f
+                val lastSrcFrame = (srcFrames - 1).coerceAtLeast(0)
                 while (outOffset < maxOutFrames && startOutFrame + outOffset < totalFrames) {
-                    val srcIdx = (srcPosFp ushr 16).toInt()
+                    val srcIdx = srcPos.toInt()
                     if (srcIdx >= srcFrames) break
-                    srcPosFp += stepFp
+                    val nextIdx = (srcIdx + 1).coerceAtMost(lastSrcFrame)
+                    val frac = (srcPos - srcIdx).toFloat()
+                    srcPos += step
 
                     var gain = baseVol
                     if (fadeInFrames > 0 && outOffset < fadeInFrames) {
@@ -1109,20 +1120,23 @@ object ProjectMediaExporter {
                     }
 
                     val dstBase = (startOutFrame + outOffset) * targetChannels
-                    val srcBase = srcIdx * srcCh
+                    val srcBase0 = srcIdx * srcCh
+                    val srcBase1 = nextIdx * srcCh
                     val invScale = gain * (1f / 32768f)
-                    if (targetChannels == 1) {
-                        var mono = 0
-                        for (c in 0 until srcCh) {
-                            mono += pcm.samples[srcBase + c]
-                        }
-                        mixBuffer[dstBase] += (mono / srcCh.toFloat()) * invScale
+
+                    // Linear interpolation per channel preserves stereo L/R separation and original loudness
+                    val l0 = pcm.samples[srcBase0].toFloat()
+                    val l1 = pcm.samples[srcBase1].toFloat()
+                    val left = (l0 + (l1 - l0) * frac) * invScale
+                    val right = if (srcCh >= 2) {
+                        val r0 = pcm.samples[srcBase0 + 1].toFloat()
+                        val r1 = pcm.samples[srcBase1 + 1].toFloat()
+                        (r0 + (r1 - r0) * frac) * invScale
                     } else {
-                        val left = pcm.samples[srcBase] * invScale
-                        val right = if (srcCh >= 2) pcm.samples[srcBase + 1] * invScale else left
-                        mixBuffer[dstBase] += left
-                        mixBuffer[dstBase + 1] += right
+                        left
                     }
+                    mixBuffer[dstBase] += left
+                    mixBuffer[dstBase + 1] += right
                     outOffset++
                 }
             }

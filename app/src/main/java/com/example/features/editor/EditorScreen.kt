@@ -150,8 +150,30 @@ fun EditorScreen(
         }
     }
 
-    val visibleCanvasLayers = remember(project.layers, state.playback.currentTimeUs) {
-        project.layers
+    val displayLayers = remember(project.layers, state.missingMediaLayerIds, state.resolvedMediaUris) {
+        if (state.missingMediaLayerIds.isEmpty() && state.resolvedMediaUris.isEmpty()) {
+            project.layers
+        } else {
+            project.layers.mapNotNull { layer ->
+                if (layer.id in state.missingMediaLayerIds) {
+                    null
+                } else {
+                    val resolvedUri = state.resolvedMediaUris[layer.id]
+                    if (resolvedUri != null && resolvedUri != layer.mediaUri) {
+                        layer.copy(mediaUri = resolvedUri)
+                    } else {
+                        layer
+                    }
+                }
+            }
+        }
+    }
+    val displayProject = remember(project, displayLayers) {
+        if (displayLayers === project.layers) project else project.copy(layers = displayLayers)
+    }
+
+    val visibleCanvasLayers = remember(displayProject.layers, state.playback.currentTimeUs) {
+        displayProject.layers
             .filter { !it.isHidden && it.type != LayerType.AUDIO && state.playback.currentTimeUs in it.startTimeUs..it.endTimeUs }
             .sortedBy { it.trackIndex }
     }
@@ -180,10 +202,10 @@ fun EditorScreen(
 
     val isEffectModeActive = state.editorMode == EditorMode.OPTION_PANEL &&
         state.activeOptionPanel == OptionPanelType.EFFECT
-    val effectTargetLayer = remember(project.layers, state.draftEffectTargetLayerId, state.selectedLayerId) {
+    val effectTargetLayer = remember(displayProject.layers, state.draftEffectTargetLayerId, state.selectedLayerId) {
         val targetId = state.draftEffectTargetLayerId ?: state.selectedLayerId
-        project.layers.firstOrNull { it.id == targetId }
-            ?: project.layers.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
+        displayProject.layers.firstOrNull { it.id == targetId }
+            ?: displayProject.layers.firstOrNull { !it.isHidden && it.type != LayerType.AUDIO }
     }
     val latestDraftUnified by rememberUpdatedState(state.draftUnifiedEffect)
     val latestDraftDepth by rememberUpdatedState(state.draftDepthEffect)
@@ -333,7 +355,7 @@ fun EditorScreen(
 
                 // BAR 2 — CANVAS BAR
                 CanvasPreviewSection(
-                    project = project,
+                    project = displayProject,
                     selectedLayerId = state.selectedLayerId,
                     currentTimeUs = state.playback.currentTimeUs,
                     isFullscreen = state.isFullscreenPreview,
@@ -732,7 +754,7 @@ fun EditorScreen(
                         } else {
                             // BAR 4 — TIMELINE BAR
                             TimelineBarSection(
-                                project = project,
+                                project = displayProject,
                                 selectedLayerId = state.selectedLayerId,
                                 currentTimeUs = state.playback.currentTimeUs,
                                 pxPerSec = state.timelineZoomPxPerSec,
@@ -933,7 +955,7 @@ fun EditorScreen(
         // FULLSCREEN VIDEO PLAYER OVERLAY (dedicated file: FullscreenPlayerTool.kt)
         if (state.isFullscreenPreview) {
             FullscreenPlayerOverlay(
-                project = project,
+                project = displayProject,
                 currentTimeUs = state.playback.currentTimeUs,
                 isPlaying = state.playback.isPlaying,
                 onBack = { viewModel.toggleFullscreenPreview() },

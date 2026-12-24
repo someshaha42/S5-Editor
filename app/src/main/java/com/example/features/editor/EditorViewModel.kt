@@ -96,6 +96,7 @@ import com.example.core.service.TimelineTrackingService
 import com.example.core.service.TransformStateService
 import com.example.core.service.TwoFingerGestureService
 import com.example.core.storage.ProjectRepository
+import com.example.core.storage.SourceMediaResolver
 import com.example.features.drawing.DrawingCanvasEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -152,6 +153,10 @@ data class S5UiState(
     val statusToast: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    // Source media availability: deleted files are hidden without red warning badges;
+    // hidden/dot-prefixed/trashed copies resolve to their readable URI and remain visible.
+    val missingMediaLayerIds: Set<String> = emptySet(),
+    val resolvedMediaUris: Map<String, String> = emptyMap(),
     // Draft states for cancellable Option Panels
     val draftShadow: LayerShadowBundle = LayerShadowBundle(),
     val shadowTab: ShadowToolTab = ShadowToolTab.SHADOW,
@@ -314,6 +319,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         syncLiveTransformsAt(project, 0L)
+        refreshSourceMediaAvailability()
     }
 
     fun openCreateProjectPanel() {
@@ -564,6 +570,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         updateSettings { it.copy(themeMode = mode) }
     }
 
+    private fun defaultObjectDurationUs(): Long {
+        val sec = _uiState.value.settings.objectDurationSec.coerceIn(0.5f, 30f)
+        return (sec * 1_000_000L).toLong()
+    }
+
+    /**
+     * Re-checks all source media files referenced by the active project on disk / MediaStore.
+     * - Genuinely deleted files are added to [S5UiState.missingMediaLayerIds] so UI hides them cleanly
+     *   without deleting the underlying layer entry (restoring the file brings the layer right back).
+     * - Hidden/dot-prefixed/trashed files that still exist on the phone resolve to their readable URI.
+     */
+    fun refreshSourceMediaAvailability() {
+        val project = _uiState.value.activeProject ?: return
+        val layersSnapshot = project.layers
+        val projectId = project.id
+        viewModelScope.launch {
+            val resolvedMap = SourceMediaResolver.resolveAll(getApplication(), layersSnapshot)
+            val missingIds = HashSet<String>()
+            val resolvedUris = HashMap<String, String>()
+            for ((layerId, info) in resolvedMap) {
+                if (!info.exists) {
+                    missingIds.add(layerId)
+                } else if (!info.resolvedUri.isNullOrBlank() && info.resolvedUri != info.originalUri) {
+                    resolvedUris[layerId] = info.resolvedUri
+                }
+            }
+            _uiState.update { st ->
+                if (st.activeProjectId != projectId) return@update st
+                val nextSelected = if (st.selectedLayerId != null && st.selectedLayerId in missingIds) {
+                    null
+                } else {
+                    st.selectedLayerId
+                }
+                if (st.missingMediaLayerIds == missingIds &&
+                    st.resolvedMediaUris == resolvedUris &&
+                    st.selectedLayerId == nextSelected
+                ) {
+                    st
+                } else {
+                    st.copy(
+                        missingMediaLayerIds = missingIds,
+                        resolvedMediaUris = resolvedUris,
+                        selectedLayerId = nextSelected
+                    )
+                }
+            }
+        }
+    }
+
     // ---- Layers & Timeline ----
 
     fun setExportResolution(resolution: ExportResolution) {
@@ -599,7 +654,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val project = state.activeProject ?: return
         val isFirstVisual = project.layers.none { it.type != LayerType.AUDIO }
-        val defaultPhotoUs = (state.settings.defaultPhotoDurationSec * 1_000_000L).toLong()
+        val defaultObjectUs = defaultObjectDurationUs()
         val startUs = if (isFirstVisual) 0L else state.playback.currentTimeUs
         val newTrackIndex = (project.layers.maxOfOrNull { it.trackIndex } ?: -1) + 1
         val layerId = UUID.randomUUID().toString()
@@ -610,7 +665,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             mediaUri = uri?.toString(),
             useDemoArt = useDemoArt,
             startTimeUs = startUs,
-            durationUs = if (isVideo) 6_000_000L else defaultPhotoUs,
+            durationUs = if (isVideo) 6_000_000L else defaultObjectUs,
             trackIndex = newTrackIndex,
             isBaseLayer = isFirstVisual,
             accentColorHex = if (isVideo) 0xFF7C8594 else 0xFFB0B3B8
@@ -620,6 +675,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         selectLayer(layer.id)
         closeOptionPanel(applyChanges = false)
+        refreshSourceMediaAvailability()
         showToast("Added ${layer.name}")
 
         // Read actual video duration asynchronously so timeline bar matches real clip length
@@ -653,7 +709,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             name = style.text.take(18).ifBlank { "Text" },
             type = LayerType.TEXT,
             startTimeUs = state.playback.currentTimeUs,
-            durationUs = 3_500_000L,
+            durationUs = defaultObjectDurationUs(),
             trackIndex = trackIdx,
             textStyle = style,
             accentColorHex = 0xFF8B5CF6
@@ -2236,7 +2292,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             name = "Drawing $nextNum",
             type = LayerType.DRAWING,
             startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
-            durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(2_000_000L),
+            durationUs = defaultObjectDurationUs(),
             trackIndex = maxTrack,
             drawingData = DrawingLayerData(),
             accentColorHex = 0xFFEF6C44L
@@ -2280,7 +2336,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             name = "$baseName Copy",
             type = LayerType.DRAWING,
             startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
-            durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(2_000_000L),
+            durationUs = defaultObjectDurationUs(),
             trackIndex = maxTrack,
             drawingData = DrawingLayerData(strokes = selectedStrokes),
             accentColorHex = 0xFFEF6C44L
@@ -2893,7 +2949,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                     name = "Drawing $nextNum",
                                     type = LayerType.DRAWING,
                                     startTimeUs = state.playback.currentTimeUs.coerceAtLeast(0L),
-                                    durationUs = (project.endingPointUs - state.playback.currentTimeUs).coerceAtLeast(3_000_000L),
+                                    durationUs = defaultObjectDurationUs(),
                                     trackIndex = maxTrack,
                                     drawingData = de.draftData,
                                     accentColorHex = 0xFFEF6C44L
