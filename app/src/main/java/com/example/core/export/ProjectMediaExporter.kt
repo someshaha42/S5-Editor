@@ -728,9 +728,7 @@ object ProjectMediaExporter {
         val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = encoder.createInputSurface()
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var trackIndex = -1
-        var muxerStarted = false
+        val muxerSession = SingleTrackMuxerSession(outputFile)
         val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
@@ -757,9 +755,7 @@ object ProjectMediaExporter {
                     inputSurface.unlockCanvasAndPost(surfaceCanvas)
                 }
 
-                val drained = drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndex, muxerStarted)
-                trackIndex = drained.first
-                muxerStarted = drained.second
+                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
 
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
@@ -780,18 +776,16 @@ object ProjectMediaExporter {
             }
 
             encoder.signalEndOfInputStream()
-            val drainedFinal = drainEncoder(encoder, muxer, bufferInfo, endOfStream = true, trackIndex, muxerStarted)
-            trackIndex = drainedFinal.first
-            muxerStarted = drainedFinal.second
+            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
+            if (muxerSession.samplesWritten == 0) {
+                throw IllegalStateException("Surface video encoder produced no frames.")
+            }
         } finally {
             if (!frameBitmap.isRecycled) frameBitmap.recycle()
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
             runCatching { inputSurface.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
-            runCatching { muxer.release() }
+            muxerSession.stopAndRelease()
         }
         return null
     }
@@ -820,9 +814,7 @@ object ProjectMediaExporter {
         }
         val encoder = MediaCodec.createEncoderByType(VIDEO_MIME)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var trackIndex = -1
-        var muxerStarted = false
+        val muxerSession = SingleTrackMuxerSession(outputFile)
         val bufferInfo = MediaCodec.BufferInfo()
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
@@ -854,9 +846,7 @@ object ProjectMediaExporter {
                     encoder.queueInputBuffer(inIndex, 0, yuvBytes.size, timeUs, 0)
                 }
 
-                val drained = drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndex, muxerStarted)
-                trackIndex = drained.first
-                muxerStarted = drained.second
+                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
 
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
@@ -888,52 +878,43 @@ object ProjectMediaExporter {
                     )
                     eosSent = true
                 } else {
-                    val d = drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndex, muxerStarted)
-                    trackIndex = d.first
-                    muxerStarted = d.second
+                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
                     attempts++
                 }
             }
-            val drainedFinal = drainEncoder(encoder, muxer, bufferInfo, endOfStream = true, trackIndex, muxerStarted)
-            trackIndex = drainedFinal.first
-            muxerStarted = drainedFinal.second
+            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
+            if (muxerSession.samplesWritten == 0) {
+                throw IllegalStateException("Video encoder produced no frames.")
+            }
         } finally {
             if (!frameBitmap.isRecycled) frameBitmap.recycle()
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
-            runCatching { muxer.release() }
+            muxerSession.stopAndRelease()
         }
         return null
     }
 
     private fun drainEncoder(
         encoder: MediaCodec,
-        muxer: MediaMuxer,
+        muxerSession: SingleTrackMuxerSession,
         bufferInfo: MediaCodec.BufferInfo,
-        endOfStream: Boolean,
-        currentTrackIndex: Int,
-        currentlyStarted: Boolean
-    ): Pair<Int, Boolean> {
-        var trackIndex = currentTrackIndex
-        var muxerStarted = currentlyStarted
+        endOfStream: Boolean
+    ) {
         var emptyLoops = 0
-        val timeoutUs = if (endOfStream) 2_000L else 0L
+        val timeoutUs = if (endOfStream) 10_000L else 0L
         while (true) {
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream) break
                     emptyLoops++
-                    if (emptyLoops > 100) break
+                    if (emptyLoops > 150) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (muxerStarted) break
-                    trackIndex = muxer.addTrack(encoder.outputFormat)
-                    muxer.start()
-                    muxerStarted = true
+                    if (!muxerSession.started && muxerSession.pendingFormat == null) {
+                        muxerSession.pendingFormat = encoder.outputFormat
+                    }
                 }
                 outIndex >= 0 -> {
                     emptyLoops = 0
@@ -942,10 +923,8 @@ object ProjectMediaExporter {
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                             bufferInfo.size = 0
                         }
-                        if (bufferInfo.size > 0 && muxerStarted && trackIndex >= 0) {
-                            encodedData.position(bufferInfo.offset)
-                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                        if (bufferInfo.size > 0) {
+                            muxerSession.writeSample(encodedData, bufferInfo)
                         }
                     }
                     encoder.releaseOutputBuffer(outIndex, false)
@@ -955,7 +934,6 @@ object ProjectMediaExporter {
                 }
             }
         }
-        return trackIndex to muxerStarted
     }
 
     private fun selectAvcColorFormat(): Int {
@@ -1118,9 +1096,7 @@ object ProjectMediaExporter {
         }
         val encoder = MediaCodec.createEncoderByType(AUDIO_MIME)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var trackIndex = -1
-        var muxerStarted = false
+        val muxerSession = SingleTrackMuxerSession(outputFile)
         val bufferInfo = MediaCodec.BufferInfo()
         val chunkFrames = 1024
         val pcmBytes = ByteArray(chunkFrames * targetChannels * 2)
@@ -1150,9 +1126,7 @@ object ProjectMediaExporter {
                     frameCursor += framesToWrite
                 }
 
-                val drained = drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndex, muxerStarted)
-                trackIndex = drained.first
-                muxerStarted = drained.second
+                drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
 
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastAudioEmitMs >= 60L || frameCursor >= totalFrames) {
@@ -1170,22 +1144,18 @@ object ProjectMediaExporter {
                     encoder.queueInputBuffer(inIndex, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     eosSent = true
                 } else {
-                    val d = drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndex, muxerStarted)
-                    trackIndex = d.first
-                    muxerStarted = d.second
+                    drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
                     attempts++
                 }
             }
-            val drainedFinal = drainEncoder(encoder, muxer, bufferInfo, endOfStream = true, trackIndex, muxerStarted)
-            trackIndex = drainedFinal.first
-            muxerStarted = drainedFinal.second
+            drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = true)
+            if (muxerSession.samplesWritten == 0) {
+                throw IllegalStateException("Audio encoder produced no samples.")
+            }
         } finally {
             runCatching { encoder.stop() }
             runCatching { encoder.release() }
-            if (muxerStarted) {
-                runCatching { muxer.stop() }
-            }
-            runCatching { muxer.release() }
+            muxerSession.stopAndRelease()
         }
     }
 
@@ -1293,14 +1263,11 @@ object ProjectMediaExporter {
         outputFile: File? = null,
         outputFd: java.io.FileDescriptor? = null
     ) {
-        val muxer = if (outputFd != null) {
-            MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        } else {
-            MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        }
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
         var started = false
+        var allTracksWroteSamples = false
         try {
             videoExtractor.setDataSource(videoFile.absolutePath)
             audioExtractor.setDataSource(audioFile.absolutePath)
@@ -1308,8 +1275,17 @@ object ProjectMediaExporter {
             val vSrcTrack = (0 until videoExtractor.trackCount).firstOrNull {
                 videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: error("Video track missing during mux.")
+            if (!fileTrackHasAtLeastOneSample(videoFile, vSrcTrack)) {
+                error("Video file contains no samples during mux.")
+            }
             val aSrcTrack = (0 until audioExtractor.trackCount).firstOrNull {
                 audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }?.takeIf { fileTrackHasAtLeastOneSample(audioFile, it) }
+
+            muxer = if (outputFd != null) {
+                MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } else {
+                MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             }
 
             videoExtractor.selectTrack(vSrcTrack)
@@ -1326,15 +1302,32 @@ object ProjectMediaExporter {
 
             val buffer = ByteBuffer.allocateDirect(1024 * 1024)
             val info = MediaCodec.BufferInfo()
-            copyTrack(videoExtractor, muxer, vDstTrack, buffer, info)
-            if (aDstTrack >= 0) {
+            val videoSamples = copyTrack(videoExtractor, muxer, vDstTrack, buffer, info)
+            val audioSamples = if (aDstTrack >= 0) {
                 copyTrack(audioExtractor, muxer, aDstTrack, buffer, info)
+            } else {
+                0
             }
+            allTracksWroteSamples = videoSamples > 0 && (aDstTrack < 0 || audioSamples > 0)
         } finally {
             runCatching { videoExtractor.release() }
             runCatching { audioExtractor.release() }
-            if (started) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            if (started && allTracksWroteSamples) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+        }
+    }
+
+    private fun fileTrackHasAtLeastOneSample(file: File, trackIndex: Int): Boolean {
+        val probe = MediaExtractor()
+        return try {
+            probe.setDataSource(file.absolutePath)
+            probe.selectTrack(trackIndex)
+            probe.sampleTrackIndex == trackIndex &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || probe.sampleSize > 0L)
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { probe.release() }
         }
     }
 
@@ -1344,18 +1337,27 @@ object ProjectMediaExporter {
         dstTrack: Int,
         buffer: ByteBuffer,
         info: MediaCodec.BufferInfo
-    ) {
+    ): Int {
+        var count = 0
+        var lastPtsUs = -1L
         while (true) {
             buffer.clear()
             val sampleSize = extractor.readSampleData(buffer, 0)
             if (sampleSize < 0) break
+            var ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+            if (lastPtsUs >= 0L && ptsUs < lastPtsUs) {
+                ptsUs = lastPtsUs + 1L
+            }
+            lastPtsUs = ptsUs
             info.offset = 0
             info.size = sampleSize
-            info.presentationTimeUs = extractor.sampleTime
+            info.presentationTimeUs = ptsUs
             info.flags = extractor.sampleFlags
             muxer.writeSampleData(dstTrack, buffer, info)
+            count++
             extractor.advance()
         }
+        return count
     }
 
     // ---- MediaStore Gallery Persistence (Android 8–16, zero broad permissions!) ----

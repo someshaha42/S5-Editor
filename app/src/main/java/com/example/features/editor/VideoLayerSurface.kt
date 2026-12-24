@@ -181,15 +181,26 @@ fun VideoLayerSurface(
         object {
             @Volatile var seekInFlight = false
             @Volatile var pendingHandoffSeek = false
+            @Volatile var playerStarted = false
+            @Volatile var cachedDurationMs = 0L
             var handoffStartedNanos = 0L
             var lastSeekReqMs = -1L
             var lastSeekReqNanos = 0L
-            var lastAppliedSpeed = -1f
-            var lastAppliedPitch = -1f
+            var lastDriftCheckNanos = 0L
+            var lastAppliedSpeed = 1.0f
+            var lastAppliedPitch = 1.0f
+            var hasCustomPlaybackParams = false
             var lastVolume = -1f
             var wasInOverlayMode = false
+            var lastMatrixViewW = -1
+            var lastMatrixViewH = -1
+            var lastMatrixVideoW = -1
+            var lastMatrixVideoH = -1
         }
     }
+
+    val needsRetriever = isPlaying.not() && layer.speedMode == ClipSpeedMode.GRAPH && layer.speedCurve.isTimeRemap ||
+        (layer.speedMode == ClipSpeedMode.GRAPH && layer.speedCurve.isTimeRemap)
 
     // Load a crisp poster frame + exact source duration immediately while MediaPlayer prepares
     LaunchedEffect(uriString) {
@@ -204,9 +215,11 @@ fun VideoLayerSurface(
         }
     }
 
-    // Dedicated single-thread reused MediaMetadataRetriever for rock-solid exact Reverse, Freeze, and paused Time-Remap frames
+    // Open dedicated single-thread MediaMetadataRetriever ONLY when Time-Remap / Reverse / Freeze is actually active.
+    // Normal forward playback uses pure hardware MediaPlayer with zero competing decoder load.
     val ioSingleDispatcher = remember { Dispatchers.IO.limitedParallelism(1) }
-    LaunchedEffect(uriString) {
+    LaunchedEffect(uriString, needsRetriever) {
+        if (!needsRetriever) return@LaunchedEffect
         var retriever: MediaMetadataRetriever? = null
         try {
             withContext(ioSingleDispatcher) {
@@ -274,12 +287,27 @@ fun VideoLayerSurface(
         }
     }
 
-    fun applyCenterCropMatrix(view: TextureView?, vw: Int, vh: Int) {
+    fun applyCenterCropMatrix(view: TextureView?, vw: Int, vh: Int, force: Boolean = false) {
         if (view == null || vw <= 0 || vh <= 0) return
-        val viewW = view.width.toFloat()
-        val viewH = view.height.toFloat()
-        if (viewW <= 0f || viewH <= 0f) return
-        val viewRatio = viewW / viewH
+        val viewW = view.width
+        val viewH = view.height
+        if (viewW <= 0 || viewH <= 0) return
+        if (!force &&
+            viewW == seekState.lastMatrixViewW &&
+            viewH == seekState.lastMatrixViewH &&
+            vw == seekState.lastMatrixVideoW &&
+            vh == seekState.lastMatrixVideoH
+        ) {
+            return
+        }
+        seekState.lastMatrixViewW = viewW
+        seekState.lastMatrixViewH = viewH
+        seekState.lastMatrixVideoW = vw
+        seekState.lastMatrixVideoH = vh
+
+        val wf = viewW.toFloat()
+        val hf = viewH.toFloat()
+        val viewRatio = wf / hf
         val videoRatio = vw.toFloat() / vh.toFloat()
         val scaleX: Float
         val scaleY: Float
@@ -291,7 +319,7 @@ fun VideoLayerSurface(
             scaleY = viewRatio / videoRatio
         }
         val matrix = Matrix().apply {
-            setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+            setScale(scaleX, scaleY, wf / 2f, hf / 2f)
         }
         view.setTransform(matrix)
     }
@@ -327,8 +355,13 @@ fun VideoLayerSurface(
     fun applyPlaybackParamsIfNeeded(mp: MediaPlayer, speed: Float, pitch: Float) {
         val clampedSpeed = speed.coerceIn(0.1f, 10f)
         val clampedPitch = pitch.coerceIn(0.25f, 4f)
+        val isDefault = abs(clampedSpeed - 1.0f) <= 0.02f && abs(clampedPitch - 1.0f) <= 0.02f
+        // Never touch MediaPlayer.playbackParams at default 1.0x speed / 1.0 pitch — avoids OEM software resampling stutter!
+        if (isDefault && !seekState.hasCustomPlaybackParams) {
+            return
+        }
         if (abs(clampedSpeed - seekState.lastAppliedSpeed) > 0.02f ||
-            abs(clampedPitch - seekState.lastAppliedPitch) > 0.01f
+            abs(clampedPitch - seekState.lastAppliedPitch) > 0.02f
         ) {
             runCatching {
                 mp.playbackParams = PlaybackParams().apply {
@@ -337,6 +370,7 @@ fun VideoLayerSurface(
                 }
                 seekState.lastAppliedSpeed = clampedSpeed
                 seekState.lastAppliedPitch = clampedPitch
+                seekState.hasCustomPlaybackParams = !isDefault
             }
         }
     }
@@ -364,7 +398,7 @@ fun VideoLayerSurface(
             player.setOnVideoSizeChangedListener { _, w, h ->
                 videoWidth = w
                 videoHeight = h
-                applyCenterCropMatrix(textureViewRef, w, h)
+                applyCenterCropMatrix(textureViewRef, w, h, force = true)
             }
             player.setOnInfoListener { _, what, _ ->
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
@@ -374,8 +408,12 @@ fun VideoLayerSurface(
             }
             player.setOnPreparedListener { mp ->
                 isPrepared = true
+                seekState.playerStarted = false
                 val mpDurMs = mp.duration.coerceAtLeast(0).toLong()
-                if (mpDurMs > 0L) sourceDurationMs = mpDurMs
+                if (mpDurMs > 0L) {
+                    sourceDurationMs = mpDurMs
+                    seekState.cachedDurationMs = mpDurMs
+                }
                 val maxMs = mpDurMs.coerceAtLeast(sourceDurationMs)
                 val relUs = (latestCurrentTimeUs - latestStartTimeUs).coerceAtLeast(0L)
                 val normT = (relUs.toDouble() / latestDurationUs.toDouble()).coerceIn(0.0, 1.0)
@@ -388,7 +426,9 @@ fun VideoLayerSurface(
                 }
                 val vol = if (latestIsMuted) 0f else latestVolume
                 applyAudioVolume(mp, vol)
-                requestClosestSeek(mp, targetMs, minDeltaMs = 0L)
+                if (targetMs > 40L) {
+                    requestClosestSeek(mp, targetMs, minDeltaMs = 0L)
+                }
             }
             player.setOnSeekCompleteListener {
                 seekState.seekInFlight = false
@@ -398,6 +438,7 @@ fun VideoLayerSurface(
             player.setOnErrorListener { _, _, _ ->
                 seekState.seekInFlight = false
                 seekState.pendingHandoffSeek = false
+                seekState.playerStarted = false
                 isPrepared = false
                 true
             }
@@ -410,6 +451,7 @@ fun VideoLayerSurface(
             isPrepared = false
             seekState.seekInFlight = false
             seekState.pendingHandoffSeek = false
+            seekState.playerStarted = false
             mediaPlayerRef = null
             runCatching {
                 if (player.isPlaying) player.stop()
@@ -436,12 +478,7 @@ fun VideoLayerSurface(
             )
         }.collect { input ->
             val mp = mediaPlayerRef
-            val mpDurMs = if (isPrepared && mp != null) {
-                runCatching { mp.duration.coerceAtLeast(0).toLong() }.getOrDefault(0L)
-            } else {
-                0L
-            }
-            val maxMs = if (mpDurMs > 0L) mpDurMs else sourceDurationMs.coerceAtLeast(0L)
+            val maxMs = if (seekState.cachedDurationMs > 0L) seekState.cachedDurationMs else sourceDurationMs.coerceAtLeast(0L)
             if (maxMs <= 0L) return@collect
 
             val relUs = (input.currentTimeUs - input.startTimeUs).coerceAtLeast(0L)
@@ -474,11 +511,11 @@ fun VideoLayerSurface(
             if (!input.isPlaying) {
                 seekState.pendingHandoffSeek = false
                 if (mp != null && isPrepared) {
-                    if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    if (seekState.playerStarted) {
                         runCatching { mp.pause() }
+                        seekState.playerStarted = false
                     }
                     applyAudioVolume(mp, 0f)
-                    seekState.lastAppliedSpeed = -1f
                 }
                 if (isTimeRemap) {
                     useOverlayFrame = true
@@ -487,11 +524,9 @@ fun VideoLayerSurface(
                 } else {
                     useOverlayFrame = false
                     if (mp != null && isPrepared) {
-                        val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
-                        if (abs(actualMs - desiredMs) > 25L ||
-                            (seekState.lastSeekReqMs != desiredMs && abs(desiredMs - seekState.lastSeekReqMs) >= 16L)
-                        ) {
-                            requestClosestSeek(mp, desiredMs, minDeltaMs = 16L)
+                        val lastReq = seekState.lastSeekReqMs
+                        if (lastReq < 0L || abs(desiredMs - lastReq) >= 24L) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 24L)
                         }
                     } else {
                         useOverlayFrame = true
@@ -532,6 +567,7 @@ fun VideoLayerSurface(
                             applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
                             if (!runCatching { mp.isPlaying }.getOrDefault(false)) {
                                 runCatching { mp.start() }
+                                seekState.playerStarted = true
                             }
                             firstFrameDrawn = true
                             seekState.wasInOverlayMode = false
@@ -542,10 +578,10 @@ fun VideoLayerSurface(
                         applyAudioVolume(mp, effectiveVol)
                         applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
                         if (!seekState.seekInFlight &&
-                            abs(actualMs - desiredMs) > 140L &&
-                            (nowNanos - seekState.lastSeekReqNanos) > 160_000_000L
+                            abs(actualMs - desiredMs) > 280L &&
+                            (nowNanos - seekState.lastSeekReqNanos) > 350_000_000L
                         ) {
-                            requestClosestSeek(mp, desiredMs, minDeltaMs = 28L)
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 40L)
                         }
                         useOverlayFrame = false
                     }
@@ -554,11 +590,11 @@ fun VideoLayerSurface(
                     // drive exact frame T(t) through reused single-thread retriever with zero drift
                     seekState.pendingHandoffSeek = false
                     if (mp != null && isPrepared) {
-                        if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                        if (seekState.playerStarted) {
                             runCatching { mp.pause() }
+                            seekState.playerStarted = false
                         }
                         applyAudioVolume(mp, 0f)
-                        seekState.lastAppliedSpeed = -1f
                     }
                     useOverlayFrame = true
                     seekState.wasInOverlayMode = true
@@ -569,7 +605,6 @@ fun VideoLayerSurface(
                 useOverlayFrame = false
                 seekState.wasInOverlayMode = false
                 if (mp != null && isPrepared) {
-                    val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
                     val targetSpeed = if (useCurve) {
                         ClipSpeedCurveService.evaluateSpeedAt(input.speedCurve, normT).toFloat().coerceIn(0.1f, 10f)
                     } else {
@@ -577,22 +612,30 @@ fun VideoLayerSurface(
                     }
                     applyAudioVolume(mp, effectiveVol)
                     applyPlaybackParamsIfNeeded(mp, targetSpeed, effectivePitch)
-                    val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
-                    if (!playingNow) {
-                        if (abs(actualMs - desiredMs) > 55L) {
-                            requestClosestSeek(mp, desiredMs, minDeltaMs = 20L)
+                    if (!seekState.playerStarted) {
+                        val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+                        if (abs(actualMs - desiredMs) > 80L) {
+                            requestClosestSeek(mp, desiredMs, minDeltaMs = 30L)
                         }
                         runCatching { mp.start() }
+                        seekState.playerStarted = true
+                        seekState.lastDriftCheckNanos = System.nanoTime()
                         firstFrameDrawn = true
-                    } else if (!seekState.seekInFlight &&
-                        abs(actualMs - desiredMs) > 240L &&
-                        (System.nanoTime() - seekState.lastSeekReqNanos) > 240_000_000L
-                    ) {
-                        requestClosestSeek(mp, desiredMs, minDeltaMs = 40L)
+                    } else {
+                        // Smooth hardware playback: only check drift every 500ms, and ONLY re-seek on huge desync (>750ms)
+                        val nowNanos = System.nanoTime()
+                        if (nowNanos - seekState.lastDriftCheckNanos > 500_000_000L) {
+                            seekState.lastDriftCheckNanos = nowNanos
+                            if (!seekState.seekInFlight &&
+                                (nowNanos - seekState.lastSeekReqNanos) > 1_200_000_000L
+                            ) {
+                                val actualMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(desiredMs)
+                                if (abs(actualMs - desiredMs) > 750L) {
+                                    requestClosestSeek(mp, desiredMs, minDeltaMs = 100L)
+                                }
+                            }
+                        }
                     }
-                } else {
-                    useOverlayFrame = true
-                    frameRequestFlow.value = desiredMs
                 }
             }
         }
@@ -602,16 +645,17 @@ fun VideoLayerSurface(
         AndroidView(
             factory = { ctx ->
                 TextureView(ctx).apply {
-                    isOpaque = false
+                    // Opaque TextureView avoids extra full-screen alpha-blend GPU fill-rate overhead
+                    isOpaque = true
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                             surfaceRef?.release()
                             surfaceRef = Surface(st)
-                            applyCenterCropMatrix(this@apply, videoWidth, videoHeight)
+                            applyCenterCropMatrix(this@apply, videoWidth, videoHeight, force = true)
                         }
 
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                            applyCenterCropMatrix(this@apply, videoWidth, videoHeight)
+                            applyCenterCropMatrix(this@apply, videoWidth, videoHeight, force = true)
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
@@ -630,7 +674,7 @@ fun VideoLayerSurface(
             update = { view ->
                 textureViewRef = view
                 if (videoWidth > 0 && videoHeight > 0) {
-                    applyCenterCropMatrix(view, videoWidth, videoHeight)
+                    applyCenterCropMatrix(view, videoWidth, videoHeight, force = false)
                 }
             },
             modifier = Modifier.fillMaxSize()

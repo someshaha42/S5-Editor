@@ -130,17 +130,15 @@ object FastGlVideoExporter {
     ): Long {
         val uri = Uri.parse(videoLayer.mediaUri!!)
         val extractor = MediaExtractor()
-        val muxer = if (outputFd != null) {
-            MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        } else {
-            MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        }
+        var muxer: MediaMuxer? = null
         var started = false
+        var allTracksWroteSamples = false
         var durationUs = videoLayer.durationUs.coerceAtLeast(1_000_000L)
         try {
             extractor.setDataSource(context, uri, null)
             var vSrc = -1
             var aSrc = -1
+            var rotationHint: Int? = null
             for (i in 0 until extractor.trackCount) {
                 val fmt = extractor.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
@@ -150,19 +148,32 @@ object FastGlVideoExporter {
                         durationUs = fmt.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(durationUs)
                     }
                     if (fmt.containsKey(MediaFormat.KEY_ROTATION)) {
-                        muxer.setOrientationHint(fmt.getInteger(MediaFormat.KEY_ROTATION))
+                        rotationHint = fmt.getInteger(MediaFormat.KEY_ROTATION)
                     }
                 } else if (includeAudio && aSrc < 0 && mime == AUDIO_MIME) {
                     aSrc = i
                 }
             }
             if (vSrc < 0) error("Video track missing.")
+            if (!trackHasAtLeastOneSample(context, uri, vSrc)) {
+                error("Video track contains no samples.")
+            }
+            val activeASrc = if (aSrc >= 0 && trackHasAtLeastOneSample(context, uri, aSrc)) aSrc else -1
+
+            muxer = if (outputFd != null) {
+                MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } else {
+                MediaMuxer(outputFile!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }
+            if (rotationHint != null) {
+                muxer.setOrientationHint(rotationHint)
+            }
 
             extractor.selectTrack(vSrc)
             val vDst = muxer.addTrack(extractor.getTrackFormat(vSrc))
-            val aDst = if (aSrc >= 0) {
-                extractor.selectTrack(aSrc)
-                muxer.addTrack(extractor.getTrackFormat(aSrc))
+            val aDst = if (activeASrc >= 0) {
+                extractor.selectTrack(activeASrc)
+                muxer.addTrack(extractor.getTrackFormat(activeASrc))
             } else -1
 
             muxer.start()
@@ -171,6 +182,10 @@ object FastGlVideoExporter {
             val buffer = ByteBuffer.allocateDirect(1024 * 1024)
             val info = MediaCodec.BufferInfo()
             var lastEmit = 0L
+            var videoSamples = 0
+            var audioSamples = 0
+            var lastVideoPtsUs = -1L
+            var lastAudioPtsUs = -1L
             while (true) {
                 currentCoroutineContext().ensureActive()
                 buffer.clear()
@@ -179,29 +194,43 @@ object FastGlVideoExporter {
                 val srcTrack = extractor.sampleTrackIndex
                 val dstTrack = when (srcTrack) {
                     vSrc -> vDst
-                    aSrc -> aDst
+                    activeASrc -> aDst
                     else -> -1
                 }
                 if (dstTrack >= 0) {
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                    var ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+                    if (dstTrack == vDst) {
+                        if (lastVideoPtsUs >= 0L && ptsUs < lastVideoPtsUs) ptsUs = lastVideoPtsUs + 1L
+                        lastVideoPtsUs = ptsUs
+                        videoSamples++
+                    } else {
+                        if (lastAudioPtsUs >= 0L && ptsUs < lastAudioPtsUs) ptsUs = lastAudioPtsUs + 1L
+                        lastAudioPtsUs = ptsUs
+                        audioSamples++
+                    }
+                    info.presentationTimeUs = ptsUs
                     info.flags = extractor.sampleFlags
                     muxer.writeSampleData(dstTrack, buffer, info)
                     val now = System.currentTimeMillis()
                     if (now - lastEmit >= 60L) {
-                        onProgress((info.presentationTimeUs.toFloat() / durationUs.toFloat()).coerceIn(0.05f, 0.98f))
+                        onProgress((ptsUs.toFloat() / durationUs.toFloat()).coerceIn(0.05f, 0.98f))
                         lastEmit = now
                     }
                 }
                 extractor.advance()
             }
+            allTracksWroteSamples = videoSamples > 0 && (aDst < 0 || audioSamples > 0)
+            if (videoSamples == 0) error("No video samples written.")
             onProgress(1f)
             return durationUs
         } finally {
             runCatching { extractor.release() }
-            if (started) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            if (started && allTracksWroteSamples) {
+                runCatching { muxer?.stop() }
+            }
+            runCatching { muxer?.release() }
         }
     }
 
@@ -218,6 +247,7 @@ object FastGlVideoExporter {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
+        var samplesWritten = 0
         return try {
             extractor.setDataSource(context, uri, null)
             val aSrc = (0 until extractor.trackCount).firstOrNull { i ->
@@ -225,6 +255,16 @@ object FastGlVideoExporter {
             } ?: return false
             val fmt = extractor.getTrackFormat(aSrc)
             extractor.selectTrack(aSrc)
+
+            val buffer = ByteBuffer.allocateDirect(512 * 1024)
+            buffer.clear()
+            val firstSize = extractor.readSampleData(buffer, 0)
+            val firstPts = extractor.sampleTime
+            // Do not create/start MediaMuxer if there are no valid audio samples in range
+            if (firstSize < 0 || firstPts > maxDurationUs + 100_000L) {
+                return false
+            }
+
             muxer = if (outputFd != null) {
                 MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             } else {
@@ -233,28 +273,36 @@ object FastGlVideoExporter {
             val aDst = muxer.addTrack(fmt)
             muxer.start()
             started = true
-            val buffer = ByteBuffer.allocateDirect(512 * 1024)
+
             val info = MediaCodec.BufferInfo()
-            while (true) {
-                buffer.clear()
-                val size = extractor.readSampleData(buffer, 0)
-                if (size < 0) break
-                val pts = extractor.sampleTime
-                if (pts > maxDurationUs + 100_000L) break
+            var lastPtsUs = -1L
+            var pendingSize = firstSize
+            var pendingPts = firstPts
+            var pendingFlags = extractor.sampleFlags
+            while (pendingSize >= 0) {
+                if (pendingPts > maxDurationUs + 100_000L) break
+                var safePts = pendingPts.coerceAtLeast(0L)
+                if (lastPtsUs >= 0L && safePts < lastPtsUs) safePts = lastPtsUs + 1L
+                lastPtsUs = safePts
                 info.offset = 0
-                info.size = size
-                info.presentationTimeUs = pts.coerceAtLeast(0L)
-                info.flags = extractor.sampleFlags
+                info.size = pendingSize
+                info.presentationTimeUs = safePts
+                info.flags = pendingFlags
                 muxer.writeSampleData(aDst, buffer, info)
+                samplesWritten++
                 extractor.advance()
+                buffer.clear()
+                pendingSize = extractor.readSampleData(buffer, 0)
+                pendingPts = extractor.sampleTime
+                pendingFlags = extractor.sampleFlags
             }
-            true
+            samplesWritten > 0
         } catch (_: Exception) {
             outputFile?.delete()
             false
         } finally {
             runCatching { extractor.release() }
-            if (started) runCatching { muxer?.stop() }
+            if (started && samplesWritten > 0) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
         }
     }
@@ -305,8 +353,7 @@ object FastGlVideoExporter {
         var encoderInputSurface: Surface? = null
         var decoderSurface: Surface? = null
         var surfaceTexture: SurfaceTexture? = null
-        var muxer: MediaMuxer? = null
-        var muxerStarted = false
+        val muxerSession = SingleTrackMuxerSession(outputFile)
         var eglHelper: EglSurfaceRenderer? = null
         var handlerThread: HandlerThread? = null
 
@@ -350,8 +397,6 @@ object FastGlVideoExporter {
             configureCodecMaxSpeed(decoder, inputFormat, decoderSurface, 0)
             decoder.start()
 
-            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            var trackIndex = -1
             val encBufInfo = MediaCodec.BufferInfo()
             val decBufInfo = MediaCodec.BufferInfo()
 
@@ -497,9 +542,7 @@ object FastGlVideoExporter {
                 eglHelper.setPresentationTime(outTimeUs * 1000L)
                 eglHelper.swapBuffers()
 
-                val drained = drainEncoderFast(encoder, muxer, encBufInfo, endOfStream = false, trackIndex, muxerStarted)
-                trackIndex = drained.first
-                muxerStarted = drained.second
+                drainEncoderFast(encoder, muxerSession, encBufInfo, endOfStream = false)
 
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastEmitMs >= 60L || i == totalFrames - 1) {
@@ -520,9 +563,10 @@ object FastGlVideoExporter {
             }
 
             encoder.signalEndOfInputStream()
-            val finalDrained = drainEncoderFast(encoder, muxer, encBufInfo, endOfStream = true, trackIndex, muxerStarted)
-            trackIndex = finalDrained.first
-            muxerStarted = finalDrained.second
+            drainEncoderFast(encoder, muxerSession, encBufInfo, endOfStream = true)
+            if (muxerSession.samplesWritten == 0) {
+                error("Hardware GL encoder produced no frames.")
+            }
         } finally {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
@@ -533,8 +577,7 @@ object FastGlVideoExporter {
             runCatching { encoder?.stop() }
             runCatching { encoder?.release() }
             runCatching { encoderInputSurface?.release() }
-            if (muxerStarted) runCatching { muxer?.stop() }
-            runCatching { muxer?.release() }
+            muxerSession.stopAndRelease()
             runCatching { extractor.release() }
         }
     }
@@ -564,29 +607,23 @@ object FastGlVideoExporter {
 
     private fun drainEncoderFast(
         encoder: MediaCodec,
-        muxer: MediaMuxer,
+        muxerSession: SingleTrackMuxerSession,
         bufferInfo: MediaCodec.BufferInfo,
-        endOfStream: Boolean,
-        currentTrackIndex: Int,
-        currentlyStarted: Boolean
-    ): Pair<Int, Boolean> {
-        var trackIndex = currentTrackIndex
-        var muxerStarted = currentlyStarted
+        endOfStream: Boolean
+    ) {
         var emptyLoops = 0
-        val timeoutUs = if (endOfStream) 2_000L else 0L
+        val timeoutUs = if (endOfStream) 10_000L else 0L
         while (true) {
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream) break
                     emptyLoops++
-                    if (emptyLoops > 100) break
+                    if (emptyLoops > 150) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxerStarted) {
-                        trackIndex = muxer.addTrack(encoder.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
+                    if (!muxerSession.started && muxerSession.pendingFormat == null) {
+                        muxerSession.pendingFormat = encoder.outputFormat
                     }
                 }
                 outIndex >= 0 -> {
@@ -596,10 +633,8 @@ object FastGlVideoExporter {
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                             bufferInfo.size = 0
                         }
-                        if (bufferInfo.size > 0 && muxerStarted && trackIndex >= 0) {
-                            encodedData.position(bufferInfo.offset)
-                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                        if (bufferInfo.size > 0) {
+                            muxerSession.writeSample(encodedData, bufferInfo)
                         }
                     }
                     encoder.releaseOutputBuffer(outIndex, false)
@@ -609,7 +644,20 @@ object FastGlVideoExporter {
                 }
             }
         }
-        return trackIndex to muxerStarted
+    }
+
+    private fun trackHasAtLeastOneSample(context: Context, uri: Uri, trackIndex: Int): Boolean {
+        val probe = MediaExtractor()
+        return try {
+            probe.setDataSource(context, uri, null)
+            probe.selectTrack(trackIndex)
+            probe.sampleTrackIndex == trackIndex &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || probe.sampleSize > 0L)
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { probe.release() }
+        }
     }
 
     private fun isIdentityFilter(filter: FilterSettings): Boolean {
@@ -1049,3 +1097,58 @@ object FastGlVideoExporter {
         }
     }
 }
+
+/**
+ * Single-track [MediaMuxer] session that defers muxer creation, `addTrack`, and `start()` until
+ * the very first non-config sample is ready to be written. Guarantees `MPEG4Writer::Track::stop()`
+ * is never invoked on an unstarted/empty track when encoding fails early or is cancelled.
+ */
+internal class SingleTrackMuxerSession(private val outputFile: File) {
+    private var muxer: MediaMuxer? = null
+    private var trackIndex: Int = -1
+    private var lastPtsUs: Long = -1L
+
+    var pendingFormat: MediaFormat? = null
+    var started: Boolean = false
+        private set
+    var samplesWritten: Int = 0
+        private set
+
+    fun writeSample(encodedData: ByteBuffer, bufferInfo: MediaCodec.BufferInfo) {
+        if (!started) {
+            val fmt = pendingFormat ?: return
+            val created = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            trackIndex = created.addTrack(fmt)
+            created.start()
+            muxer = created
+            started = true
+        }
+        val activeMuxer = muxer ?: return
+        if (trackIndex < 0) return
+
+        var ptsUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+        if (lastPtsUs >= 0L && ptsUs < lastPtsUs) {
+            ptsUs = lastPtsUs + 1L
+        }
+        bufferInfo.presentationTimeUs = ptsUs
+        encodedData.position(bufferInfo.offset)
+        encodedData.limit(bufferInfo.offset + bufferInfo.size)
+        activeMuxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+        lastPtsUs = ptsUs
+        samplesWritten++
+    }
+
+    fun stopAndRelease() {
+        val m = muxer
+        muxer = null
+        val shouldStop = started && samplesWritten > 0
+        started = false
+        if (m != null) {
+            if (shouldStop) {
+                runCatching { m.stop() }
+            }
+            runCatching { m.release() }
+        }
+    }
+}
+
