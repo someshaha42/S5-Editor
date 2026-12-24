@@ -324,6 +324,8 @@ object ProjectMediaExporter {
                 fallbackPreviewBitmap = fallbackPreviewBitmap
             )
 
+            var videoEncodingFinished = false
+
             // Run audio copy/encode in PARALLEL with GPU video encoding so audio adds ~0ms wall time!
             val audioReady: Boolean = coroutineScope {
                 val audioDeferred = if (hasAudio) {
@@ -351,11 +353,27 @@ object ProjectMediaExporter {
                                     projectDurationUs = durationUs,
                                     config = config,
                                     outputFile = tempAudioFile,
-                                    onAudioProgress = { }
+                                    onAudioProgress = { audioFrac ->
+                                        if (videoEncodingFinished) {
+                                            val mapped = (0.86f + audioFrac.coerceIn(0f, 1f) * 0.05f).coerceIn(0.86f, 0.91f)
+                                            onProgress(
+                                                ExportProgressUpdate(
+                                                    progress = mapped,
+                                                    stageLabel = "Finalizing audio...",
+                                                    detailLabel = "${(audioFrac.coerceIn(0f, 1f) * 100f).roundToInt()}% · $specSummary",
+                                                    currentFrame = totalFrames,
+                                                    totalFrames = totalFrames
+                                                )
+                                            )
+                                        }
+                                    }
                                 )
                             }
                             tempAudioFile.exists() && tempAudioFile.length() > 0L
-                        }.getOrDefault(false)
+                        }.getOrElse { err ->
+                            if (err is kotlinx.coroutines.CancellationException) throw err
+                            false
+                        }
                     }
                 } else null
 
@@ -415,6 +433,18 @@ object ProjectMediaExporter {
                     renderer.release()
                 }
 
+                videoEncodingFinished = true
+                if (audioDeferred != null && !audioDeferred.isCompleted) {
+                    onProgress(
+                        ExportProgressUpdate(
+                            progress = 0.87f,
+                            stageLabel = "Finalizing audio...",
+                            detailLabel = specSummary,
+                            currentFrame = totalFrames,
+                            totalFrames = totalFrames
+                        )
+                    )
+                }
                 audioDeferred?.await() ?: false
             }
 
@@ -761,8 +791,10 @@ object ProjectMediaExporter {
         endOfStream: Boolean
     ) {
         var emptyLoops = 0
+        var totalIterations = 0
         val timeoutUs = if (endOfStream) 10_000L else 0L
-        while (true) {
+        while (totalIterations < 3000) {
+            totalIterations++
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
@@ -771,9 +803,11 @@ object ProjectMediaExporter {
                     if (emptyLoops > 150) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    emptyLoops++
                     if (!muxerSession.started && muxerSession.pendingFormat == null) {
                         muxerSession.pendingFormat = encoder.outputFormat
                     }
+                    if (endOfStream && emptyLoops > 150) break
                 }
                 outIndex >= 0 -> {
                     emptyLoops = 0
@@ -790,6 +824,11 @@ object ProjectMediaExporter {
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         break
                     }
+                }
+                else -> {
+                    if (!endOfStream) break
+                    emptyLoops++
+                    if (emptyLoops > 150) break
                 }
             }
         }
@@ -1066,16 +1105,9 @@ object ProjectMediaExporter {
             encoder.start()
             var frameCursor = 0
             var lastAudioEmitMs = 0L
+            var consecutiveNoInputStalls = 0
             while (frameCursor < totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val framesToWrite = min(chunkFrames, totalFrames - frameCursor)
-                pcmShortBuf.clear()
-                for (f in 0 until framesToWrite * targetChannels) {
-                    val sample = (mixBuffer[frameCursor * targetChannels + f].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-                    pcmShortBuf.putShort(sample)
-                }
-                val bytesToWrite = framesToWrite * targetChannels * 2
-                val ptsUs = (frameCursor.toLong() * 1_000_000L) / targetSampleRate.toLong()
 
                 var inIndex = encoder.dequeueInputBuffer(2_000L)
                 var waitAttempts = 0
@@ -1085,11 +1117,30 @@ object ProjectMediaExporter {
                     waitAttempts++
                 }
                 if (inIndex >= 0) {
+                    consecutiveNoInputStalls = 0
                     val inBuf = encoder.getInputBuffer(inIndex)
-                    inBuf?.clear()
-                    inBuf?.put(pcmBytes, 0, bytesToWrite)
-                    encoder.queueInputBuffer(inIndex, 0, bytesToWrite, ptsUs, 0)
-                    frameCursor += framesToWrite
+                    if (inBuf != null) {
+                        inBuf.clear()
+                        val maxFramesInBuf = (inBuf.remaining() / (targetChannels * 2)).coerceAtLeast(1)
+                        val framesToWrite = min(chunkFrames, min(totalFrames - frameCursor, maxFramesInBuf))
+                        pcmShortBuf.clear()
+                        for (f in 0 until framesToWrite * targetChannels) {
+                            val sample = (mixBuffer[frameCursor * targetChannels + f].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                            pcmShortBuf.putShort(sample)
+                        }
+                        val bytesToWrite = framesToWrite * targetChannels * 2
+                        val ptsUs = (frameCursor.toLong() * 1_000_000L) / targetSampleRate.toLong()
+                        inBuf.put(pcmBytes, 0, bytesToWrite)
+                        encoder.queueInputBuffer(inIndex, 0, bytesToWrite, ptsUs, 0)
+                        frameCursor += framesToWrite
+                    } else {
+                        frameCursor += min(chunkFrames, totalFrames - frameCursor)
+                    }
+                } else {
+                    consecutiveNoInputStalls++
+                    if (consecutiveNoInputStalls > 80) {
+                        throw IllegalStateException("Audio encoder input stalled.")
+                    }
                 }
 
                 drainEncoder(encoder, muxerSession, bufferInfo, endOfStream = false)
@@ -1131,7 +1182,7 @@ object ProjectMediaExporter {
         val channels: Int
     )
 
-    private fun decodeLayerPcm(
+    private suspend fun decodeLayerPcm(
         context: Context,
         uri: Uri,
         maxDurationUs: Long
@@ -1146,8 +1197,8 @@ object ProjectMediaExporter {
 
             val trackFormat = extractor.getTrackFormat(audioTrackIdx)
             val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return DecodedPcm(ShortArray(0), 48_000, 2)
-            var sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+            var sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+            var channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             extractor.selectTrack(audioTrackIdx)
 
             decoder = MediaCodec.createDecoderByType(mime)
@@ -1155,27 +1206,29 @@ object ProjectMediaExporter {
             decoder.start()
 
             val bufferInfo = MediaCodec.BufferInfo()
-            val maxSamples = (((maxDurationUs.toDouble() / 1_000_000.0) + 0.5) * sampleRate * channels).toInt().coerceAtLeast(1)
+            var maxSamples = (((maxDurationUs.toDouble() / 1_000_000.0) + 0.5) * sampleRate * channels).toInt().coerceAtLeast(1)
             val chunks = ArrayList<ShortArray>()
             var totalSamples = 0
             var inputDone = false
             var outputDone = false
+            var emptyOutputLoops = 0
 
             while (!outputDone && totalSamples < maxSamples) {
+                currentCoroutineContext().ensureActive()
                 while (!inputDone) {
                     val inIndex = decoder.dequeueInputBuffer(0L)
                     if (inIndex < 0) break
-                    val inBuf = decoder.getInputBuffer(inIndex)!!
+                    val inBuf = decoder.getInputBuffer(inIndex) ?: break
                     val sampleSize = extractor.readSampleData(inBuf, 0)
-                    if (sampleSize < 0) {
-                        decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    val pts = extractor.sampleTime
+                    if (sampleSize < 0 || pts < 0L || pts > maxDurationUs + 250_000L) {
+                        // Always signal EOS when truncating audio past layer duration so decoder flushes and terminates cleanly.
+                        decoder.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputDone = true
                     } else {
-                        val pts = extractor.sampleTime
                         decoder.queueInputBuffer(inIndex, 0, sampleSize, pts, 0)
-                        extractor.advance()
-                        if (pts > maxDurationUs + 250_000L) {
-                            inputDone = true
+                        if (!extractor.advance()) {
+                            // Next iteration will read sampleSize < 0 and queue EOS.
                         }
                     }
                 }
@@ -1183,12 +1236,19 @@ object ProjectMediaExporter {
                 when {
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val fmt = decoder.outputFormat
-                        sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+                        }
+                        if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        }
+                        maxSamples = (((maxDurationUs.toDouble() / 1_000_000.0) + 0.5) * sampleRate * channels).toInt().coerceAtLeast(1)
                     }
                     outIndex >= 0 -> {
+                        emptyOutputLoops = 0
                         val outBuf = decoder.getOutputBuffer(outIndex)
-                        if (outBuf != null && bufferInfo.size > 0) {
+                        val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                        if (outBuf != null && bufferInfo.size > 0 && !isConfig) {
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             val shortCount = bufferInfo.size / 2
@@ -1199,6 +1259,12 @@ object ProjectMediaExporter {
                         }
                         decoder.releaseOutputBuffer(outIndex, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                    else -> {
+                        emptyOutputLoops++
+                        if ((inputDone && emptyOutputLoops > 250) || emptyOutputLoops > 1500) {
                             outputDone = true
                         }
                     }
@@ -1214,6 +1280,8 @@ object ProjectMediaExporter {
                 offset += copyLen
             }
             DecodedPcm(merged, sampleRate, channels)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             DecodedPcm(ShortArray(0), 48_000, 2)
         } finally {
@@ -1223,7 +1291,7 @@ object ProjectMediaExporter {
         }
     }
 
-    private fun muxVideoAndAudio(
+    private suspend fun muxVideoAndAudio(
         videoFile: File,
         audioFile: File,
         outputFile: File? = null,
@@ -1277,6 +1345,7 @@ object ProjectMediaExporter {
             var audioDone = aDstTrack < 0
 
             while (!videoDone || !audioDone) {
+                currentCoroutineContext().ensureActive()
                 val vPts = if (!videoDone) videoExtractor.sampleTime else Long.MAX_VALUE
                 val aPts = if (!audioDone) audioExtractor.sampleTime else Long.MAX_VALUE
                 val pickVideo = if (videoDone) false else if (audioDone) true else vPts <= aPts
@@ -1293,7 +1362,7 @@ object ProjectMediaExporter {
                             0
                         }
                         if (!seenVideoKeyframe && safeFlags == 0) {
-                            videoExtractor.advance()
+                            if (!videoExtractor.advance()) videoDone = true
                             continue
                         }
                         seenVideoKeyframe = true
@@ -1305,9 +1374,9 @@ object ProjectMediaExporter {
                         info.set(0, sampleSize, ptsUs, safeFlags)
                         muxer.writeSampleData(vDstTrack, buffer, info)
                         videoSamples++
-                        videoExtractor.advance()
+                        if (!videoExtractor.advance()) videoDone = true
                     } else {
-                        videoExtractor.advance()
+                        if (!videoExtractor.advance()) videoDone = true
                     }
                 } else {
                     buffer.clear()
@@ -1328,9 +1397,9 @@ object ProjectMediaExporter {
                         info.set(0, sampleSize, ptsUs, safeFlags)
                         muxer.writeSampleData(aDstTrack, buffer, info)
                         audioSamples++
-                        audioExtractor.advance()
+                        if (!audioExtractor.advance()) audioDone = true
                     } else {
-                        audioExtractor.advance()
+                        if (!audioExtractor.advance()) audioDone = true
                     }
                 }
             }

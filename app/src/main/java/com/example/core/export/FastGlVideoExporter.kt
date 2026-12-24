@@ -338,7 +338,7 @@ object FastGlVideoExporter {
                 info.flags = safeFlags
                 muxer.writeSampleData(aDst, buffer, info)
                 samplesWritten++
-                extractor.advance()
+                if (!extractor.advance()) break
                 buffer.clear()
                 pendingSize = extractor.readSampleData(buffer, 0)
                 pendingPts = extractor.sampleTime
@@ -492,6 +492,7 @@ object FastGlVideoExporter {
 
             fun decodeNextFrame(minTargetPtsUs: Long): Boolean {
                 var eosWaitLoops = 0
+                var nonOutputLoops = 0
                 while (!decoderOutputDone) {
                     // Keep hardware decoder input queue 100% saturated
                     feedDecoderInputs()
@@ -500,6 +501,7 @@ object FastGlVideoExporter {
                     when {
                         outIdx >= 0 -> {
                             eosWaitLoops = 0
+                            nonOutputLoops = 0
                             val eos = (decBufInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                             val ptsUs = decBufInfo.presentationTimeUs.coerceAtLeast(0L)
                             val shouldRender = decBufInfo.size > 0 && (ptsUs + 12_000L >= minTargetPtsUs || eos)
@@ -514,12 +516,22 @@ object FastGlVideoExporter {
                             }
                         }
                         outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            nonOutputLoops++
                             if (decoderInputDone) {
                                 eosWaitLoops++
                                 if (eosWaitLoops > 100) {
                                     decoderOutputDone = true
                                     break
                                 }
+                            } else if (nonOutputLoops > 1500) {
+                                break
+                            }
+                        }
+                        else -> {
+                            nonOutputLoops++
+                            if (nonOutputLoops > 1500) {
+                                decoderOutputDone = true
+                                break
                             }
                         }
                     }
@@ -614,6 +626,7 @@ object FastGlVideoExporter {
                 error("Hardware GL encoder produced no frames.")
             }
             } finally {
+                runCatching { surfaceTexture?.setOnFrameAvailableListener(null) }
                 runCatching { decoder?.stop() }
                 runCatching { decoder?.release() }
                 runCatching { decoderSurface?.release() }
@@ -688,8 +701,10 @@ object FastGlVideoExporter {
         endOfStream: Boolean
     ) {
         var emptyLoops = 0
+        var totalIterations = 0
         val timeoutUs = if (endOfStream) 10_000L else 0L
-        while (true) {
+        while (totalIterations < 3000) {
+            totalIterations++
             val outIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
@@ -698,9 +713,11 @@ object FastGlVideoExporter {
                     if (emptyLoops > 150) break
                 }
                 outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    emptyLoops++
                     if (!muxerSession.started && muxerSession.pendingFormat == null) {
                         muxerSession.pendingFormat = encoder.outputFormat
                     }
+                    if (endOfStream && emptyLoops > 150) break
                 }
                 outIndex >= 0 -> {
                     emptyLoops = 0
@@ -717,6 +734,11 @@ object FastGlVideoExporter {
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         break
                     }
+                }
+                else -> {
+                    if (!endOfStream) break
+                    emptyLoops++
+                    if (emptyLoops > 150) break
                 }
             }
         }
